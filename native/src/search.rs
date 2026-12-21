@@ -1377,7 +1377,10 @@ mod tests {
             concat!("sk-ant-", "api03-abcdef1234567890"),
             concat!("ghp_", "1234567890abcdef1234567890"),
             concat!("AKIA", "1234567890ABCDEF"),
-            concat!("Authorization: Bearer ", "eyJhbGciOiJIUz.eyJzdWIiOiIxIn.sig1234567890"),
+            concat!(
+                "Authorization: Bearer ",
+                "eyJhbGciOiJIUz.eyJzdWIiOiIxIn.sig1234567890"
+            ),
             concat!("-----BEGIN ", "OPENSSH PRIVATE KEY-----\n..."),
             concat!(
                 "ssh-ed25519 ",

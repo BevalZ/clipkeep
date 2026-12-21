@@ -1805,7 +1805,10 @@ mod tests {
         let jan2026 = add_at("2026-01 发票 https://a.example.com", "2026-01-15 09:00:00");
         let may2026 = add_at("2026-05 发票 sk-1234567890abcdef", "2026-05-20 12:00:00");
         let yest = add_at("昨天的备忘", "2026-06-14 23:30:00");
-        let today = add_at("今天的链接 https://today.example.com", "2026-06-15 08:15:00");
+        let today = add_at(
+            "今天的链接 https://today.example.com",
+            "2026-06-15 08:15:00",
+        );
         let reference = local_ms("2026-06-15 18:00:00");
 
         let ids_at = |q: &str| -> Vec<i64> {
