@@ -1,6 +1,9 @@
 name: Release
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       publish:
@@ -24,15 +27,43 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      include_android: ${{ steps.version.outputs.include_android }}
+      should_publish: ${{ steps.version.outputs.should_publish }}
     steps:
       - uses: actions/checkout@v6
       - id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_INCLUDE_ANDROID: ${{ inputs.include_android }}
         run: |
-          if [ "${{ inputs.include_android }}" = "true" ]; then
-            python3 scripts/release.py version >> "$GITHUB_OUTPUT"
-          else
-            python3 scripts/release.py version --windows-only >> "$GITHUB_OUTPUT"
-          fi
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os, subprocess
+          from pathlib import Path
+          event = os.environ["EVENT_NAME"]
+          if event == "push":
+              out = subprocess.check_output(
+                  ["python3", "scripts/release.py", "version", "--windows-only"], text=True
+              ).strip()
+              ver = out.split("=", 1)[1]
+              ref = os.environ["REF_NAME"]
+              assert ref == f"v{ver}", f"Tag {ref} does not match desktop version v{ver}"
+              android_gradle = Path("android/app/build.gradle").read_text(encoding="utf-8")
+              include_android = f"versionName '{ver}'" in android_gradle
+              should_publish = True
+          else:
+              include_android = os.environ.get("INPUT_INCLUDE_ANDROID") == "true"
+              should_publish = os.environ.get("INPUT_PUBLISH") == "true"
+              cmd = ["python3", "scripts/release.py", "version"]
+              if not include_android:
+                  cmd.append("--windows-only")
+              out = subprocess.check_output(cmd, text=True).strip()
+              ver = out.split("=", 1)[1]
+          print(f"version={ver}")
+          print(f"include_android={'true' if include_android else 'false'}")
+          print(f"should_publish={'true' if should_publish else 'false'}")
+          PY
 
   desktop:
     needs: version
@@ -73,7 +104,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    if: ${{ inputs.include_android }}
+    if: ${{ needs.version.outputs.include_android == 'true' }}
     needs: version
     runs-on: ubuntu-latest
     steps:
@@ -129,7 +160,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: ${{ always() && inputs.publish && needs.version.result == 'success' && needs.desktop.result == 'success' && (inputs.include_android && needs.android.result == 'success' || !inputs.include_android && needs.android.result == 'skipped') }}
+    if: ${{ always() && needs.version.result == 'success' && needs.version.outputs.should_publish == 'true' && needs.desktop.result == 'success' && (needs.version.outputs.include_android == 'true' && needs.android.result == 'success' || needs.version.outputs.include_android == 'false' && needs.android.result == 'skipped') }}
     needs: [version, desktop, android]
     runs-on: ubuntu-latest
     permissions:
@@ -146,7 +177,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if [ "${{ inputs.include_android }}" = "true" ]; then
+          if [ "${{ needs.version.outputs.include_android }}" = "true" ]; then
             python3 scripts/release.py publish
           else
             python3 scripts/release.py publish --windows-only
