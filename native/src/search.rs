@@ -373,8 +373,7 @@ fn has_base64_tail(bytes: &[u8], start: usize, min_len: usize) -> bool {
     }
     let mut len = 0usize;
     while i + len < bytes.len()
-        && (bytes[i + len].is_ascii_alphanumeric()
-            || matches!(bytes[i + len], b'+' | b'/' | b'=' | b'-' | b'_' | b'.' | b'~'))
+        && (bytes[i + len].is_ascii_alphanumeric() || b"+/=-_.~".contains(&bytes[i + len]))
     {
         len += 1;
     }
@@ -552,11 +551,7 @@ fn matches_key(text: &str) -> bool {
 }
 
 fn is_url_host_terminator(b: u8) -> bool {
-    b.is_ascii_whitespace()
-        || matches!(
-            b,
-            b'/' | b'?' | b'#' | b'"' | b'\'' | b'<' | b'>' | b')' | b']' | b'}' | b',' | b';'
-        )
+    b.is_ascii_whitespace() || b"/?#\"'<>)]},;".contains(&b)
 }
 
 fn valid_url_authority(authority: &[u8]) -> bool {
@@ -614,7 +609,9 @@ fn matches_link(text: &str) -> bool {
             None
         };
         let left_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
-        if let Some(len) = scheme_len && left_ok {
+        if let Some(len) = scheme_len
+            && left_ok
+        {
             let after = &rest[len..];
             let end = after.iter().position(|&b| is_url_host_terminator(b));
             let host = &after[..end.unwrap_or(after.len())];
@@ -760,12 +757,18 @@ fn matches_git_ssh_scp(text: &str) -> bool {
 }
 
 fn is_quote_or_punct(c: char) -> bool {
-    matches!(c, '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';')
+    "\"'()[]<>,;".contains(c)
+}
+
+fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
 }
 
 fn matches_git(text: &str) -> bool {
     let bytes = text.as_bytes();
-    if !bytes.windows(3).any(|w| w.eq_ignore_ascii_case(b"git")) {
+    if !contains_ignore_ascii_case(bytes, b"git") {
         return false;
     }
     if text.starts_with("diff --git ") || text.contains("\ndiff --git ") {
@@ -774,7 +777,7 @@ fn matches_git(text: &str) -> bool {
     if matches_git_ssh_scp(text) {
         return true;
     }
-    if bytes.windows(10).any(|w| w.eq_ignore_ascii_case(b"ssh://git@")) {
+    if contains_ignore_ascii_case(bytes, b"ssh://git@") {
         return true;
     }
     for token in text.split_whitespace() {
@@ -911,7 +914,7 @@ fn matches_ip(text: &str) -> bool {
 }
 
 fn is_ipv6_delimiter(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '[' | ']' | '(' | ')' | '"' | '\'' | ',' | ';' | '<' | '>')
+    c.is_whitespace() || "[]()\"',;<>".contains(c)
 }
 
 const UNAMBIGUOUS_CLI_TOOLS: &[&str] = &[
@@ -1014,16 +1017,18 @@ fn is_cli_segment(segment: &str) -> bool {
                 || args.contains(".mjs")
                 || args.starts_with("./")
         }
-        "cd" | "rm" | "cp" | "mv" | "ls" | "cat" | "grep" | "find" | "kill" | "ping" | "export"
-        | "make" => {
-            args.starts_with(['-', '/', '~', '.'])
-                || args.contains("--")
-                || args.contains('=')
-                || args.contains('\\')
-                || args.contains('/')
-        }
+        "cd" | "rm" | "cp" | "mv" | "ls" | "cat" => has_cli_arg_shape(args),
+        "grep" | "find" | "kill" | "ping" | "export" | "make" => has_cli_arg_shape(args),
         _ => false,
     }
+}
+
+fn has_cli_arg_shape(args: &str) -> bool {
+    args.starts_with(['-', '/', '~', '.'])
+        || args.contains("--")
+        || args.contains('=')
+        || args.contains('\\')
+        || args.contains('/')
 }
 
 fn matches_cmd(text: &str) -> bool {
@@ -1071,10 +1076,7 @@ fn matches_path(text: &str) -> bool {
             if bytes[i + 2] == b'\\' {
                 return true;
             }
-            if i + 3 < bytes.len()
-                && bytes[i + 3] != b'/'
-                && !is_path_delimiter(bytes[i + 3])
-            {
+            if i + 3 < bytes.len() && bytes[i + 3] != b'/' && !is_path_delimiter(bytes[i + 3]) {
                 return true;
             }
         }
@@ -1242,14 +1244,9 @@ fn matches_color(text: &str) -> bool {
     !inner.is_empty()
         && inner.bytes().any(|b| b.is_ascii_digit())
         && (inner.contains(',') || inner.contains(' '))
-        && inner.bytes().all(|b| {
-            b.is_ascii_digit()
-                || matches!(
-                    b,
-                    b'.' | b',' | b' ' | b'\t' | b'%' | b'/' | b'+' | b'-' | b'd' | b'e' | b'g'
-                        | b'r' | b'a' | b't' | b'u' | b'n'
-                )
-        })
+        && inner
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b"., \t%/+-degratun".contains(&b))
 }
 
 #[cfg(test)]
@@ -1381,7 +1378,7 @@ mod tests {
             concat!("sk-ant-", "api03-abcdef1234567890"),
             concat!("ghp_", "1234567890abcdef1234567890"),
             concat!("AKIA", "1234567890ABCDEF"),
-            concat!("Authorization: Bearer ", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig12345"),
+            concat!("Authorization: Bearer ", "eyJhbGciOiJIUz.eyJzdWIiOiIxIn.sig1234567890"),
             concat!("-----BEGIN ", "OPENSSH PRIVATE KEY-----\n..."),
             concat!(
                 "ssh-ed25519 ",
@@ -1413,48 +1410,51 @@ mod tests {
 
     #[test]
     fn matches_links_git_ip_cmd_json_path_email_color() {
-        let has = matches_content_filter;
-        assert!(has(ContentFilter::Link, "check https://github.com/BevalZ/clipkeep"));
-        assert!(has(ContentFilter::Link, "http://localhost:1420/"));
-        assert!(has(ContentFilter::Link, "www.example.com/docs"));
-        assert!(!has(ContentFilter::Link, "http:// invalid"));
+        use ContentFilter::*;
+        let ok = |f, s| assert!(matches_content_filter(f, s));
+        let no = |f, s| assert!(!matches_content_filter(f, s));
 
-        assert!(has(ContentFilter::Git, "git checkout -b feat/search"));
-        assert!(has(ContentFilter::Git, "cd repo && git pull --rebase"));
-        assert!(has(ContentFilter::Git, "git@github.com:BevalZ/clipkeep.git"));
-        assert!(has(ContentFilter::Git, "https://github.com/BevalZ/clipkeep.git"));
-        assert!(has(ContentFilter::Git, "diff --git a/foo b/foo"));
-        assert!(!has(ContentFilter::Git, "digital marketing"));
+        ok(Link, "check https://github.com/BevalZ/clipkeep");
+        ok(Link, "http://localhost:1420/");
+        ok(Link, "www.example.com/docs");
+        no(Link, "http:// invalid");
 
-        assert!(has(ContentFilter::Ip, "192.168.1.100:45788"));
-        assert!(has(ContentFilter::Ip, "100.64.0.12"));
-        assert!(has(ContentFilter::Ip, "fe80::1"));
-        assert!(!has(ContentFilter::Ip, "v1.2.3.4"));
-        assert!(!has(ContentFilter::Ip, "12:34:56"));
-        assert!(!has(ContentFilter::Ip, "999.1.2.3"));
+        ok(Git, "git checkout -b feat/search");
+        ok(Git, "cd repo && git pull --rebase");
+        ok(Git, "git@github.com:BevalZ/clipkeep.git");
+        ok(Git, "https://github.com/BevalZ/clipkeep.git");
+        ok(Git, "diff --git a/foo b/foo");
+        no(Git, "digital marketing");
 
-        assert!(has(ContentFilter::Cmd, "docker compose up -d"));
-        assert!(has(ContentFilter::Cmd, "$ cargo test --locked"));
-        assert!(has(ContentFilter::Cmd, "curl -s https://example.com"));
-        assert!(!has(ContentFilter::Cmd, "make a cake today"));
-        assert!(!has(ContentFilter::Cmd, "find the right answer"));
+        ok(Ip, "192.168.1.100:45788");
+        ok(Ip, "100.64.0.12");
+        ok(Ip, "fe80::1");
+        no(Ip, "v1.2.3.4");
+        no(Ip, "12:34:56");
+        no(Ip, "999.1.2.3");
 
-        assert!(has(ContentFilter::Json, r#"{"a": 1, "b": [true]}"#));
-        assert!(has(ContentFilter::Json, "[1, 2, 3]"));
-        assert!(!has(ContentFilter::Json, "{not json}"));
+        ok(Cmd, "docker compose up -d");
+        ok(Cmd, "$ cargo test --locked");
+        ok(Cmd, "curl -s https://example.com");
+        no(Cmd, "make a cake today");
+        no(Cmd, "find the right answer");
 
-        assert!(has(ContentFilter::Path, r"C:\Users\alice\Desktop\a.png"));
-        assert!(has(ContentFilter::Path, r"%APPDATA%\com.clipkeep.clipboard"));
-        assert!(has(ContentFilter::Path, "/home/hyden/orca/clipkeep"));
-        assert!(has(ContentFilter::Path, "~/.config/clipkeep"));
-        assert!(!has(ContentFilter::Path, "/img"));
-        assert!(!has(ContentFilter::Path, "yes/no"));
+        ok(Json, r#"{"a": 1, "b": [true]}"#);
+        ok(Json, "[1, 2, 3]");
+        no(Json, "{not json}");
 
-        assert!(has(ContentFilter::Email, "contact alice@example.com for info"));
-        assert!(!has(ContentFilter::Email, "git@github.com:BevalZ/clipkeep.git"));
+        ok(Path, r"C:\Users\alice\Desktop\a.png");
+        ok(Path, r"%APPDATA%\com.clipkeep.clipboard");
+        ok(Path, "/home/hyden/orca/clipkeep");
+        ok(Path, "~/.config/clipkeep");
+        no(Path, "/img");
+        no(Path, "yes/no");
 
-        assert!(has(ContentFilter::Color, "#2563eb"));
-        assert!(has(ContentFilter::Color, "rgba(37, 99, 235, 0.5)"));
-        assert!(!has(ContentFilter::Color, "color is #2563eb"));
+        ok(Email, "contact alice@example.com for info");
+        no(Email, "git@github.com:BevalZ/clipkeep.git");
+
+        ok(Color, "#2563eb");
+        ok(Color, "rgba(37, 99, 235, 0.5)");
+        no(Color, "color is #2563eb");
     }
 }
