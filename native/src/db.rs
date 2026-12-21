@@ -551,7 +551,7 @@ fn resolve_date_bound(
             )?
             .query_row(params![reference_ms, offset], |r| r.get(0))?
         }
-        crate::search::DateBound::LocalDate { year, month, day } => {
+        crate::search::DateBound::LocalDate(year, month, day) => {
             let literal = format!("{year:04}-{month:02}-{day:02} 00:00:00");
             conn.prepare_cached("SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER)")?
                 .query_row(params![literal], |r| r.get(0))?

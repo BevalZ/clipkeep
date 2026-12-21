@@ -44,7 +44,7 @@ pub enum DateBound {
     /// Local midnight shifted by `days` from today (`0` = today 00:00, `1` = tomorrow 00:00, `-1` = yesterday 00:00).
     RelativeDay(i32),
     /// Local midnight on `(year, month, day)`.
-    LocalDate { year: i32, month: u8, day: u8 },
+    LocalDate(i32, u8, u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,7 +254,7 @@ fn split_date_range(s: &str) -> Option<(&str, &str)> {
 }
 
 fn local_date(year: i32, month: u8, day: u8) -> DateBound {
-    DateBound::LocalDate { year, month, day }
+    DateBound::LocalDate(year, month, day)
 }
 
 /// Parses a single date atom and returns `(inclusive_start, exclusive_end)`.
@@ -1237,16 +1237,15 @@ fn matches_color(text: &str) -> bool {
         .or_else(|| lower.strip_prefix("hsla("))
         .or_else(|| lower.strip_prefix("hsl("))
         .and_then(|s| s.strip_suffix(')'));
-    let Some(inner) = inner else {
-        return false;
-    };
-    let inner = inner.trim();
-    !inner.is_empty()
-        && inner.bytes().any(|b| b.is_ascii_digit())
-        && (inner.contains(',') || inner.contains(' '))
-        && inner
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b"., \t%/+-degratun".contains(&b))
+    inner.is_some_and(|raw| {
+        let inner = raw.trim();
+        !inner.is_empty()
+            && inner.bytes().any(|b| b.is_ascii_digit())
+            && (inner.contains(',') || inner.contains(' '))
+            && inner
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b"., \t%/+-degratun".contains(&b))
+    })
 }
 
 #[cfg(test)]
