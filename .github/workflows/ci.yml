@@ -79,9 +79,16 @@ jobs:
           components: rustfmt, clippy
       - name: Check portable storage and protocol tests
         run: |
-          cargo fmt --manifest-path native/core-tests/Cargo.toml --all -- --check
-          cargo test --manifest-path native/core-tests/Cargo.toml --locked
-          cargo clippy --manifest-path native/core-tests/Cargo.toml --locked --all-targets -- -D warnings
+          run_check() {
+            if ! out=$("$@" 2>&1); then
+              echo "$out"
+              python3 -c 'import sys; s = sys.stdin.read()[:6000].replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print(f"::error::{s}")' <<< "$out"
+              exit 1
+            fi
+          }
+          run_check cargo fmt --manifest-path native/core-tests/Cargo.toml --all -- --check
+          run_check cargo test --manifest-path native/core-tests/Cargo.toml --locked
+          run_check cargo clippy --manifest-path native/core-tests/Cargo.toml --locked --all-targets -- -D warnings
 
   android:
     runs-on: ubuntu-latest
