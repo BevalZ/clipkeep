@@ -51,7 +51,9 @@ Windows 需要 WebView2 Runtime，默认请求管理员权限以支持向管理�
 | `↑` / `↓`、`PageUp` / `PageDown` | 选择记录 |
 | `Enter` | 粘贴到原输入位置 |
 | `Shift+Enter` | 仅复制 |
-| `Ctrl+1` ～ `Ctrl+9` | 粘贴第 1～9 条记录 |
+| `Ctrl+1` ～ `Ctrl+9` | 粘贴第 1～9 条记录（卡片左下方显示对应数字角标） |
+| `Space` / `Ctrl+Space` | 快速预览当前文本全文或图片原图（再按 `Space` 或 `Esc` 关闭） |
+| `Ctrl+O` | 用系统默认浏览器打开当前记录中的首个 `http(s)://` 链接 |
 | `Ctrl+P` / `Ctrl+S` / `Ctrl+D` | 置顶 / 收藏 / 删除 |
 | `Tab` / `Shift+Tab` | 切换列表分类 |
 | `Esc` | 关闭当前菜单、清空搜索或收起面板 |

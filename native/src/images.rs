@@ -40,10 +40,13 @@ pub struct Saved<'a> {
     _pending: PendingImage<'a>,
 }
 
+const THUMB_CACHE_CAP: usize = 2048;
+
 pub struct ImageStore {
     originals: PathBuf,
     thumbs: PathBuf,
     pending: std::sync::Mutex<HashMap<String, usize>>,
+    thumb_cache: std::sync::Mutex<HashMap<String, PathBuf>>,
 }
 
 struct PendingImage<'a> {
@@ -177,6 +180,7 @@ impl ImageStore {
             originals: data_dir.join("images"),
             thumbs: data_dir.join("thumbs"),
             pending: std::sync::Mutex::new(HashMap::new()),
+            thumb_cache: std::sync::Mutex::new(HashMap::new()),
         };
         std::fs::create_dir_all(&store.originals)?;
         std::fs::create_dir_all(&store.thumbs)?;
@@ -378,13 +382,38 @@ impl ImageStore {
     }
 
     pub fn thumb_path(&self, file: &str) -> Option<PathBuf> {
-        file_hash(file).and_then(|hash| {
-            let path = self.existing_path(&self.thumbs, hash);
-            (!is_reparse_point(&self.thumbs)
-                && !is_reparse_point(path.parent().unwrap_or(&self.thumbs))
-                && !is_reparse_point(&path))
-            .then_some(path)
-        })
+        let hash = file_hash(file)?;
+        if let Ok(cache) = self.thumb_cache.lock()
+            && let Some(cached) = cache.get(file)
+            && cached.is_file()
+        {
+            return Some(cached.clone());
+        }
+        let path = self.existing_path(&self.thumbs, hash);
+        let safe = !is_reparse_point(&self.thumbs)
+            && !is_reparse_point(path.parent().unwrap_or(&self.thumbs))
+            && !is_reparse_point(&path);
+        if !safe {
+            return None;
+        }
+        if path.is_file()
+            && let Ok(mut cache) = self.thumb_cache.lock()
+        {
+            if cache.len() >= THUMB_CACHE_CAP {
+                cache.clear();
+            }
+            cache.insert(file.to_owned(), path.clone());
+        }
+        Some(path)
+    }
+
+    pub fn original_file_path(&self, file: &str) -> Option<PathBuf> {
+        let hash = file_hash(file)?;
+        let path = self.existing_path(&self.originals, hash);
+        let safe = !is_reparse_point(&self.originals)
+            && !is_reparse_point(path.parent().unwrap_or(&self.originals))
+            && !is_reparse_point(&path);
+        (safe && path.is_file()).then_some(path)
     }
 
     pub fn remove(&self, file: &str) {
@@ -421,6 +450,9 @@ impl ImageStore {
         let _ = std::fs::remove_file(&thumb);
         let _ = std::fs::remove_file(&legacy_original);
         let _ = std::fs::remove_file(&legacy_thumb);
+        if let Ok(mut cache) = self.thumb_cache.lock() {
+            cache.remove(file);
+        }
 
         // Try to remove empty shard directories (best effort, ignore errors)
         if let Some(parent) = original.parent() {
@@ -483,6 +515,11 @@ impl ImageStore {
                     }
                 }
             }
+        }
+        if removed > 0
+            && let Ok(mut cache) = self.thumb_cache.lock()
+        {
+            cache.clear();
         }
         removed
     }

@@ -12,6 +12,13 @@ import {
   type ActiveFilterToken,
   type SlashCommand,
 } from "./commands";
+import {
+  extractHttpUrl,
+  formatBytes,
+  formatColorVariants,
+  splitHighlight,
+  tryParseJsonContainer,
+} from "./utils";
 const SettingsView = defineAsyncComponent(() => import("./components/SettingsView.vue"));
 import { useUpdate } from "./update";
 import ClipIcon from "./components/ClipIcon.vue";
@@ -37,6 +44,7 @@ const searchEl = ref<HTMLInputElement | null>(null);
 const paletteEl = ref<HTMLElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
 const searchState = computed(() => parseSearchState(query.value));
+const activeKeyword = computed(() => searchState.value.keyword.trim());
 const commandSuggestions = computed(() => filterSuggestions(searchState.value));
 const paletteDismissed = ref(false);
 const paletteIndex = ref(0);
@@ -47,6 +55,11 @@ const paletteOpen = computed(
     Boolean(searchState.value.pending) &&
     commandSuggestions.value.length > 0,
 );
+const resultCountLabel = computed(() => {
+  if (paletteOpen.value) return "";
+  if (!query.value.trim()) return "";
+  return `${clips.value.length}${hasMore.value ? "+" : ""} 条`;
+});
 const emptyText = computed(() => {
   if (searchState.value.active.length) {
     const labels = searchState.value.active.map((t) => t.raw).join(" ");
@@ -88,6 +101,9 @@ const clipMenu = reactive({ open: false, clipId: 0, x: 0, y: 0 });
 let menuGeneration = 0;
 let windowShown = false;
 const menuClip = computed(() => clips.value.find((c) => c.id === clipMenu.clipId));
+const menuClipUrl = computed(() =>
+  menuClip.value?.kind === "text" ? extractHttpUrl(menuClip.value.preview) : null,
+);
 const moveClip = computed(() => clips.value.find((c) => c.id === moveMenu.clipId));
 const menuGroup = computed(() => groups.value.find((g) => g.id === groupMenu.groupId));
 const visibleGroups = computed(() => {
@@ -108,13 +124,29 @@ const paused = ref(false);
 const notice = ref("");
 let noticeTimer: number | undefined;
 const previewClip = ref<Clip | null>(null);
+const previewImageSrc = ref("");
 const fullText = ref("");
 const draftText = ref("");
 const editing = ref(false);
+const jsonFormatted = ref(false);
 const previewBusy = ref(false);
 const previewError = ref("");
 const editorEl = ref<HTMLTextAreaElement | null>(null);
 let previewGeneration = 0;
+const previewJsonValue = computed(() =>
+  previewClip.value?.kind === "text" && fullText.value ? tryParseJsonContainer(fullText.value) : null,
+);
+const previewDisplayText = computed(() =>
+  jsonFormatted.value && previewJsonValue.value !== null
+    ? JSON.stringify(previewJsonValue.value, null, 2)
+    : fullText.value,
+);
+const previewUrl = computed(() =>
+  previewClip.value?.kind === "text" ? extractHttpUrl(fullText.value || previewClip.value.preview) : null,
+);
+const previewColorVariants = computed(() =>
+  previewClip.value?.color ? formatColorVariants(previewClip.value.color) : null,
+);
 let dragIndex = -1;
 let searchTimer: number | undefined;
 let scrollTimer: number | undefined;
@@ -123,6 +155,10 @@ const unlisteners: UnlistenFn[] = [];
 
 const groupName = (id: number | null) => groups.value.find((g) => g.id === id)?.name ?? null;
 
+const PAGE_SIZE = 80;
+const MAX_LIST_ROWS = 1000;
+const hasMore = ref(false);
+const loadingMore = ref(false);
 let loadSeq = 0;
 let loading = false;
 let pendingReload: boolean | null = null;
@@ -131,12 +167,26 @@ async function reload(keepScroll = false) {
   const seq = ++loadSeq;
   if (loading) { pendingReload = keepScroll; return; }
   loading = true;
+  loadingMore.value = false;
   const prev = keepScroll ? (listEl.value?.scrollTop ?? 0) : 0;
+  const desiredRows = keepScroll
+    ? Math.max(PAGE_SIZE, clips.value.length)
+    : restoreScroll > 0
+      ? Math.max(PAGE_SIZE, Math.ceil((restoreScroll + viewportHeight.value) / ROW_HEIGHT) + 10)
+      : PAGE_SIZE;
+  const pageLimit = Math.min(MAX_LIST_ROWS, desiredRows);
+  const requestLimit = pageLimit < MAX_LIST_ROWS ? pageLimit + 1 : MAX_LIST_ROWS;
   try {
-    const rows = await api.listClips(scope.value, activeGroup.value, query.value);
+    const rows = await api.listClips(scope.value, activeGroup.value, query.value, 0, requestLimit);
     if (seq !== loadSeq) return;
-    clips.value = rows;
-    if (selected.value >= rows.length) selected.value = Math.max(0, rows.length - 1);
+    if (pageLimit < MAX_LIST_ROWS && rows.length > pageLimit) {
+      hasMore.value = true;
+      clips.value = rows.slice(0, pageLimit);
+    } else {
+      hasMore.value = false;
+      clips.value = rows;
+    }
+    if (selected.value >= clips.value.length) selected.value = Math.max(0, clips.value.length - 1);
     nextTick(() => {
       if (!windowShown || seq !== loadSeq) return;
       if (listEl.value) listEl.value.scrollTop = keepScroll ? prev : restoreScroll;
@@ -153,6 +203,40 @@ async function reload(keepScroll = false) {
       pendingReload = null;
       void reload(keep);
     }
+  }
+}
+
+async function loadMore() {
+  if (
+    !windowShown ||
+    page.value !== "list" ||
+    loading ||
+    loadingMore.value ||
+    !hasMore.value ||
+    clips.value.length >= MAX_LIST_ROWS
+  ) {
+    return;
+  }
+  const seq = loadSeq;
+  const offset = clips.value.length;
+  const pageLimit = Math.min(PAGE_SIZE, MAX_LIST_ROWS - offset);
+  const requestLimit = offset + pageLimit < MAX_LIST_ROWS ? pageLimit + 1 : pageLimit;
+  loadingMore.value = true;
+  try {
+    const rows = await api.listClips(scope.value, activeGroup.value, query.value, offset, requestLimit);
+    if (seq !== loadSeq || !windowShown) return;
+    const more = offset + pageLimit < MAX_LIST_ROWS && rows.length > pageLimit;
+    const pageRows = more ? rows.slice(0, pageLimit) : rows;
+    if (pageRows.length) {
+      const seen = new Set(clips.value.map((c) => c.id));
+      const appended = pageRows.filter((c) => !seen.has(c.id));
+      if (appended.length) clips.value = [...clips.value, ...appended];
+    }
+    hasMore.value = more && pageRows.length > 0;
+  } catch {
+    // Keep already loaded rows usable if a background page fetch fails.
+  } finally {
+    if (seq === loadSeq) loadingMore.value = false;
   }
 }
 
@@ -176,12 +260,18 @@ watch([scope, activeGroup], () => {
   if (!restoring) void reload();
 });
 // Debounced so a full-text LIKE scan doesn't run on every keystroke.
-watch(query, () => {
+// Skip querying while the user is mid-typing a slash command with the palette open.
+watch(query, (next) => {
   selected.value = 0;
   paletteDismissed.value = false;
   paletteIndex.value = 0;
   window.clearTimeout(searchTimer);
-  searchTimer = window.setTimeout(reload, 180);
+  if (!next) {
+    void reload();
+    return;
+  }
+  if (paletteOpen.value) return;
+  searchTimer = window.setTimeout(reload, 100);
 });
 
 function pickCommand(item: SlashCommand) {
@@ -252,19 +342,44 @@ function flash(message: string) {
   noticeTimer = window.setTimeout(() => (notice.value = ""), 4500);
 }
 
+async function openUrl(url: string) {
+  try {
+    await api.openExternalUrl(url);
+  } catch (error) {
+    flash(`打开链接失败：${error}`);
+  }
+}
+
+async function copyPlainText(text: string, label: string) {
+  try {
+    await api.writeClipboardText(text);
+    flash(`已复制${label}`);
+  } catch (error) {
+    flash(`复制失败：${error}`);
+  }
+}
+
 async function openPreview(c: Clip) {
-  if (c.kind !== "text") return;
   const generation = ++previewGeneration;
   previewClip.value = c;
+  previewImageSrc.value = "";
   fullText.value = "";
+  draftText.value = "";
   previewError.value = "";
   editing.value = false;
+  jsonFormatted.value = false;
   previewBusy.value = true;
   try {
-    const text = await api.getClipText(c.id);
-    if (generation !== previewGeneration) return;
-    fullText.value = text;
-    draftText.value = text;
+    if (c.kind === "image") {
+      const path = await api.getClipImagePath(c.id);
+      if (generation !== previewGeneration) return;
+      previewImageSrc.value = convertFileSrc(path);
+    } else {
+      const text = await api.getClipText(c.id);
+      if (generation !== previewGeneration) return;
+      fullText.value = text;
+      draftText.value = text;
+    }
   } catch (e) {
     if (generation === previewGeneration) previewError.value = String(e);
   } finally {
@@ -279,6 +394,8 @@ function closePreview() {
   } else {
     previewGeneration++;
     previewClip.value = null;
+    previewImageSrc.value = "";
+    jsonFormatted.value = false;
     fullText.value = "";
     draftText.value = "";
     nextTick(() => searchEl.value?.focus());
@@ -286,9 +403,17 @@ function closePreview() {
 }
 
 function startEditing() {
-  draftText.value = fullText.value;
+  draftText.value = previewDisplayText.value;
   editing.value = true;
   nextTick(() => editorEl.value?.focus());
+}
+
+function transferFromPreview(shouldPaste: boolean) {
+  const target = previewClip.value;
+  if (!target) return;
+  closePreview();
+  if (shouldPaste) paste(target);
+  else copyOnly(target);
 }
 
 async function savePreview() {
@@ -593,12 +718,14 @@ function openClipMenu(c: Clip, e: MouseEvent) {
   nextTick(() => (document.querySelector(".clip-menu .menu-row") as HTMLButtonElement | null)?.focus());
 }
 
-function menuAction(action: "copy" | "preview" | "favorite" | "pin" | "delete") {
+function menuAction(action: "copy" | "preview" | "open-url" | "favorite" | "pin" | "delete") {
   const c = menuClip.value;
+  const url = menuClipUrl.value;
   closeMenus();
   if (!c) return;
   if (action === "copy") copyOnly(c);
   else if (action === "preview") openPreview(c);
+  else if (action === "open-url" && url) void openUrl(url);
   else if (action === "favorite") toggleFav(c);
   else if (action === "pin") togglePin(c);
   else remove(c);
@@ -618,6 +745,7 @@ function move(delta: number) {
   else if (top + ROW_HEIGHT > list.scrollTop + list.clientHeight - 56)
     list.scrollTop = top + ROW_HEIGHT - list.clientHeight + 56;
   scrollTop.value = list.scrollTop;
+  if (selected.value >= clips.value.length - 10) void loadMore();
 }
 
 const tabKeys = computed<Array<Scope | number>>(() => ["all", "fav", ...groups.value.map((g) => g.id)]);
@@ -635,6 +763,14 @@ function onKey(e: KeyboardEvent) {
   if (previewClip.value) {
     if (e.key === "Escape") {
       closePreview();
+      e.preventDefault();
+    } else if (!editing.value && (e.key === " " || e.code === "Space")) {
+      closePreview();
+      e.preventDefault();
+    } else if (!editing.value && e.key === "Enter" && previewClip.value.kind === "image") {
+      const target = previewClip.value;
+      closePreview();
+      e.shiftKey ? copyOnly(target) : paste(target);
       e.preventDefault();
     } else if (editing.value && e.ctrlKey && e.key === "Enter") {
       savePreview();
@@ -699,6 +835,8 @@ function onKey(e: KeyboardEvent) {
   if (paletteOpen.value) {
     if (e.key === "Escape") {
       paletteDismissed.value = true;
+      window.clearTimeout(searchTimer);
+      void reload();
       e.preventDefault();
       return;
     }
@@ -738,14 +876,26 @@ function onKey(e: KeyboardEvent) {
   } else if (ctrl && key === "p") togglePin(current);
   else if (ctrl && key === "s") toggleFav(current);
   else if (ctrl && key === "d") remove(current);
-  else if (ctrl && /^[1-9]$/.test(e.key)) paste(clips.value[Number(e.key) - 1]);
+  else if (ctrl && key === "o") {
+    const url = current?.kind === "text" ? extractHttpUrl(current.preview) : null;
+    if (url) void openUrl(url);
+    else handled = false;
+  } else if (
+    current &&
+    (e.key === " " || e.code === "Space") &&
+    (ctrl || !query.value || document.activeElement !== searchEl.value)
+  ) {
+    void openPreview(current);
+  } else if (ctrl && /^[1-9]$/.test(e.key)) paste(clips.value[Number(e.key) - 1]);
   else handled = false;
   if (handled) e.preventDefault();
 }
 
 function onScroll() {
-  scrollTop.value = listEl.value?.scrollTop ?? 0;
-  showBackToTop.value = (listEl.value?.scrollTop ?? 0) > 0;
+  const list = listEl.value;
+  scrollTop.value = list?.scrollTop ?? 0;
+  showBackToTop.value = scrollTop.value > 0;
+  if (list && list.scrollHeight - (list.scrollTop + list.clientHeight) < 420) void loadMore();
   window.clearTimeout(scrollTimer);
   scrollTimer = window.setTimeout(() => saveUi({ scrollTop: listEl.value?.scrollTop ?? 0 }), 200);
 }
@@ -771,6 +921,8 @@ function onHidden() {
   window.clearTimeout(searchTimer);
   window.clearTimeout(scrollTimer);
   clips.value = [];
+  hasMore.value = false;
+  loadingMore.value = false;
   page.value = "list"; // Unmount settings listeners while the window is hidden.
   scrollTop.value = 0;
   windowShown = false;
@@ -780,6 +932,8 @@ function onHidden() {
   paletteIndex.value = 0;
   previewGeneration++;
   previewClip.value = null;
+  previewImageSrc.value = "";
+  jsonFormatted.value = false;
   editing.value = false;
   previewBusy.value = false;
   previewError.value = "";
@@ -813,6 +967,7 @@ function itemHint(c: Clip, index: number) {
     c.kind === "image" ? `${c.width}×${c.height}` : "",
     c.source ? `来自 ${c.source}` : "",
     index < 9 ? `Ctrl+${index + 1} 快速粘贴` : "",
+    "Space 预览",
   ].filter(Boolean).join(" · ");
 }
 
@@ -948,6 +1103,7 @@ onUnmounted(() => {
             aria-autocomplete="list"
             :aria-expanded="paletteOpen"
           />
+          <span v-if="resultCountLabel" class="search-count" aria-live="polite">{{ resultCountLabel }}</span>
           <button v-if="query" class="icon-btn clear" title="清除" @click="query = ''"><ClipIcon name="close" /></button>
         </div>
 
@@ -1019,13 +1175,14 @@ onUnmounted(() => {
           <div class="body" :class="{ 'image-body': c.kind === 'image' && c.thumb }">
             <img v-if="c.kind === 'image' && c.thumb" class="thumb" :src="convertFileSrc(c.thumb)" :alt="c.source ? `${c.source} 的缩略图` : '剪贴板图片缩略图'" width="76" height="76" loading="lazy" draggable="false" />
             <div v-if="c.kind === 'image' && c.thumb" class="image-summary">
-              <span class="image-name" :title="c.source || '剪贴板图片'">{{ c.source || '剪贴板图片' }}</span>
+              <span class="image-name" :title="c.source || '剪贴板图片'"><template v-if="activeKeyword"><template v-for="(seg, si) in splitHighlight(c.source || '剪贴板图片', activeKeyword)" :key="si"><mark v-if="seg.hit" class="hl">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></template><template v-else>{{ c.source || '剪贴板图片' }}</template></span>
               <span v-if="c.width && c.height" class="image-dimensions">{{ c.width }} × {{ c.height }}</span>
             </div>
             <div v-else-if="c.color" class="hex-preview"><span class="hex-swatch"><span :style="{ background: c.color }"></span></span><code>{{ c.preview }}</code></div>
-            <div v-else class="text">{{ c.preview }}<span v-if="c.truncated" class="more">…</span></div>
+            <div v-else class="text"><template v-if="activeKeyword"><template v-for="(seg, si) in splitHighlight(c.preview, activeKeyword)" :key="si"><mark v-if="seg.hit" class="hl">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></template><template v-else>{{ c.preview }}</template><span v-if="c.truncated" class="more">…</span></div>
             <div class="item-footer">
               <div class="meta">
+                <span v-if="i < 9" class="shortcut-badge" aria-hidden="true">{{ i + 1 }}</span>
                 <span class="meta-time">{{ timeAgo(c.updatedAt) }}</span>
                 <span class="meta-dot" aria-hidden="true">·</span>
                 <span class="meta-type"><ClipIcon :name="c.kind === 'image' ? 'image' : 'file-text'" class="tiny" />{{ c.kind === 'image' ? '图片' : '文本' }}</span>
@@ -1033,7 +1190,7 @@ onUnmounted(() => {
                 <span v-if="scope !== 'group' && groupName(c.groupId)" class="meta-flag group-flag" :title="groupName(c.groupId) ?? ''"><ClipIcon name="folder" class="tiny" /><span class="group-label">{{ groupName(c.groupId) }}</span></span>
               </div>
               <div class="ops">
-                <button v-if="c.kind === 'text'" class="icon-btn sm" title="查看全文 / 编辑" @click.stop="openPreview(c)"><ClipIcon name="eye" /></button>
+                <button class="icon-btn sm" :title="c.kind === 'image' ? '查看大图 (Space)' : '查看全文 / 编辑 (Space)'" @click.stop="openPreview(c)"><ClipIcon name="eye" /></button>
                 <button
                   class="icon-btn sm star-op"
                   :class="{ active: c.favorite }"
@@ -1082,7 +1239,8 @@ onUnmounted(() => {
 
     <div v-if="clipMenu.open && menuClip" class="menu menu-surface clip-menu" :style="{ left: clipMenu.x + 'px', top: clipMenu.y + 'px' }" @click.stop>
       <button class="menu-row" @click="menuAction('copy')"><ClipIcon name="copy" /><span class="menu-text">仅复制</span><span class="menu-shortcut">Shift+Enter</span></button>
-      <button v-if="menuClip.kind === 'text'" class="menu-row" @click="menuAction('preview')"><ClipIcon name="eye" /><span class="menu-text">查看 / 编辑</span></button>
+      <button class="menu-row" @click="menuAction('preview')"><ClipIcon name="eye" /><span class="menu-text">{{ menuClip.kind === 'image' ? '查看大图' : '查看 / 编辑' }}</span><span class="menu-shortcut">Space</span></button>
+      <button v-if="menuClipUrl" class="menu-row" :title="menuClipUrl" @click="menuAction('open-url')"><ClipIcon name="external-link" /><span class="menu-text">打开链接</span><span class="menu-shortcut">Ctrl+O</span></button>
       <div class="menu-divider"></div>
       <button class="menu-row" @click="openSendMenu(menuClip, $event)"><ClipIcon name="send" /><span class="menu-text">发送到设备</span><ClipIcon name="chevron" class="menu-chevron" /></button>
       <button class="menu-row" @click="openMoveMenu(menuClip, $event)"><ClipIcon name="folder" /><span class="menu-text">移动到分组</span><ClipIcon name="chevron" class="menu-chevron" /></button>
@@ -1143,22 +1301,56 @@ onUnmounted(() => {
       </div>
     </form>
 
-    <section v-if="previewClip" class="preview-panel" aria-label="文本全文预览">
+    <section v-if="previewClip" class="preview-panel" :aria-label="previewClip.kind === 'image' ? '图片预览' : '文本全文预览'">
       <header class="preview-head">
-        <button class="icon-btn" title="返回 (Esc)" @click="closePreview"><ClipIcon name="back" /></button>
-        <div class="preview-title"><ClipIcon :name="editing ? 'edit' : 'file-text'" />{{ editing ? '编辑文本' : '文本全文' }}</div>
-        <span class="preview-size">{{ (editing ? draftText.length : fullText.length).toLocaleString() }} 字符</span>
+        <button class="icon-btn" title="返回 (Esc / Space)" @click="closePreview"><ClipIcon name="back" /></button>
+        <div class="preview-title">
+          <ClipIcon :name="previewClip.kind === 'image' ? 'image' : editing ? 'edit' : 'file-text'" />
+          <span class="preview-title-text">{{ previewClip.kind === 'image' ? (previewClip.source || '剪贴板图片') : editing ? '编辑文本' : '文本全文' }}</span>
+        </div>
+        <span class="preview-size">
+          <template v-if="previewClip.kind === 'image'">
+            {{ previewClip.width && previewClip.height ? `${previewClip.width}×${previewClip.height}` : '' }}{{ previewClip.size ? ` · ${formatBytes(previewClip.size)}` : '' }}
+          </template>
+          <template v-else>{{ (editing ? draftText.length : fullText.length).toLocaleString() }} 字符</template>
+        </span>
         <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" @click="closePreview"><ClipIcon name="close" /></button>
       </header>
       <div v-if="previewError" class="preview-error">{{ previewError }}</div>
-      <div v-if="previewBusy && !fullText" class="preview-loading">正在读取全文…</div>
-      <textarea v-else-if="editing" ref="editorEl" v-model="draftText" class="preview-editor" spellcheck="false"></textarea>
-      <pre v-else class="preview-content">{{ fullText }}</pre>
-      <footer class="preview-foot">
-        <span>{{ editing ? 'Ctrl+Enter 保存 · Esc 取消' : '可选择并复制任意段落' }}</span>
-        <button v-if="editing" class="preview-action" :disabled="previewBusy" @click="savePreview">保存</button>
-        <button v-else class="preview-action" :disabled="previewBusy || !!previewError" @click="startEditing">编辑</button>
-      </footer>
+      <template v-if="previewClip.kind === 'image'">
+        <div v-if="previewBusy && !previewImageSrc" class="preview-loading">正在加载原图…</div>
+        <div v-else-if="previewImageSrc" class="preview-image-stage">
+          <img class="preview-image" :src="previewImageSrc" :alt="previewClip.source || '剪贴板图片'" draggable="false" />
+        </div>
+        <footer class="preview-foot">
+          <span>Enter 粘贴 · Shift+Enter 仅复制 · Space / Esc 关闭</span>
+          <div class="preview-actions">
+            <button class="preview-action secondary" :disabled="previewBusy || !!previewError" @click="transferFromPreview(false)">仅复制</button>
+            <button class="preview-action" :disabled="previewBusy || !!previewError" @click="transferFromPreview(true)">粘贴</button>
+          </div>
+        </footer>
+      </template>
+      <template v-else>
+        <div v-if="previewColorVariants && !editing" class="color-bar">
+          <span class="color-bar-swatch"><span :style="{ background: previewClip.color }"></span></span>
+          <button type="button" class="color-copy-btn" :title="`复制 ${previewColorVariants.hex}`" @click="copyPlainText(previewColorVariants.hex, ' HEX')">HEX <code>{{ previewColorVariants.hex }}</code></button>
+          <button type="button" class="color-copy-btn" :title="`复制 ${previewColorVariants.rgb}`" @click="copyPlainText(previewColorVariants.rgb, ' RGB')">RGB</button>
+          <button type="button" class="color-copy-btn" :title="`复制 ${previewColorVariants.hsl}`" @click="copyPlainText(previewColorVariants.hsl, ' HSL')">HSL</button>
+        </div>
+        <div v-if="previewBusy && !fullText" class="preview-loading">正在读取全文…</div>
+        <textarea v-else-if="editing" ref="editorEl" v-model="draftText" class="preview-editor" spellcheck="false"></textarea>
+        <pre v-else class="preview-content">{{ previewDisplayText }}</pre>
+        <footer class="preview-foot">
+          <span>{{ editing ? 'Ctrl+Enter 保存 · Esc 取消' : 'Space / Esc 关闭 · 可选区复制' }}</span>
+          <div class="preview-actions">
+            <button v-if="!editing && previewUrl" class="preview-action secondary" :title="previewUrl" @click="openUrl(previewUrl)"><ClipIcon name="external-link" class="tiny" />打开链接</button>
+            <button v-if="!editing && previewJsonValue !== null" class="preview-action secondary" @click="jsonFormatted = !jsonFormatted">{{ jsonFormatted ? '查看原文' : '格式化 JSON' }}</button>
+            <button v-if="!editing && previewJsonValue !== null && jsonFormatted" class="preview-action secondary" @click="copyPlainText(previewDisplayText, '格式化 JSON')">复制格式化</button>
+            <button v-if="editing" class="preview-action" :disabled="previewBusy" @click="savePreview">保存</button>
+            <button v-else class="preview-action" :disabled="previewBusy || !!previewError" @click="startEditing">编辑</button>
+          </div>
+        </footer>
+      </template>
     </section>
   </div>
 </template>
@@ -1265,6 +1457,16 @@ onUnmounted(() => {
 .search .clear {
   width: 24px;
   height: 24px;
+}
+.search-count {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .active-filters {
   display: flex;
@@ -1471,6 +1673,32 @@ onUnmounted(() => {
 .more {
   color: var(--muted);
 }
+.hl {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 3px;
+  padding: 0 1px;
+  font-weight: 600;
+}
+.shortcut-badge {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.item.selected .shortcut-badge {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .thumb {
   display: block;
   width: 76px;
@@ -1667,9 +1895,72 @@ onUnmounted(() => {
   padding: 9px 10px;
   border-bottom: 1px solid var(--border);
 }
-.preview-title { display: flex; align-items: center; gap: 7px; flex: 1; font-weight: 600; font-size: var(--fs-lg); }
-.preview-title svg { width: 16px; height: 16px; color: var(--accent); }
-.preview-size { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.preview-title { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; font-weight: 600; font-size: var(--fs-lg); }
+.preview-title svg { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.preview-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-size { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.preview-image-stage {
+  flex: 1;
+  min-height: 0;
+  margin: 10px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: repeating-conic-gradient(var(--hover) 0% 25%, var(--surface-2) 0% 50%) 0 0 / 16px 16px;
+}
+.preview-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-sm);
+}
+.color-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 10px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.color-bar-swatch {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong);
+  background: repeating-conic-gradient(#ccc 0 25%, #fff 0 50%) 0 0 / 8px 8px;
+}
+.color-bar-swatch > span { display: block; width: 100%; height: 100%; }
+.color-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+.color-copy-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.color-copy-btn code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-xs);
+}
 .preview-content,
 .preview-editor {
   flex: 1;
@@ -1692,18 +1983,39 @@ onUnmounted(() => {
 .preview-foot {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 0 10px 10px;
   color: var(--muted);
   font-size: var(--fs-xs);
 }
-.preview-foot span { flex: 1; }
+.preview-foot > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
 .preview-action {
-  padding: 7px 15px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
   border-radius: var(--r-sm);
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+  white-space: nowrap;
+}
+.preview-action.secondary {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 500;
+}
+.preview-action.secondary:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .preview-action:disabled { opacity: .5; }
 .preview-error,

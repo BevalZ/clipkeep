@@ -561,17 +561,41 @@ fn resolve_date_bound(
 }
 
 pub fn list(conn: &Connection, scope: Scope, query: &str) -> rusqlite::Result<Vec<Clip>> {
-    list_at(conn, scope, query, now_ms())
+    list_at_page(conn, scope, query, now_ms(), 0, LIST_LIMIT as usize)
 }
 
+pub fn list_page(
+    conn: &Connection,
+    scope: Scope,
+    query: &str,
+    offset: usize,
+    limit: usize,
+) -> rusqlite::Result<Vec<Clip>> {
+    list_at_page(conn, scope, query, now_ms(), offset, limit)
+}
+
+#[cfg(test)]
 pub(crate) fn list_at(
     conn: &Connection,
     scope: Scope,
     query: &str,
     reference_ms: i64,
 ) -> rusqlite::Result<Vec<Clip>> {
+    list_at_page(conn, scope, query, reference_ms, 0, LIST_LIMIT as usize)
+}
+
+pub(crate) fn list_at_page(
+    conn: &Connection,
+    scope: Scope,
+    query: &str,
+    reference_ms: i64,
+    offset: usize,
+    limit: usize,
+) -> rusqlite::Result<Vec<Clip>> {
     let parsed = crate::search::parse_query(query);
-    if parsed.impossible {
+    let max_rows = LIST_LIMIT as usize;
+    let page_limit = limit.min(max_rows.saturating_sub(offset));
+    if parsed.impossible || page_limit == 0 {
         return Ok(Vec::new());
     }
 
@@ -640,8 +664,10 @@ pub(crate) fn list_at(
         let sql = format!(
             "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
                     size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id
-             FROM clips INDEXED BY {order_index} {where_clause} {ORDER} LIMIT {LIST_LIMIT}"
+             FROM clips INDEXED BY {order_index} {where_clause} {ORDER} LIMIT ? OFFSET ?"
         );
+        args.push((page_limit as i64).into());
+        args.push((offset as i64).into());
         let cacheable = parsed.kind.is_none()
             && !parsed.pinned_only
             && !parsed.favorite_only
@@ -664,7 +690,8 @@ pub(crate) fn list_at(
     );
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
-    let mut result = Vec::new();
+    let mut result = Vec::with_capacity(page_limit.min(128));
+    let mut skipped = 0usize;
     while let Some(row) = rows.next()? {
         let content = row.get_ref(12)?.as_str()?;
         if parsed
@@ -672,8 +699,12 @@ pub(crate) fn list_at(
             .iter()
             .all(|&filter| crate::search::matches_content_filter(filter, content))
         {
+            if skipped < offset {
+                skipped += 1;
+                continue;
+            }
             result.push(map_clip_row(row)?);
-            if result.len() >= LIST_LIMIT as usize {
+            if result.len() >= page_limit {
                 break;
             }
         }
@@ -1835,5 +1866,43 @@ mod tests {
         assert_eq!(ids_at("/today /link"), vec![today]);
         assert_eq!(ids_at("/to2026-01"), vec![jan2026, y2025]);
         assert_eq!(ids_at("/2026-06to"), vec![today, yest]);
+    }
+
+    #[test]
+    fn list_page_paginates_plain_and_content_filtered_queries() {
+        let conn = mem();
+        for i in 0..7 {
+            let text = if i % 2 == 0 {
+                format!("https://example.com/{i}")
+            } else {
+                format!("plain note {i}")
+            };
+            let id = add(&conn, &text, text.len() as i64);
+            let ts = 1000 + i as i64 * 10;
+            conn.execute(
+                "UPDATE clips SET created_at = ?2, updated_at = ?2 WHERE id = ?1",
+                params![id, ts],
+            )
+            .unwrap();
+        }
+        let page_ids = |q: &str, offset: usize, limit: usize| -> Vec<i64> {
+            list_page(&conn, Scope::All, q, offset, limit)
+                .unwrap()
+                .into_iter()
+                .map(|c| c.id)
+                .collect()
+        };
+        let all = page_ids("", 0, 20);
+        assert_eq!(all.len(), 7);
+        assert_eq!(page_ids("", 0, 3), all[0..3]);
+        assert_eq!(page_ids("", 3, 3), all[3..6]);
+        assert_eq!(page_ids("", 6, 3), all[6..7]);
+        assert!(page_ids("", 10, 3).is_empty());
+
+        let links = page_ids("/link", 0, 20);
+        assert_eq!(links.len(), 4);
+        assert_eq!(page_ids("/link", 0, 2), links[0..2]);
+        assert_eq!(page_ids("/link", 2, 2), links[2..4]);
+        assert!(page_ids("/link", 4, 2).is_empty());
     }
 }

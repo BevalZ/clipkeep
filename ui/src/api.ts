@@ -77,9 +77,11 @@ function updateSettings(patch: SettingsPatch): Promise<Settings> {
 }
 
 export const api = {
-  listClips: (scope: Scope, groupId: number | null, query: string) =>
-    invoke<Clip[]>("list_clips", { scope, groupId, query }),
+  listClips: (scope: Scope, groupId: number | null, query: string, offset = 0, limit = 1000) =>
+    invoke<Clip[]>("list_clips", { scope, groupId, query, offset, limit }),
   getClipText: (id: number) => invoke<string>("get_clip_text", { id }),
+  getClipImagePath: (id: number) => invoke<string>("get_clip_image_path", { id }),
+  writeClipboardText: (text: string) => invoke<void>("write_clipboard_text", { text }),
   updateClipText: (id: number, text: string) => invoke<void>("update_clip_text", { id, text }),
   getCapturePaused: () => invoke<boolean>("get_capture_paused"),
   toggleCapturePaused: () => invoke<boolean>("toggle_capture_paused"),
@@ -121,6 +123,7 @@ export const api = {
   importData: () => invoke<string | null>("import_data"),
   // In the browser, never inside our WebView: following a link there replaces the app's page.
   openReleasePage: () => invoke<void>("open_release_page"),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   // Checking, downloading and installing run in the backend and report through `update-state`.
   getUpdateState: () => invoke<UpdateState>("get_update_state"),
   checkUpdate: () => invoke<void>("check_update"),

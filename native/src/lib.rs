@@ -282,12 +282,20 @@ async fn list_clips(
     scope: String,
     group_id: Option<i64>,
     query: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
 ) -> CmdResult<Vec<db::Clip>> {
     // Full substring searches and thumbnail filesystem checks must not occupy the UI thread.
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
-        let mut clips =
-            db::list(&*core.conn()?, scope_of(&scope, group_id), query.trim()).map_err(to_err)?;
+        let mut clips = db::list_page(
+            &*core.conn()?,
+            scope_of(&scope, group_id),
+            query.trim(),
+            offset.unwrap_or(0),
+            limit.unwrap_or(1000),
+        )
+        .map_err(to_err)?;
         for clip in &mut clips {
             if let Some(file) = &clip.file {
                 clip.thumb = core
@@ -300,6 +308,33 @@ async fn list_clips(
     })
     .await
     .map_err(to_err)?
+}
+
+#[tauri::command]
+async fn get_clip_image_path(app: AppHandle, id: i64) -> CmdResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        let (kind, file) = db::get(&*core.conn()?, id)
+            .map_err(to_err)?
+            .ok_or("条目不存在")?;
+        if kind != db::KIND_IMAGE {
+            return Err("只能预览图片条目".into());
+        }
+        let path = core
+            .images
+            .original_file_path(&file)
+            .ok_or("图片文件不存在")?;
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[tauri::command]
+async fn write_clipboard_text(text: String) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || clipboard::write_text(&text).map_err(to_err))
+        .await
+        .map_err(to_err)?
 }
 
 #[tauri::command]
@@ -742,10 +777,14 @@ fn get_rename_safe_mode() -> bool {
     PRESERVE_EDITOR_MODE.load(Ordering::Relaxed)
 }
 
-/// Opens the download page in the user's browser. A link inside the WebView would navigate the
-/// app's own window away; going through Explorer also keeps the browser out of our elevation.
-#[tauri::command]
-fn open_release_page() -> CmdResult<()> {
+fn open_url_in_browser(url: &str) -> CmdResult<()> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let valid_scheme = lower.starts_with("http://") || lower.starts_with("https://");
+    let has_bad_char = trimmed.chars().any(|c| c.is_control() || c.is_whitespace());
+    if !valid_scheme || trimmed.len() > 4096 || has_bad_char {
+        return Err("仅支持打开 http/https 链接".into());
+    }
     #[cfg(windows)]
     let opener = "explorer.exe";
     #[cfg(target_os = "macos")]
@@ -753,10 +792,22 @@ fn open_release_page() -> CmdResult<()> {
     #[cfg(all(not(windows), not(target_os = "macos")))]
     let opener = "xdg-open";
     Command::new(opener)
-        .arg(update::RELEASES_PAGE)
+        .arg(trimmed)
         .spawn()
         .map(drop)
         .map_err(to_err)
+}
+
+/// Opens the download page in the user's browser. A link inside the WebView would navigate the
+/// app's own window away; going through Explorer also keeps the browser out of our elevation.
+#[tauri::command]
+fn open_release_page() -> CmdResult<()> {
+    open_url_in_browser(update::RELEASES_PAGE)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> CmdResult<()> {
+    open_url_in_browser(&url)
 }
 
 #[tauri::command]
@@ -2137,6 +2188,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_clips,
             get_clip_text,
+            get_clip_image_path,
+            write_clipboard_text,
             update_clip_text,
             get_capture_paused,
             toggle_capture_paused,
@@ -2164,6 +2217,7 @@ pub fn run() {
             hide_window,
             get_rename_safe_mode,
             open_release_page,
+            open_external_url,
             get_update_state,
             check_update,
             download_update,
