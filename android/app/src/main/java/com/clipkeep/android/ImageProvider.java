@@ -38,7 +38,7 @@ public final class ImageProvider extends ContentProvider {
         try {
             File file = file(uri); Object[] row = new Object[columns.length];
             for (int i=0; i<columns.length; i++) {
-                if (OpenableColumns.DISPLAY_NAME.equals(columns[i])) row[i] = "clipkeep.png";
+                if (OpenableColumns.DISPLAY_NAME.equals(columns[i])) row[i] = "clipferry.png";
                 else if (OpenableColumns.SIZE.equals(columns[i])) row[i] = file.length();
             }
             result.addRow(row);

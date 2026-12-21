@@ -51,7 +51,7 @@ public final class MainActivity extends Activity {
             return insets.consumeSystemWindowInsets();
         });
         LinearLayout header = row();
-        TextView title = label("clipkeep", 27); title.setTypeface(null, Typeface.BOLD);
+        TextView title = label(getString(R.string.app_name), 27); title.setTypeface(null, Typeface.BOLD);
         header.addView(title, new LinearLayout.LayoutParams(0, dp(52), 1));
         header.addView(button("设备", this::lanDialog)); root.addView(header);
         search = new EditText(this); search.setSingleLine(true); search.setTextSize(16);
@@ -92,7 +92,7 @@ public final class MainActivity extends Activity {
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> copy(rows.get(position).id));
         list.setOnItemLongClickListener((parent, view, position, id) -> { clipActions(rows.get(position)); return true; });
-        TextView empty = label("还没有记录\n点击“粘贴保存”，或从其他应用分享文本、图片到 clipkeep", 16);
+        TextView empty = label("还没有记录\n点击“粘贴保存”，或从其他应用分享文本、图片到拾贴", 16);
         empty.setGravity(Gravity.CENTER); empty.setPadding(0, dp(30), 0, dp(30));
         FrameLayout content = new FrameLayout(this);
         content.addView(list, new FrameLayout.LayoutParams(-1, -1));
@@ -222,7 +222,8 @@ public final class MainActivity extends Activity {
     private void capture(boolean automatic) {
         ClipData data = getSystemService(ClipboardManager.class).getPrimaryClip();
         if (data == null || data.getItemCount() == 0) { if (!automatic) toast("剪贴板为空"); return; }
-        if (automatic && String.valueOf(data.getDescription().getLabel()).startsWith("clipkeep")) return;
+        String sourceLabel = String.valueOf(data.getDescription().getLabel());
+        if (automatic && (sourceLabel.startsWith("clipkeep") || sourceLabel.startsWith("拾贴"))) return;
         ClipData.Item item = data.getItemAt(0);
         android.net.Uri uri = item.getUri(); CharSequence value = item.getText();
         if (uri == null && value == null) { if (!automatic) toast("剪贴板没有文本或图片"); return; }
@@ -263,8 +264,8 @@ public final class MainActivity extends Activity {
         });
     }
     private void copy(long id) {
-        task(() -> app.store.isImage(id) ? ClipData.newUri(getContentResolver(), "clipkeep 图片", ImageProvider.uri(app.store, id))
-                : ClipData.newPlainText("clipkeep", app.store.text(id)), data -> {
+        task(() -> app.store.isImage(id) ? ClipData.newUri(getContentResolver(), "拾贴图片", ImageProvider.uri(app.store, id))
+                : ClipData.newPlainText("拾贴", app.store.text(id)), data -> {
             try { getSystemService(ClipboardManager.class).setPrimaryClip(data); toast("已复制，可到其他应用粘贴"); }
             catch (RuntimeException error) { toast("系统剪贴板无法接收，请使用设备发送"); }
         });
@@ -282,7 +283,7 @@ public final class MainActivity extends Activity {
     private void shareImage(long id) {
         task(() -> ImageProvider.uri(app.store, id), uri -> {
             Intent intent = new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            intent.setClipData(ClipData.newUri(getContentResolver(), "clipkeep 图片", uri));
+            intent.setClipData(ClipData.newUri(getContentResolver(), "拾贴图片", uri));
             startActivity(Intent.createChooser(intent, "分享图片"));
         });
     }
@@ -372,7 +373,7 @@ public final class MainActivity extends Activity {
         targets.setText(preferences().getString("scan_hosts", "")); targets.setMaxLines(4);
         targets.setFilters(new InputFilter[]{new InputFilter.LengthFilter(512)});
         show(new AlertDialog.Builder(this).setTitle("扫描响应设备")
-            .setMessage("同 Wi-Fi 自动广播发现；Tailnet 请输入 100.x IPv4 或 MagicDNS 名称。对方需升级 clipkeep 并开启接收，防火墙允许 UDP/TCP 45788。")
+            .setMessage("同 Wi-Fi 自动广播发现；Tailnet 请输入 100.x IPv4 或 MagicDNS 名称。配对设备需开启接收，防火墙允许 UDP/TCP 45788。")
             .setView(targets).setNegativeButton("取消", null).setPositiveButton("扫描", (d,w) -> {
                 String hosts = targets.getText().toString(); preferences().edit().putString("scan_hosts", hosts).apply();
                 status.setText("正在解析名称并扫描…");
@@ -403,7 +404,7 @@ public final class MainActivity extends Activity {
             show(new AlertDialog.Builder(this).setTitle("选择与电脑相通的本机地址")
                 .setItems(addresses.toArray(new String[0]), (d, i) -> {
                     String code = LanProtocol.PREFIX + addresses.get(i) + ":" + LanProtocol.PORT + "/" + Base64.getUrlEncoder().withoutPadding().encodeToString(receiveKey());
-                    getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("clipkeep 配对码", code));
+                    getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("拾贴配对码", code));
                     toast("配对码已复制；请开启后台接收");
                 }).create());
         });

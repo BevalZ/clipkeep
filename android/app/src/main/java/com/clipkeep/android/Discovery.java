@@ -48,7 +48,7 @@ final class Discovery {
                     if (local.contains(packet.getAddress()) || !LanProtocol.allowed(packet.getAddress()) || packet.getPort() != LanProtocol.PORT) continue;
                     JSONObject json = new JSONObject(new String(buffer, 0, packet.getLength(), StandardCharsets.UTF_8));
                     if (!"CKD1".equals(json.optString("protocol")) || !nonce.equals(json.optString("nonce")) || json.optInt("port") != LanProtocol.PORT) continue;
-                    String address = packet.getAddress().getHostAddress(), name = json.optString("name", "clipkeep");
+                    String address = packet.getAddress().getHostAddress(), name = json.optString("name", "拾贴 ClipFerry");
                     found.put(address, new Device(address, name.substring(0, Math.min(40, name.length()))));
                 } catch (SocketTimeoutException ignored) { } catch (JSONException ignored) { }
             }

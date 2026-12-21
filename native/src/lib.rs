@@ -706,7 +706,7 @@ fn paste_file_name(source: Option<&str>) -> String {
         });
     let stem = stem.unwrap_or_else(|| {
         format!(
-            "clipkeep_{}_{}",
+            "clipferry_{}_{}",
             chrono_stamp(),
             db::now_ms().rem_euclid(1000)
         )
@@ -1201,11 +1201,11 @@ fn update_settings(app: AppHandle, core: State<Core>, patch: SettingsPatch) -> C
 
 #[tauri::command]
 async fn export_data(app: AppHandle) -> CmdResult<Option<String>> {
-    let default_name = format!("clipkeep-backup-{}.ckbak", chrono_stamp());
+    let default_name = format!("clipferry-backup-{}.ckbak", chrono_stamp());
     let Some(path) = app
         .dialog()
         .file()
-        .add_filter("clipkeep 备份", &["ckbak"])
+        .add_filter("拾贴 ClipFerry 备份", &["ckbak"])
         .set_file_name(&default_name)
         .blocking_save_file()
     else {
@@ -1293,7 +1293,7 @@ async fn import_data(app: AppHandle) -> CmdResult<Option<String>> {
     let Some(path) = app
         .dialog()
         .file()
-        .add_filter("clipkeep 备份", &["ckbak"])
+        .add_filter("拾贴 ClipFerry 备份", &["ckbak"])
         .blocking_pick_file()
     else {
         return Ok(None);
@@ -2048,7 +2048,7 @@ fn on_main_focus_changed(app: &AppHandle, focused: bool) {
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let mut tray = TrayIconBuilder::with_id("main")
-        .tooltip("clipkeep 剪贴板")
+        .tooltip(update::TRAY_TOOLTIP)
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
                 button,
@@ -2103,7 +2103,7 @@ pub fn run() {
                 settings.hotkey = Settings::default().hotkey;
                 if !win::set_hotkey(settings.hotkey_enabled, &settings.hotkey) {
                     settings.hotkey_enabled = false;
-                    eprintln!("No global shortcut available; open clipkeep from the tray");
+                    eprintln!("No global shortcut available; open ClipFerry from the tray");
                 }
             }
             clipboard::set_capture_images(settings.capture_images);
@@ -2279,7 +2279,7 @@ pub fn run() {
             import_data
         ])
         .run(tauri::generate_context!())
-        .expect("error while running clipkeep");
+        .expect("error while running ClipFerry");
 }
 
 #[cfg(test)]
@@ -2307,14 +2307,14 @@ mod autostart_task_tests {
         assert_eq!(paste_file_name(Some("设计稿 v2.jpg")), "设计稿 v2.png");
         assert_eq!(paste_file_name(Some(r"a<b>:c?.png")), "abc.png");
         let timed = paste_file_name(None);
-        assert!(timed.starts_with("clipkeep_") && timed.ends_with(".png"));
+        assert!(timed.starts_with("clipferry_") && timed.ends_with(".png"));
         assert!(
             timed
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
         );
-        assert!(paste_file_name(Some("CON.png")).starts_with("clipkeep_"));
-        assert!(paste_file_name(Some("...")).starts_with("clipkeep_"));
+        assert!(paste_file_name(Some("CON.png")).starts_with("clipferry_"));
+        assert!(paste_file_name(Some("...")).starts_with("clipferry_"));
     }
 
     #[test]

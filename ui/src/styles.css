@@ -1,4 +1,4 @@
-/* clipkeep design tokens — one source of truth for both views.
+/* ClipFerry design tokens — one source of truth for both views.
    Neutral grays, a single accent, restrained radii/shadows; adapts to light and dark. */
 :root {
   --bg: #f6f6f7;

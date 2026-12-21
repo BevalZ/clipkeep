@@ -1,4 +1,4 @@
-# clipkeep Android 0.5.0
+# 拾贴 ClipFerry Android 0.6.3
 
 Android 9（API 28）及以上。原生 Java、系统控件、SQLite，无 WebView 和生产环境第三方依赖。支持文本/图片历史、搜索、收藏、置顶、系统分享、图片选择、复制与局域网加密互传。
 
@@ -13,7 +13,7 @@ Android 9（API 28）及以上。原生 Java、系统控件、SQLite，无 WebVi
 
 ### Tailnet
 
-手机和电脑分别安装并连接 Tailscale，使用各自的 **100.64.0.0/10 IPv4 地址**配对。0.3.1 起，扫描目标和手动配对码地址也支持 MagicDNS 短名称（如 `desktop`）及 `.ts.net` 完整名称；将配对码中的 IPv4 替换为该设备名称即可，密钥和端口不变。名称在工作线程解析，单次 DNS 等待最多 3 秒，只连接解析得到的私网 / Tailnet IPv4，不接受公网地址或 IPv6。旧版客户端仍使用 IPv4 配对。也支持使用私网 IPv4 的其他 VPN。手机上的 Tailscale 必须允许 clipkeep 的流量进入 VPN；Tailnet ACL 和系统防火墙需允许 **TCP/UDP 45788**。本客户端不会创建或管理 VPN，也不需要 Tailscale 管理密钥。
+手机和电脑分别安装并连接 Tailscale，使用各自的 **100.64.0.0/10 IPv4 地址**配对。0.3.1 起，扫描目标和手动配对码地址也支持 MagicDNS 短名称（如 `desktop`）及 `.ts.net` 完整名称；将配对码中的 IPv4 替换为该设备名称即可，密钥和端口不变。名称在工作线程解析，单次 DNS 等待最多 3 秒，只连接解析得到的私网 / Tailnet IPv4，不接受公网地址或 IPv6。旧版客户端仍使用 IPv4 配对。也支持使用私网 IPv4 的其他 VPN。手机上的 Tailscale 必须允许拾贴 ClipFerry 的流量进入 VPN；Tailnet ACL 和系统防火墙需允许 **TCP/UDP 45788**。本客户端不会创建或管理 VPN，也不需要 Tailscale 管理密钥。
 
 Tailnet 不转发 Wi-Fi 广播，Android 也无法直接读取另一个应用中的 Tailscale 设备列表。因此在扫描框填入目标的 Tailscale IPv4 或 MagicDNS 名称，多台用空格分隔（最多 32 台），点击扫描即可探测响应客户端；目标列表会保留。当前不支持自动枚举整个 Tailnet、IPv6 或公网地址。Wi-Fi AP 隔离、VPN 路由、ACL 或防火墙阻断时扫描可能为空，也可手动输入配对码。
 

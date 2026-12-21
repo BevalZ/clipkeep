@@ -1,3 +1,17 @@
+## 拾贴 ClipFerry v0.6.3（Windows 和 Android）
+
+clipkeep 正式更名为 **拾贴 ClipFerry**。蓝绿色双页和纸飞机是新的应用图标。感谢上游 [Fomovet/clipkeep](https://github.com/Fomovet/clipkeep) 的原作者和贡献者。
+
+- **Windows** 更新了主面板、托盘、开始菜单和备份对话框。已有安装版可通过应用内更新升级，便携版请退出后替换程序文件。
+- **Android** 更新了启动图标、应用名称和后台接收通知。使用原签名发布，可从 v0.5.0 覆盖升级。
+- **数据和互传** 沿用原有应用标识、历史库、备份格式和配对协议。安装目录和下载文件仍使用 `clipkeep` 名称，方便旧版识别更新。
+
+Windows x64 请选择 `windows-x64-setup.exe` 安装版或 `windows-x64-portable.exe` 便携版。Android 9 及以上手机请选择 `android.apk`，`android.aab` 用于商店分发。校验信息见 `SHA256SUMS` 和 `android-signature.txt`。
+
+[查看新版界面、搜索指令和跨设备配对指南](https://github.com/BevalZ/clipkeep/blob/v0.6.3/README.md)
+
+---
+
 ## clipkeep v0.6.2 (Windows)
 
 本次为 **Windows 桌面端功能更新**（Android 端无改动，继续使用 `v0.5.0`），新增按搜索标签批量清理历史记录（自动保护收藏/置顶/分组）以及全局 `Delete` 键删除与确认开关。

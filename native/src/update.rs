@@ -30,7 +30,7 @@ use tauri::{AppHandle, Emitter};
 const REPO: &str = "BevalZ/clipkeep";
 pub const RELEASES_PAGE: &str = "https://github.com/BevalZ/clipkeep/releases/latest";
 pub const EVENT: &str = "update-state";
-const TRAY_TOOLTIP: &str = "clipkeep 剪贴板";
+pub(crate) const TRAY_TOOLTIP: &str = "拾贴 ClipFerry 剪贴板";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 /// Delay before the start-up check, so it never competes with launching or a slow logon network.

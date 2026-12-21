@@ -42,9 +42,9 @@ const updateDesc = computed(() => {
         ? `发现新版本 v${s.version}。请前往发布页下载适合当前平台的版本`
         : `发现新版本 v${s.version}${s.size ? `（${formatSize(s.size)}）` : ""}，下载完成后由你确认安装`;
     case "downloading": return `正在下载 v${s.version}`;
-    case "ready": return `v${s.version} 已下载并通过校验。安装时 clipkeep 会自动关闭，完成后重新启动，历史记录不受影响`;
+    case "ready": return `v${s.version} 已下载并通过校验。安装时拾贴会自动关闭，完成后重新启动，历史记录不受影响`;
     case "error": return s.message;
-    default: return "从 BevalZ/clipkeep 检查更新，下载后可选择安装";
+    default: return "从项目发布页检查更新，下载后可选择安装";
   }
 });
 const updatePercent = computed(() => {
@@ -335,7 +335,7 @@ onUnmounted(() => {
         <div class="row">
           <div class="label">
             <div class="name">外观</div>
-            <div class="desc">跟随系统时随系统浅色 / 深色自动切换。</div>
+            <div class="desc">可随系统自动切换浅色和深色。</div>
           </div>
           <div class="segmented" role="group" aria-label="外观">
             <button v-for="option in themeOptions" :key="option.id" type="button" :class="{ active: s.theme === option.id }" :aria-pressed="s.theme === option.id" @click="save({ theme: option.id })">{{ option.label }}</button>
@@ -452,7 +452,7 @@ onUnmounted(() => {
         <div v-if="lan.receiveEnabled" class="row lan-code-row">
           <div class="label">
             <div class="name">本机配对码</div>
-            <div class="desc">在另一台设备的 clipkeep 中添加；请通过可信方式传递。TCP/UDP 端口 45788，首次接收可能需要允许系统防火墙访问。安卓可扫描发现；输入本机配对码后可建立双向配对。</div>
+            <div class="desc">在另一台设备的拾贴 ClipFerry 中添加；请通过可信方式传递。TCP/UDP 端口 45788，首次接收可能需要允许系统防火墙访问。安卓可扫描发现；输入本机配对码后可建立双向配对。</div>
           </div>
           <div v-if="lan.localCodes.length" class="lan-addresses">
             <button v-for="item in lan.localCodes" :key="item.address" class="btn" @click="copyCode(item.address)">复制 {{ item.address }}</button>
@@ -573,7 +573,7 @@ onUnmounted(() => {
         </template>
       </div>
 
-      <p class="foot">clipkeep · 数据默认只保存在本机 · 局域网文本传送需手动启用</p>
+      <p class="foot">拾贴 ClipFerry · 数据默认只保存在本机 · 跨设备传送需手动启用</p>
     </div>
   </div>
 </template>

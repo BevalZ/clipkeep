@@ -1,177 +1,131 @@
-> **本仓库基于 [Fomovet/clipkeep](https://github.com/Fomovet/clipkeep) 进行二次开发。** 感谢原作者与上游贡献者提供的基础实现。本 fork 由 [BevalZ](https://github.com/BevalZ) 维护，重点扩展原生 Android 客户端、Windows/Android 加密互传，并改进存储性能、内存使用和数据可靠性。项目继续采用 [MIT 许可证](LICENSE)。
-
-# clipkeep · Windows 与 Android 剪贴板历史
-
 <p align="center">
-  <img src="assets/brand/clipkeep-512.png" width="96" alt="clipkeep 图标">
+  <img src="assets/brand/clipferry-512.png" width="96" alt="拾贴的蓝绿色双页纸飞机图标">
+</p>
+<h1 align="center">拾贴 ClipFerry</h1>
+<p align="center">按 Win+V 找回复制过的文字和图片，在 Windows 与 Android 之间加密互传。</p>
+<p align="center">
+  <a href="https://github.com/BevalZ/clipkeep/releases/latest">下载 Windows 版</a> ·
+  <a href="https://github.com/BevalZ/clipkeep/releases/tag/v0.6.3">下载 Android 版</a> ·
+  <a href="RELEASE_NOTES.md">更新说明</a> ·
+  <a href="https://github.com/BevalZ/clipkeep/issues">反馈问题</a>
 </p>
 
-在电脑上快速找回复制过的文字和图片，在手机与电脑之间加密发送内容。历史保存在本地，无需注册 clipkeep 账号。
+> **二次开发说明**　拾贴由 [BevalZ](https://github.com/BevalZ) 基于 [Fomovet/clipkeep](https://github.com/Fomovet/clipkeep) 二次开发，沿用 [MIT 许可证](LICENSE)。本项目新增原生 Android 客户端和跨设备加密互传，并优化存储、内存占用和数据恢复。[上游对比](UPSTREAM_COMPARISON.md) · [移植记录](UPSTREAM_INTEGRATION.md)
 
-[下载安装](https://github.com/BevalZ/clipkeep/releases/latest) · [更新说明](RELEASE_NOTES.md) · [Android 使用指南](android/README.md) · [反馈问题](https://github.com/BevalZ/clipkeep/issues)
+<p align="center">
+  <img src="assets/screenshots/clipferry-main.png" width="50%" alt="Windows 历史面板中的置顶便签、图片缩略图、色值和链接">
+  &nbsp;
+  <img src="assets/screenshots/clipferry-android.png" width="37.5%" alt="Android 历史列表中的置顶、收藏、搜索和粘贴保存入口">
+</p>
 
-![桌面端浅色与深色界面](assets/screenshots/hero.png)
+截图展示当前源码中的界面。桌面端在浏览器中使用模拟数据，手机端在 Android 15 模拟器中使用示例记录。从 v0.6.3 起，clipkeep 更名为拾贴 ClipFerry。
 
-截图用于展示界面布局，具体功能和样式以所安装版本为准。
+## 开始使用
 
-## 这个 fork 提供什么
+历史记录保存在本机，无需注册账号。两端可以独立使用，配对后可以按条发送文字和图片。
 
-| 能力 | Windows | Android |
+| 平台 | 下载文件 | 第一次使用 |
 | --- | --- | --- |
-| 本地历史 | 文本、图片、资源管理器复制的图片文件 | 文本、图片、系统分享、图片选择器 |
-| 查找与整理 | 搜索、收藏、置顶、分组、全文查看与编辑 | 搜索、收藏、置顶、图片预览 |
-| 跨设备传送 | 文本/图片发送与接收，可选自动发送和收到后复制 | 文本/图片发送与接收、扫描配对、连接测试、后台接收 |
-| 网络 | 同一局域网或可达的私网/Tailnet IPv4，支持 MagicDNS 名称 | 同左；Wi-Fi 广播发现，Tailnet 手动指定扫描目标 |
-| 容量管理 | 普通历史默认 500 MiB，可调整；收藏、置顶、分组记录不自动清理 | 普通历史默认 50 MiB；收藏和置顶不自动清理 |
-| 备份与更新 | `.ckbak` 导入/导出；安装版支持应用内更新，便携版手动替换 | 正式签名 APK 覆盖升级；暂不支持桌面备份格式 |
+| Windows x64 安装版 | `clipkeep-<版本>-windows-x64-setup.exe` | 安装后复制一段文字，按 `Win+V` 呼出面板，点击记录即可粘贴。支持应用内更新。 |
+| Windows x64 便携版 | `clipkeep-<版本>-windows-x64-portable.exe` | 直接运行，点击托盘图标打开面板。更新时退出应用并替换程序文件。 |
+| Android 9 及以上 | `clipkeep-<版本>-android.apk` | 复制内容后点「粘贴保存」，或从其他应用分享给拾贴。点记录复制，长按可预览、收藏、置顶或发送。 |
 
-本 fork 保留上游的桌面体验，并吸收 Windows 焦点恢复、截图兼容、安装更新和 WebView2 优化。双方的版本号分别维护，不能用数字大小判断功能是否齐全。源码差异和移植范围见 [上游对比](UPSTREAM_COMPARISON.md) 与 [移植记录](UPSTREAM_INTEGRATION.md)。
+Windows 需要 WebView2 Runtime，启动时会请求管理员权限，以便向管理员窗口粘贴。当前 Windows 发布包未做 Authenticode 签名。Android 的 `.aab` 用于商店分发，手机安装请选择 APK。两端分别发布，部分版本只包含 Windows。校验文件 `SHA256SUMS` 随安装包提供。[全部版本](https://github.com/BevalZ/clipkeep/releases) · [Android 签名指纹](RELEASE_NOTES.md#安装包)
 
-## 下载与开始使用
+## 在 Windows 上查找和整理记录
 
-从 **[本 fork 的 GitHub Releases](https://github.com/BevalZ/clipkeep/releases/latest)** 下载对应文件。发布包由 GitHub Actions 构建，提供 `SHA256SUMS`；Android 另附签名校验信息。
+按 `Win+V` 或点击托盘图标打开面板。常用内容可以置顶或收藏，同一项目的记录可以放进分组。点击标题栏的图钉固定面板，方便连续粘贴。右键托盘图标可以暂停记录。
 
-| 文件 | 用途 |
+在搜索框输入关键词查找正文或图片文件名。输入 `/` 打开指令列表，用方向键选择，按 `Tab` 或 `Enter` 补全。可以组合多个条件。
+
+| 想做什么 | 输入示例 |
 | --- | --- |
-| `clipkeep-<版本>-windows-x64-setup.exe` | Windows x64 安装版，支持安装、自启维护和应用内更新 |
-| `clipkeep-<版本>-windows-x64-portable.exe` | Windows x64 单文件程序，手动下载替换；历史仍保存到用户数据目录 |
-| `clipkeep-<版本>-android.apk` | Android 9 / API 28 及以上，直接安装 |
-| `clipkeep-<版本>-android.aab` | 应用商店分发用 bundle，不能直接安装到手机 |
+| 找到今天的会议记录 | `/today 会议` |
+| 找最近 7 天文件名含「截图」的图片 | `/7d /img 截图` |
+| 找收藏过的 GitHub 链接 | `/fav /link github` |
+| 按月份查找发票 | `/2026-01to2026-03 发票` |
+| 搜索字面文本 `/img` | `//img` |
+| 预览近 7 天可清理的链接 | `/7d /link clean` |
 
-Windows 需要 WebView2 Runtime，默认请求管理员权限以支持向管理员窗口粘贴，发行包暂未做 Authenticode 签名。Android 正式版沿用本 fork 既有签名，可覆盖同签名旧版；调试包不能直接覆盖正式版。签名指纹见 [发布说明](RELEASE_NOTES.md)。
+还可以用 `/text`、`/pin`、`/git`、`/cmd`、`/ip`、`/json`、`/path`、`/email`、`/color` 和 `/key` 筛选。选中 HEX 色值后可预览颜色，复制为 HEX、RGB 或 HSL。
 
-当前发布目标为 **Windows x64 和 Android**。仓库保留 Linux/macOS 桌面适配代码，尚未纳入本 fork 的正式安装包和实机验收范围。
+**批量清理**需要在筛选条件后追加 `clean` 或 `/clean`。面板会显示待删条数、图片数量、预计释放空间和受保护条数。点击「确认清理」或按 `Ctrl+Enter` 会永久删除全部匹配的普通记录，包括尚未滚动加载的记录。收藏、置顶和已分组的记录会保留。按 `Esc` 可取消清理并保留筛选条件。
 
-### Windows 快捷操作
+<p align="center">
+  <img src="assets/screenshots/clipferry-clean.png" width="46%" alt="深色模式下预览近七天链接的清理范围，三条待删，两条保留">
+  &nbsp;
+  <img src="assets/screenshots/clipferry-settings.png" width="44%" alt="常规设置中的主题、开机自启、窗口位置、图片记录与删除确认">
+</p>
 
-启动后使用 **Win+V** 呼出历史面板，也可点击托盘图标。快捷键可在设置中调整。
+### 常用快捷键
 
 | 按键 | 操作 |
 | --- | --- |
-| `↑` / `↓`、`PageUp` / `PageDown` | 选择记录 |
-| `Enter` | 粘贴到原输入位置 |
-| `Shift+Enter` | 仅复制 |
-| `Ctrl+1` ～ `Ctrl+9` | 粘贴第 1～9 条记录（卡片左下方显示对应数字角标） |
-| `Space` / `Ctrl+Space` | 快速预览当前文本全文或图片原图（再按 `Space` 或 `Esc` 关闭） |
-| `Ctrl+O` | 用系统默认浏览器打开当前记录中的首个 `http(s)://` 链接 |
-| `Ctrl+P` / `Ctrl+S` / `Ctrl+D` | 置顶 / 收藏 / 直接删除 |
-| `Delete` | 删除当前选中记录（任意列表或非编辑预览下生效；默认先弹窗确认，可在设置中改为直接删除） |
-| `Tab` / `Shift+Tab` | 切换列表分类 |
+| `↑` / `↓`、`PageUp` / `PageDown` | 选择记录或翻页 |
+| `Enter` / `Shift+Enter` | 粘贴到原输入位置 / 仅复制 |
+| `Ctrl+1` ～ `Ctrl+9` | 按卡片上的数字粘贴第 1～9 条 |
+| `Space` / `Ctrl+Space` | 预览全文或图片，在搜索框输入关键词时用 `Ctrl+Space` |
+| `Ctrl+O` | 用默认浏览器打开记录中的首个 HTTP 或 HTTPS 链接 |
+| `Ctrl+P` / `Ctrl+S` | 切换置顶 / 收藏 |
+| `Delete` / `Ctrl+D` | 删除选中记录。`Delete` 默认弹窗确认，`Ctrl+D` 直接删除 |
+| `Tab` / `Shift+Tab` | 切换剪贴板、收藏和分组 |
 | `Esc` | 关闭当前菜单、清空搜索或收起面板 |
 
-固定面板支持连续粘贴并保留列表顺序。粘贴前会检查原窗口与输入控件，目标失效或焦点恢复失败时提示错误。资源管理器重命名期间，面板尽量保留原编辑框，使用鼠标点击记录粘贴。
+## 在电脑和手机之间传送
 
-桌面还提供浅色/深色主题、暂停记录、HEX 色值预览，以及可选的“图片粘贴时附带文件名”。图片同时提供位图与命名 PNG，便于上传页面使用原始名称。
+1. 在电脑上打开「设置 → 局域网传送」，启用「接收其他设备的文本和图片」。在「本机配对码」下选择手机可访问的地址，点击复制。
+2. 让手机和电脑连上同一 Wi-Fi。在手机上点「设备 → 扫描响应设备」，选中电脑，粘贴完整配对码，勾选「建立双向配对」并点「添加」。手机接收内容时需开启「后台接收」。
+3. 在电脑上右键点击记录，或在手机上长按记录，选择「发送到设备」并选中对方。收到的内容默认存入历史。开启「收到后复制」后，可直接在目标应用中粘贴。
 
-### 桌面搜索指令
+<p align="center">
+  <img src="assets/screenshots/clipferry-lan.png" width="52%" alt="电脑端的局域网传送设置，包含接收、自动发送和本机配对码">
+  &nbsp;
+  <img src="assets/screenshots/clipferry-android-lan.png" width="33.4%" alt="手机端的设备菜单，包含后台接收、扫描、手动添加和配对管理">
+</p>
 
-在桌面搜索框输入 `/` 可弹出指令补全列表（支持 `↑`/`↓` 选择、`Tab`/`Enter` 补全），可多指令叠加并在末尾追加关键词：
+- **自动发送**默认关闭。电脑可以指定「本机复制后自动发送」的目标，手机可在「设备 → 复制与同步设置」中开启前台监听。收到的内容不会自动回传。Android 10 及以上限制后台读取剪贴板，省电策略或强制停止也可能中断后台接收。
+- **连接方式**支持局域网和可达的私网 IPv4。防火墙需允许 TCP 和 UDP 端口 `45788`。使用 Tailscale 时，在手机扫描框填入目标设备的 Tailscale IPv4 或 MagicDNS 名称。[Android 配对指南](android/README.md)
+- **传输范围**为单条文本或图片，文本上限 2 MiB，PNG 上限 8 MiB 和 1600 万像素。支持 256 KiB 加密分块，完整校验后保存。当前不支持断点续传、任意文件或整库同步。[传输协议](LAN_PROTOCOL.md)
+- **配对码含接收密钥**，请通过可信渠道传递。设备发现仅广播发现请求，配对码由用户提供。若配对码泄露，可重置本机配对码并重新配对。
 
-| 指令 | 别名 | 说明与示例 |
+## 数据、备份与升级
+
+| | Windows | Android |
 | --- | --- | --- |
-| `/img` | `/image` | 列出所有图片；后接关键词可按文件名/来源过滤（如 `/img 截图`） |
-| `/key` | `/token`、`/secret` | 列出 API Key（`sk-`、`ghp_`、`AKIA` 等）、Bearer/JWT Token 与私钥/公钥 |
-| `/link` | `/url` | 列出 `http://`、`https://`、`www.` 等网址（如 `/link github`） |
-| `/git` | — | 列出 Git 命令、`git@...` 仓库地址、`.git` 链接与 `diff --git` |
-| `/cmd` | `/sh` | 列出常见终端命令（`docker`、`cargo`、`curl`、`npm` 等） |
-| `/ip` | — | 列出 IPv4/IPv6 与端口地址（如 `/ip 192.168`） |
-| `/json` | — | 列出合法 JSON 对象或数组 |
-| `/path` | — | 列出 Windows / Unix 本地路径 |
-| `/email` | — | 列出邮箱地址 |
-| `/color` | `/hex` | 列出 HEX / RGB / HSL 色值 |
-| `/text`、`/pin`、`/fav` | `/txt`、`/star` | 按文本类型、置顶或收藏筛选（如 `/fav /link`） |
-| `/today`、`/yesterday` | `/td`、`/yestoday`、`/yd` | 按今天、昨天筛选（如 `/today 会议`） |
-| `/7d`、`/30d`、`/Nd` | `/week`、`/month` | 按近 N 天筛选（如 `/14d /key`） |
-| `/YYYY-MMtoYYYY-MM` | 也支持 `..` 与单日/单月 | 按日期或区间筛选（如 `/2026-01to2026-12 发票`、`/2026-01-15`、`/2026-01to`） |
-| `... clean` | `... /clean` | 清理当前标签匹配的全部普通记录，自动保留收藏、置顶与已分组记录（如 `/img clean`、`/7d /link clean`；先预览再按 `Ctrl+Enter` 或点击按钮确认） |
+| 数据位置 | 安装版和便携版共用 `%APPDATA%\com.clipkeep.clipboard\` | 应用私有目录 |
+| 普通历史容量 | 默认 500 MiB，可调整，设为 `0` 表示不限容量 | 默认 50 MiB |
+| 自动清理时保留 | 收藏、置顶、已分组的记录 | 收藏、置顶的记录 |
+| 备份 | 在设置中导出或合并导入 `.ckbak`，包含记录、图片、收藏和分组 | 暂不支持桌面备份格式 |
 
-未识别的 `/` 内容（如 `/api/v1/key`）会自动回退为普通全文搜索；需要按字面量搜索指令本身时，使用双斜杠转义（如 `//img` 搜索包含 `/img` 的文本）。
+两端按完整文本和图片内容去重，超出容量时从最早的普通记录开始清理。本地数据库和备份文件均为明文，跨设备传输采用认证加密。
 
-### 手机与电脑配对
-
-1. **接收方开启接收**：Windows 在“设置 → 局域网传送”；Android 在“设备”页开启后台接收。
-2. **添加对方**：在发送方输入接收方的配对码。Android 可先“扫描响应设备”，选择设备后输入配对码，并选择建立双向配对。
-3. **发送内容**：Windows 使用记录的发送按钮或右键菜单；Android 长按记录后选择发送到设备。
-4. **选择复制行为**：默认收到后只存入历史。可开启“收到后复制”，再到目标应用手动粘贴；自动发送默认关闭。
-
-配对码包含接收授权密钥，应通过可信渠道传递。设备发现只返回公开设备信息，不广播密钥。传输使用 ChaCha20-Poly1305 认证加密，应用不提供云端历史或内容中转服务。
-
-同一 Wi-Fi 使用 UDP 广播发现；防火墙需允许 **TCP/UDP 45788**。使用 Tailscale 时，各设备需自行连接 Tailnet，并允许对应流量。Tailnet 不转发局域网广播，请在 Android 扫描框输入目标的 Tailscale IPv4 或 MagicDNS 名称；不自动枚举整个 Tailnet。VPN 是否使用中继由其自身网络决定。
-
-传输限制为文本 **2 MiB**、PNG **8 MiB / 1600 万像素**。双方支持时使用 256 KiB 分块，完整接收和校验后才保存；支持取消，不支持断点续传。旧版文本协议仍兼容，旧客户端不因此获得图片或分块能力。完整步骤与后台运行说明见 [Android 指南](android/README.md)，格式见 [LAN_PROTOCOL.md](LAN_PROTOCOL.md)。
-
-## 数据、性能与可靠性
-
-- **精确去重**：文本按完整内容比较，保留空格、大小写和 Unicode 差异；合并时保留收藏/置顶等状态。图片延续各端的内容哈希规则，不做视觉相似去重。
-- **数据库热点优化**：桌面用摘要索引筛选后核对正文，容量统计随事务增量维护；收藏、分组和图片引用查询有专用索引。Android 常规文本保存避免反复遍历图片目录。
-- **列表与图片内存**：桌面使用虚拟列表、合并刷新和隐藏释放；Android 按需加载图片，并使用有界预览缓存。预览缩放不修改原图。
-- **大备份处理**：桌面逐条解析并暂存导入内容，分批导出，减少一次加载整份历史的内存占用。
-- **故障保护**：桌面损坏数据库连同日志和图片归档保留；图片入库期间受保护。容量不足、保存失败等情况返回错误，并回滚相关事务。
-- **Windows 常驻优化**：热键按事件唤醒，隐藏时降低 WebView2 内存目标；托盘页面按需创建，WebView2 进程异常退出时尝试恢复。
-
-这些优化各有取舍：索引增加磁盘空间和写入维护成本，完整子串搜索仍可能扫描正文。已有基准是 **本 fork 优化前后的局部测量**，不是与原仓库的整机性能比较，也不代表 Windows/Android 的总内存或响应时间。方法、结果和限制见 [性能基准](PERFORMANCE.md)、[内存说明](MEMORY.md) 和 [可靠性记录](RELIABILITY.md)。
-
-### 数据位置与升级
-
-Windows 历史、图片和设置位于 `%APPDATA%\com.clipkeep.clipboard\`，便携版也使用该目录。Android 数据保存在应用私有目录，系统云备份不包含历史和配对信息。
-
-本 fork 与原始仓库的 Windows 应用标识相同，可能共用数据目录。切换版本前先正常退出旧实例并导出备份。当前桌面数据库为 schema 4，旧版程序会拒绝打开更高版本数据库，不能直接用原始版 exe 覆盖实现降级。
-
-应用内更新固定指向 **BevalZ/clipkeep**。启动检查可关闭；下载和安装都由用户触发。安装前校验长度与 SHA-256，版本标签不会被重复覆盖。
-
-## 当前限制
-
-- Android 10+ 普通应用不能持续读取后台剪贴板。后台接收通过用户开启的前台服务运行；自动发送依赖应用前台监听或主动分享/粘贴，不是完全后台双向同步。厂商省电、Doze、强制停止或 VPN 断开仍可能中断接收。
-- 暂不支持富文本、任意文件传输、IPv6、完整历史库自动同步，以及 Android 分组和 `.ckbak` 备份。接收确认不等于自动粘贴到其他应用。
-- 本地数据库和备份未加密；配对码应保密。协议的跨连接防重放仍有改进空间，详情见 [对比报告](UPSTREAM_COMPARISON.md)。
-- 自动化测试覆盖存储、协议和模拟 IPC，但 Windows GUI/安装升级、真实 Tailnet、多厂商后台行为仍需实际设备验证。Android 的一项生命周期时序检查仍待硬件加速模拟器或真机复核，见 [验证记录](PERFORMANCE.md)。
+拾贴沿用原应用标识、数据目录和备份格式。Windows 安装目录、程序文件和发布包名称中仍可见 `clipkeep`，应用内更新来源为本仓库。Android 正式版可覆盖同签名旧版。上游程序与本项目可能共用 Windows 数据目录，切换前请退出旧实例并导出备份。当前桌面数据库为 schema 4，旧程序可能拒绝打开升级后的数据库。
 
 ## 从源码构建
 
-桌面使用 Rust stable、Node.js 24 和 Tauri 2 所需的平台依赖；前端为 Vue 3 + TypeScript + Vite，存储为 SQLite WAL。Windows 使用 WebView2。Linux 开发还需 GTK 3、WebKitGTK 4.1、AppIndicator 与 X11 开发库。
+### 桌面端
+
+需要 Node.js 24、Rust stable 和 [Tauri 2 平台依赖](https://v2.tauri.app/start/prerequisites/)。前端使用 Vue 3、TypeScript 和 Vite，历史存储使用 SQLite。以下命令从仓库根目录运行。
 
 ```sh
 npm --prefix ui ci
 cd native
-# 开发模式
 node ../ui/node_modules/@tauri-apps/cli/tauri.js dev
-# 生产构建
-node ../ui/node_modules/@tauri-apps/cli/tauri.js build -- --locked
 ```
 
-桌面构建输出位于 `native/target/release/`；指定 `--target` 时位于相应目标子目录。Windows 加 `--no-bundle` 可只生成可执行文件。其他桌面平台的包格式配置见 `native/tauri.linux.conf.json` 和 `native/tauri.macos.conf.json`。
+退出开发模式后，在 `native` 目录执行 `node ../ui/node_modules/@tauri-apps/cli/tauri.js build -- --locked` 构建发布包。仅检查前端时，在仓库根目录运行 `npm --prefix ui run build`。
 
-Android 需要 JDK 17/21、SDK Platform 35 和 Build Tools 35.0.0：
+### Android
+
+需要 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.0。从仓库根目录运行以下命令，调试包生成在 `android/app/build/outputs/apk/debug/`。
 
 ```sh
 cd android
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-构建、签名与设备测试的完整步骤见 [android/README.md](android/README.md)。
+[Android 构建与测试](android/README.md) · [持续集成](.github/workflows/ci.yml) · [发布流程](.github/workflows/release.yml) · [性能基准](PERFORMANCE.md) · [内存说明](MEMORY.md) · [可靠性记录](RELIABILITY.md)
 
-### 测试与发布
+## 许可证与致谢
 
-```sh
-cargo test --manifest-path native/Cargo.toml --locked
-cargo clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings
-cargo test --manifest-path native/core-tests/Cargo.toml --locked
-npm --prefix ui run build
-```
-
-[CI](.github/workflows/ci.yml) 检查 Windows Rust、前端构建、便携存储/协议、浏览器焦点/更新交互，以及 Android 构建、单元测试和 Lint。原生焦点验收脚本见 [native/tests](native/tests/README.md)。
-
-[Release 工作流](.github/workflows/release.yml) 手动触发：默认只打包；开启 `publish` 后，在各端版本检查、测试、构建及 Android 签名验证通过后，创建版本 tag，上传 Windows/Android 安装文件与 SHA-256 清单，再公开 Release。签名材料来自仓库 Secrets。
-
-## 文档与致谢
-
-| 文档 | 内容 |
-| --- | --- |
-| [发布说明](RELEASE_NOTES.md) | 更新内容、安装包与签名信息 |
-| [Android 指南](android/README.md) | 配对、Tailnet、后台运行、构建与测试 |
-| [性能基准](PERFORMANCE.md) / [内存说明](MEMORY.md) | 优化方法、测量结果与取舍 |
-| [可靠性记录](RELIABILITY.md) | 恢复归档、图片生命周期、事务和设置修复 |
-| [上游对比](UPSTREAM_COMPARISON.md) / [移植记录](UPSTREAM_INTEGRATION.md) | 原始仓库差异、已移植能力及验证范围 |
-| [LAN 协议](LAN_PROTOCOL.md) | 分块格式、能力协商和兼容规则 |
-
-感谢 [Fomovet/clipkeep](https://github.com/Fomovet/clipkeep) 原作者及所有上游贡献者。本仓库保留上游许可证和版权声明，后续扩展同样以 [MIT](LICENSE) 开源。针对本 fork 的问题请提交到 [BevalZ/clipkeep Issues](https://github.com/BevalZ/clipkeep/issues)。
+本项目保留上游版权声明，按 [MIT 许可证](LICENSE) 开源。感谢 [Fomovet/clipkeep](https://github.com/Fomovet/clipkeep) 的原作者及所有上游贡献者。

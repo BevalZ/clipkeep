@@ -5,8 +5,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <application android:name=".ClipkeepApp" android:label="clipkeep"
-        android:icon="@drawable/ic_clipkeep" android:theme="@style/AppTheme"
+    <application android:name=".ClipkeepApp" android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher" android:theme="@style/AppTheme"
         android:allowBackup="false" android:fullBackupContent="@xml/backup_rules" android:dataExtractionRules="@xml/data_extraction_rules" android:supportsRtl="true">
         <service android:name=".ReceiveService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <provider android:name=".ImageProvider" android:authorities="com.clipkeep.android.images"

@@ -514,7 +514,7 @@ fn probe_chunk_capability(target: SocketAddr, key: &[u8; 32]) -> Result<bool, St
 fn discovery_loop(socket: UdpSocket, stop: Arc<AtomicBool>) {
     let name = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "clipkeep Desktop".into());
+        .unwrap_or_else(|_| "拾贴 ClipFerry Desktop".into());
     let name: String = name.chars().take(40).collect();
     let mut buffer = [0u8; 128];
     let mut budget = 20u8;

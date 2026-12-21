@@ -35,8 +35,8 @@ public final class ReceiveService extends Service {
     private Notification notification() {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, ReceiveService.class).setAction("stop"), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, "receive").setSmallIcon(com.clipkeep.android.R.drawable.ic_clipkeep)
-            .setContentTitle("clipkeep 后台接收").setContentText(state)
+        return new Notification.Builder(this, "receive").setSmallIcon(R.drawable.ic_clipferry)
+            .setContentTitle(getString(R.string.app_name) + " 后台接收").setContentText(state)
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(new Notification.Action.Builder(null, "停止接收", stop).build()).build();
     }

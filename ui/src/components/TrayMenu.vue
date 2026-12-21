@@ -112,10 +112,10 @@ onUnmounted(() => {
 <template>
   <div v-if="loaded" class="tray-shell menu-surface">
     <header class="menu-label tray-head">
-      <strong>clipkeep</strong>
+      <strong>拾贴 ClipFerry</strong>
       <span class="tray-status" :class="{ paused }"><i></i>{{ status }}</span>
     </header>
-    <nav class="tray-actions" aria-label="clipkeep 托盘菜单">
+    <nav class="tray-actions" aria-label="拾贴 ClipFerry 托盘菜单">
       <button class="menu-row primary" :disabled="busy" @click="act('show')">
         <ClipIcon name="clipboard" />
         <span class="menu-text">打开主页面</span>
@@ -150,7 +150,7 @@ onUnmounted(() => {
       <div class="menu-divider"></div>
       <button class="menu-row danger" :disabled="busy" @click="act('quit')">
         <ClipIcon name="close" />
-        <span class="menu-text">退出 clipkeep</span>
+        <span class="menu-text">退出拾贴</span>
       </button>
     </nav>
     <p v-if="error" class="tray-error" role="alert">{{ error }}</p>

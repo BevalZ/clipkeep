@@ -68,7 +68,7 @@ def publish(windows_only=False):
             assert ref["object"]["sha"] == sha, "Existing tag points to a different commit"
     if not any(ref["ref"] == f"refs/tags/{tag}" for ref in refs):
         gh("api", "repos/{owner}/{repo}/git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}")
-    gh("release", "create", tag, "--verify-tag", "--draft", "--title", f"clipkeep {tag}",
+    gh("release", "create", tag, "--verify-tag", "--draft", "--title", f"拾贴 ClipFerry {tag}",
        "--notes-file", str(ROOT / "RELEASE_NOTES.md"), *[str(p) for p in sorted(ASSETS.iterdir())])
     # Upload succeeds before making the release public.
     gh("release", "edit", tag, "--draft=false", "--latest")

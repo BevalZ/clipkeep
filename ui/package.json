@@ -1,7 +1,7 @@
 {
-  "name": "clipkeep",
+  "name": "clipferry",
   "private": true,
-  "version": "0.6.2",
+  "version": "0.6.3",
   "license": "MIT",
   "type": "module",
   "scripts": {
