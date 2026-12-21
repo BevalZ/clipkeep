@@ -560,7 +560,7 @@ fn resolve_date_bound(
     Ok(seconds.saturating_mul(1000))
 }
 
-#[cfg(test)]
+#[allow(dead_code)]
 pub fn list(conn: &Connection, scope: Scope, query: &str) -> rusqlite::Result<Vec<Clip>> {
     list_at_page(conn, scope, query, now_ms(), 0, LIST_LIMIT as usize)
 }
