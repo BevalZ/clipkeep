@@ -2145,8 +2145,9 @@ mod tests {
                 },
                 0,
             )
-            .unwrap()
-            .id
+            .unwrap();
+            conn.query_row("SELECT id FROM clips WHERE hash = ?1", [hash], |r| r.get(0))
+                .unwrap()
         };
 
         let img_loose1 = add_img("aa.png", "hash_aa", 1000, "shot1.png");
