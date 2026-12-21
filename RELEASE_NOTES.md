@@ -1,3 +1,31 @@
+## clipkeep v0.6.0 (Windows)
+
+本次为 **Windows 桌面端更新**（Android 端无改动，继续使用 `v0.5.0`），在搜索框中新增 `/` 指令筛选与日期范围查询。
+
+### 新增功能
+
+- **类型与状态筛选**：支持 `/img`（`/image`，可接关键词匹配图片文件名）、`/text`（`/txt`）、`/pin`（置顶）、`/fav`（`/star` 收藏）、`/color`（`/hex` 色值）。
+- **内容模式识别**：
+  - `/key`（`/token`、`/secret`）：筛选 `sk-`、`ghp_`/`github_pat_`、`AKIA`、`Bearer`/JWT、PEM/SSH 私钥与常见 API Token，预览保持原样不打码。
+  - `/link`（`/url`）：筛选 `http(s)://`、`ftp://`、`ws(s)://`、`www.` 链接。
+  - `/git`：筛选 `git` 子命令、SSH/HTTPS `.git` 仓库地址与 `diff --git` 片段。
+  - `/cmd`（`/sh`）、`/ip`（IPv4/IPv6 与 CIDR）、`/json`（严格 JSON 对象/数组）、`/path`（Windows / Unix 路径）、`/email`（邮箱地址）。
+- **日期与日期范围筛选**（按本机时区计算，可与任意指令或关键词组合）：
+  - 相对时间：`/today`（`/td`）、`/yesterday`（`/yestoday`、`/yd`）、`/7d`（`/week`）、`/30d`（`/month`），以及任意 `/Nd`（如 `/14d`）。
+  - 单日 / 单月 / 单年：`/2026`、`/2026-01`、`/2026-01-15`。
+  - 时间区间：`/2026-01to2026-12`、`/2026-01..2026-12`、`/2026-01to`、`/to2026-06`、`/2026-01totoday`（例如 `/2026-01to2026-12 发票` 或 `/today /link github`）。
+- **搜索交互与兼容**：
+  - 输入 `/` 弹出指令联想菜单，支持方向键、`Tab` / `Enter` 补全与中文别名检索；已生效指令以标签展示并支持一键移除。
+  - 多指令自动取交集；未识别的 `/...` 文本（如 `/api/v1/key`）自动回退为普通全文搜索；双斜杠 `//`（如 `//img`）可强制按字面搜索。
+- **发布流程**：Release 工作流新增 `include_android` 开关，支持仅打包并发布 Windows 桌面版本。
+
+### 升级说明
+
+- **数据库兼容**：继续使用 schema 4，无结构变更，可从 `v0.5.0` 直接平滑升级，保留全部历史记录、收藏、置顶与分组；应用内更新也可自动检测并下载本版本。
+- **安装包说明**：本版本仅包含 Windows x64 安装包（`clipkeep-0.6.0-windows-x64-setup.exe`）与便携版（`clipkeep-0.6.0-windows-x64-portable.exe`）及 `SHA256SUMS`。Android 端无变化，请继续使用 `v0.5.0` 的 APK/AAB，LAN 协议与现有 Android 端完全兼容。
+
+---
+
 ## clipkeep v0.5.0
 
 本版本基于 [Fomovet/clipkeep](https://github.com/Fomovet/clipkeep) 二次开发，由 [BevalZ/clipkeep](https://github.com/BevalZ/clipkeep) 发布，包含原生 Android、跨端图片互传及本 fork 的存储与可靠性改进。
