@@ -82,7 +82,7 @@ jobs:
           run_check() {
             if ! out=$("$@" 2>&1); then
               echo "$out"
-              python3 -c 'import sys; s = sys.stdin.read()[:6000].replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print(f"::error::{s}")' <<< "$out"
+              python3 -c 'import sys; s = sys.stdin.read()[-6000:].replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print(f"::error::{s}")' <<< "$out"
               exit 1
             fi
           }

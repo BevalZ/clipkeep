@@ -591,23 +591,22 @@ fn valid_url_authority(authority: &[u8]) -> bool {
     host_port.contains(&b':')
 }
 
+const URL_SCHEMES: &[&[u8]] = &[b"https://", b"http://", b"wss://", b"ftp://", b"ws://"];
+
+fn url_scheme_len(rest: &[u8]) -> Option<usize> {
+    for &scheme in URL_SCHEMES {
+        if rest.len() > scheme.len() && rest[..scheme.len()].eq_ignore_ascii_case(scheme) {
+            return Some(scheme.len());
+        }
+    }
+    None
+}
+
 fn matches_link(text: &str) -> bool {
     let bytes = text.as_bytes();
     for i in 0..bytes.len() {
         let rest = &bytes[i..];
-        let scheme_len = if rest.len() > 8 && rest[..8].eq_ignore_ascii_case(b"https://") {
-            Some(8)
-        } else if rest.len() > 7 && rest[..7].eq_ignore_ascii_case(b"http://") {
-            Some(7)
-        } else if rest.len() > 6 && rest[..6].eq_ignore_ascii_case(b"wss://") {
-            Some(6)
-        } else if rest.len() > 6 && rest[..6].eq_ignore_ascii_case(b"ftp://") {
-            Some(6)
-        } else if rest.len() > 5 && rest[..5].eq_ignore_ascii_case(b"ws://") {
-            Some(5)
-        } else {
-            None
-        };
+        let scheme_len = url_scheme_len(rest);
         let left_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
         if let Some(len) = scheme_len
             && left_ok
