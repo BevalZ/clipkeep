@@ -15,6 +15,7 @@ mod paste_files;
 #[cfg(windows)]
 mod recover;
 mod recovery;
+mod search;
 mod settings;
 mod update;
 #[cfg(windows)]

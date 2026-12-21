@@ -4,6 +4,14 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api, applyTheme, loadUi, saveUi, type Clip, type Group, type LanPeer, type Scope } from "./api";
+import {
+  applySuggestion,
+  filterSuggestions,
+  parseSearchState,
+  removeActiveToken,
+  type ActiveFilterToken,
+  type SlashCommand,
+} from "./commands";
 const SettingsView = defineAsyncComponent(() => import("./components/SettingsView.vue"));
 import { useUpdate } from "./update";
 import ClipIcon from "./components/ClipIcon.vue";
@@ -26,7 +34,31 @@ const groups = ref<Group[]>([]);
 const selected = ref(0);
 const pinnedWindow = ref(false);
 const searchEl = ref<HTMLInputElement | null>(null);
+const paletteEl = ref<HTMLElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
+const searchState = computed(() => parseSearchState(query.value));
+const commandSuggestions = computed(() => filterSuggestions(searchState.value));
+const paletteDismissed = ref(false);
+const paletteIndex = ref(0);
+const paletteOpen = computed(
+  () =>
+    !preserveExplorerRename.value &&
+    !paletteDismissed.value &&
+    Boolean(searchState.value.pending) &&
+    commandSuggestions.value.length > 0,
+);
+const emptyText = computed(() => {
+  if (searchState.value.active.length) {
+    const labels = searchState.value.active.map((t) => t.raw).join(" ");
+    return searchState.value.keyword
+      ? `没有匹配 ${labels}「${searchState.value.keyword}」的内容`
+      : `没有匹配 ${labels} 的内容`;
+  }
+  if (query.value) return "没有匹配的内容";
+  if (scope.value === "fav") return "还没有收藏，划到条目上点星标";
+  if (scope.value === "group") return "这个分组是空的，右键条目可移入";
+  return "复制点什么，它就会出现在这里";
+});
 const showBackToTop = ref(false);
 // Only mount visible rows and a small overscan; decoded thumbnails leave the DOM on scroll.
 const ROW_HEIGHT = 118;
@@ -146,9 +178,46 @@ watch([scope, activeGroup], () => {
 // Debounced so a full-text LIKE scan doesn't run on every keystroke.
 watch(query, () => {
   selected.value = 0;
+  paletteDismissed.value = false;
+  paletteIndex.value = 0;
   window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(reload, 180);
 });
+
+function pickCommand(item: SlashCommand) {
+  const pending = searchState.value.pending;
+  if (!pending) return;
+  query.value = applySuggestion(query.value, pending, item);
+  paletteIndex.value = 0;
+  nextTick(() => {
+    const input = searchEl.value;
+    if (input) {
+      input.focus();
+      input.setSelectionRange(query.value.length, query.value.length);
+    }
+    window.clearTimeout(searchTimer);
+    void reload();
+  });
+}
+
+function removeFilterChip(token: ActiveFilterToken) {
+  query.value = removeActiveToken(query.value, token);
+  nextTick(() => {
+    searchEl.value?.focus();
+    window.clearTimeout(searchTimer);
+    void reload();
+  });
+}
+
+function movePalette(delta: number) {
+  const total = commandSuggestions.value.length;
+  if (!total) return;
+  paletteIndex.value = (paletteIndex.value + delta + total) % total;
+  nextTick(() => {
+    const active = paletteEl.value?.querySelector(".palette-row.active") as HTMLElement | null;
+    active?.scrollIntoView({ block: "nearest" });
+  });
+}
 
 function reportFocusError(error: unknown) {
   const message = String(error);
@@ -459,7 +528,7 @@ function openMoveMenu(c: Clip, e: MouseEvent) {
 }
 
 function dismissMenuBeforeItemClick(e: MouseEvent) {
-  if (!clipMenu.open && !moveMenu.open && !sendMenu.open && !groupMenu.open && !groupEditor.open && !groupPicker.open) return;
+  if (!paletteOpen.value && !clipMenu.open && !moveMenu.open && !sendMenu.open && !groupMenu.open && !groupEditor.open && !groupPicker.open) return;
   e.preventDefault();
   e.stopImmediatePropagation();
   closeMenus();
@@ -467,6 +536,7 @@ function dismissMenuBeforeItemClick(e: MouseEvent) {
 
 function closeMenus() {
   menuGeneration++;
+  paletteDismissed.value = true;
   groupPicker.open = false;
   moveMenu.open = false;
   sendMenu.open = false;
@@ -626,6 +696,31 @@ function onKey(e: KeyboardEvent) {
     }
     return;
   }
+  if (paletteOpen.value) {
+    if (e.key === "Escape") {
+      paletteDismissed.value = true;
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      movePalette(1);
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      movePalette(-1);
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+      const item = commandSuggestions.value[paletteIndex.value];
+      if (item) {
+        pickCommand(item);
+        e.preventDefault();
+        return;
+      }
+    }
+  }
   const current = clips.value[selected.value];
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
@@ -681,6 +776,8 @@ function onHidden() {
   windowShown = false;
   showBackToTop.value = false;
   closeMenus();
+  paletteDismissed.value = false;
+  paletteIndex.value = 0;
   previewGeneration++;
   previewClip.value = null;
   editing.value = false;
@@ -839,10 +936,64 @@ onUnmounted(() => {
         </div>
       </header>
 
-      <div class="search">
-        <ClipIcon name="search" />
-        <input ref="searchEl" :disabled="preserveExplorerRename" v-model="query" placeholder="搜索文本…" spellcheck="false" />
-        <button v-if="query" class="icon-btn clear" title="清除" @click="query = ''"><ClipIcon name="close" /></button>
+      <div class="search-wrap" @click.stop>
+        <div class="search">
+          <ClipIcon name="search" />
+          <input
+            ref="searchEl"
+            :disabled="preserveExplorerRename"
+            v-model="query"
+            placeholder="搜索内容，或输入 / 筛选…"
+            spellcheck="false"
+            aria-autocomplete="list"
+            :aria-expanded="paletteOpen"
+          />
+          <button v-if="query" class="icon-btn clear" title="清除" @click="query = ''"><ClipIcon name="close" /></button>
+        </div>
+
+        <div v-if="searchState.active.length" class="active-filters" aria-label="已启用的筛选指令">
+          <span v-for="(token, idx) in searchState.active" :key="`${token.start}-${idx}`" class="filter-chip" :title="token.raw">
+            <ClipIcon :name="token.icon" class="tiny" />
+            <span>{{ token.label }}</span>
+            <button
+              type="button"
+              class="filter-chip-remove"
+              :title="`移除 ${token.raw}`"
+              :aria-label="`移除 ${token.raw}`"
+              @click="removeFilterChip(token)"
+            >
+              <ClipIcon name="close" />
+            </button>
+          </span>
+        </div>
+
+        <div
+          v-if="paletteOpen"
+          ref="paletteEl"
+          class="menu-surface command-palette"
+          role="listbox"
+          aria-label="搜索指令"
+        >
+          <div class="palette-head">
+            <span>搜索指令</span>
+            <span class="palette-tip">Tab / Enter 补全 · // 转义字面搜索</span>
+          </div>
+          <button
+            v-for="(item, idx) in commandSuggestions"
+            :key="item.cmd"
+            type="button"
+            class="menu-row palette-row"
+            :class="{ active: idx === paletteIndex }"
+            role="option"
+            :aria-selected="idx === paletteIndex"
+            @mousemove="paletteIndex = idx"
+            @mousedown.prevent="pickCommand(item)"
+          >
+            <ClipIcon :name="item.icon" />
+            <code class="palette-cmd">{{ item.cmd }}</code>
+            <span class="palette-desc">{{ item.description }}</span>
+          </button>
+        </div>
       </div>
 
       <button v-if="paused" class="pause-banner" @click="api.toggleCapturePaused()">
@@ -901,17 +1052,7 @@ onUnmounted(() => {
         <li v-if="endRow < clips.length" aria-hidden="true" :style="{ height: `${(clips.length - endRow) * ROW_HEIGHT}px` }"></li>
         <li v-if="!clips.length" class="empty">
           <ClipIcon :name="scope === 'fav' ? 'star' : scope === 'group' ? 'folder' : 'clipboard'" class="empty-icon" />
-          <p>
-            {{
-              query
-                ? "没有匹配的内容"
-                : scope === "fav"
-                  ? "还没有收藏，划到条目上点星标"
-                  : scope === "group"
-                    ? "这个分组是空的，右键条目可移入"
-                    : "复制点什么，它就会出现在这里"
-            }}
-          </p>
+          <p>{{ emptyText }}</p>
         </li>
       </ul>
       <button
@@ -1093,6 +1234,9 @@ onUnmounted(() => {
   .group-trigger { max-width: 96px; }
 }
 
+.search-wrap {
+  position: relative;
+}
 .search {
   display: flex;
   align-items: center;
@@ -1121,6 +1265,104 @@ onUnmounted(() => {
 .search .clear {
   width: 24px;
   height: 24px;
+}
+.active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 10px 4px;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 5px 2px 7px;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.4;
+}
+.filter-chip > svg {
+  width: 12px;
+  height: 12px;
+}
+.filter-chip-remove {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  color: var(--accent);
+  opacity: 0.72;
+  transition: background 0.12s var(--ease), opacity 0.12s var(--ease);
+}
+.filter-chip-remove:hover {
+  background: var(--accent-soft);
+  opacity: 1;
+}
+.filter-chip-remove svg {
+  width: 11px;
+  height: 11px;
+}
+.command-palette {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: calc(100% + 2px);
+  z-index: 20;
+  max-height: 272px;
+  overflow-y: auto;
+}
+.palette-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 8px 4px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.palette-tip {
+  font-weight: 400;
+  opacity: 0.85;
+}
+.palette-row {
+  gap: 7px;
+  min-height: 30px;
+}
+.palette-row.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.palette-row.active > svg {
+  color: var(--accent);
+}
+.palette-cmd {
+  flex: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text);
+}
+.palette-row.active .palette-cmd,
+.palette-row:hover .palette-cmd {
+  color: var(--accent);
+}
+.palette-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.palette-row.active .palette-desc,
+.palette-row:hover .palette-desc {
+  color: var(--text-2);
 }
 .pause-banner,
 .notice-banner {

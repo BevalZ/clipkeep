@@ -7,6 +7,10 @@ on:
         description: Create the version tag and publish a public release after all builds pass
         type: boolean
         default: false
+      include_android:
+        description: Also build, sign, and publish Android APK/AAB artifacts
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -23,7 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - id: version
-        run: python3 scripts/release.py version >> "$GITHUB_OUTPUT"
+        run: |
+          if [ "${{ inputs.include_android }}" = "true" ]; then
+            python3 scripts/release.py version >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/release.py version --windows-only >> "$GITHUB_OUTPUT"
+          fi
 
   desktop:
     needs: version
@@ -56,7 +65,7 @@ jobs:
         working-directory: native
         run: node ../ui/node_modules/@tauri-apps/cli/tauri.js build --target x86_64-pc-windows-msvc -- --locked
       - name: Collect desktop installers
-        run: python3 scripts/release.py collect --target x86_64-pc-windows-msvc --platform windows-x64
+        run: python3 scripts/release.py collect --target x86_64-pc-windows-msvc --platform windows-x64 --windows-only
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows-x64
@@ -64,6 +73,7 @@ jobs:
           if-no-files-found: error
 
   android:
+    if: ${{ inputs.include_android }}
     needs: version
     runs-on: ubuntu-latest
     steps:
@@ -119,7 +129,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: ${{ inputs.publish }}
+    if: ${{ always() && inputs.publish && needs.version.result == 'success' && needs.desktop.result == 'success' && (inputs.include_android && needs.android.result == 'success' || !inputs.include_android && needs.android.result == 'skipped') }}
     needs: [version, desktop, android]
     runs-on: ubuntu-latest
     permissions:
@@ -135,4 +145,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python3 scripts/release.py publish
+        run: |
+          if [ "${{ inputs.include_android }}" = "true" ]; then
+            python3 scripts/release.py publish
+          else
+            python3 scripts/release.py publish --windows-only
+          fi

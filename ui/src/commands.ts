@@ -1,0 +1,409 @@
+export type CommandIconName =
+  | "image"
+  | "file-text"
+  | "pin"
+  | "star"
+  | "palette"
+  | "key"
+  | "link"
+  | "git"
+  | "globe"
+  | "terminal"
+  | "braces"
+  | "folder-open"
+  | "mail"
+  | "calendar";
+
+export type CommandGroup = "content" | "date" | "type";
+
+export interface SlashCommand {
+  cmd: string;
+  aliases: string[];
+  label: string;
+  description: string;
+  example: string;
+  icon: CommandIconName;
+  group: CommandGroup;
+  insertText?: string;
+  template?: boolean;
+}
+
+export interface ActiveFilterToken {
+  raw: string;
+  canonical: string;
+  label: string;
+  icon: CommandIconName;
+  start: number;
+  end: number;
+}
+
+export interface PendingSlash {
+  start: number;
+  end: number;
+  text: string;
+  looksLikeDate: boolean;
+}
+
+export interface SearchState {
+  active: ActiveFilterToken[];
+  pending: PendingSlash | null;
+  keyword: string;
+  escaped: boolean;
+}
+
+const currentYear = new Date().getFullYear();
+
+export const SLASH_COMMANDS: SlashCommand[] = [
+  {
+    cmd: "/img",
+    aliases: ["/image"],
+    label: "图片",
+    description: "列出所有图片，可接文件名",
+    example: "/img 截图",
+    icon: "image",
+    group: "type",
+  },
+  {
+    cmd: "/key",
+    aliases: ["/token", "/secret"],
+    label: "密钥",
+    description: "sk-、Token、私钥等凭据",
+    example: "/key sk-",
+    icon: "key",
+    group: "content",
+  },
+  {
+    cmd: "/link",
+    aliases: ["/url"],
+    label: "链接",
+    description: "http/https、www 网址",
+    example: "/link github",
+    icon: "link",
+    group: "content",
+  },
+  {
+    cmd: "/git",
+    aliases: [],
+    label: "Git",
+    description: "Git 命令、仓库地址、diff",
+    example: "/git rebase",
+    icon: "git",
+    group: "content",
+  },
+  {
+    cmd: "/today",
+    aliases: ["/td"],
+    label: "今天",
+    description: "今天记录的条目",
+    example: "/today 会议",
+    icon: "calendar",
+    group: "date",
+  },
+  {
+    cmd: "/yesterday",
+    aliases: ["/yestoday", "/yd"],
+    label: "昨天",
+    description: "昨天记录的条目",
+    example: "/yesterday 报表",
+    icon: "calendar",
+    group: "date",
+  },
+  {
+    cmd: "/7d",
+    aliases: ["/week"],
+    label: "近 7 天",
+    description: "最近 7 天（支持 /Nd 如 /14d）",
+    example: "/7d /link",
+    icon: "calendar",
+    group: "date",
+  },
+  {
+    cmd: "/30d",
+    aliases: ["/month"],
+    label: "近 30 天",
+    description: "最近 30 天记录",
+    example: "/30d 发票",
+    icon: "calendar",
+    group: "date",
+  },
+  {
+    cmd: `/${currentYear}-01to${currentYear}-12`,
+    aliases: ["/date", "/range"],
+    label: "日期区间",
+    description: "按年/月/日或范围，可接关键词",
+    example: `/${currentYear}-01to${currentYear}-12 发票`,
+    icon: "calendar",
+    group: "date",
+    insertText: `/${currentYear}-`,
+    template: true,
+  },
+  {
+    cmd: "/cmd",
+    aliases: ["/sh"],
+    label: "命令",
+    description: "docker、cargo、curl 等命令",
+    example: "/cmd docker",
+    icon: "terminal",
+    group: "content",
+  },
+  {
+    cmd: "/ip",
+    aliases: [],
+    label: "IP 地址",
+    description: "IPv4 / IPv6 与端口地址",
+    example: "/ip 192.168",
+    icon: "globe",
+    group: "content",
+  },
+  {
+    cmd: "/json",
+    aliases: [],
+    label: "JSON",
+    description: "合法 JSON 对象或数组",
+    example: "/json host",
+    icon: "braces",
+    group: "content",
+  },
+  {
+    cmd: "/path",
+    aliases: [],
+    label: "路径",
+    description: "Windows / Unix 文件路径",
+    example: "/path .png",
+    icon: "folder-open",
+    group: "content",
+  },
+  {
+    cmd: "/email",
+    aliases: [],
+    label: "邮箱",
+    description: "电子邮箱地址",
+    example: "/email @gmail",
+    icon: "mail",
+    group: "content",
+  },
+  {
+    cmd: "/color",
+    aliases: ["/hex"],
+    label: "色值",
+    description: "HEX / RGB / HSL 颜色",
+    example: "/color #256",
+    icon: "palette",
+    group: "type",
+  },
+  {
+    cmd: "/text",
+    aliases: ["/txt"],
+    label: "文本",
+    description: "仅文本条目",
+    example: "/text 合同",
+    icon: "file-text",
+    group: "type",
+  },
+  {
+    cmd: "/pin",
+    aliases: [],
+    label: "置顶",
+    description: "仅置顶条目",
+    example: "/pin",
+    icon: "pin",
+    group: "type",
+  },
+  {
+    cmd: "/fav",
+    aliases: ["/star"],
+    label: "收藏",
+    description: "仅收藏条目",
+    example: "/fav /link",
+    icon: "star",
+    group: "type",
+  },
+];
+
+const STATIC_LOOKUP = new Map<string, SlashCommand>();
+for (const item of SLASH_COMMANDS) {
+  if (item.template) continue;
+  STATIC_LOOKUP.set(item.cmd, item);
+  for (const alias of item.aliases) {
+    STATIC_LOOKUP.set(alias, item);
+  }
+}
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) {
+    return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+  }
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
+function formatDateAtom(atom: string): string | null {
+  if (atom === "today" || atom === "td") return "今天";
+  if (atom === "yesterday" || atom === "yestoday" || atom === "yd") return "昨天";
+  const parts = atom.split("-");
+  if (parts.length < 1 || parts.length > 3) return null;
+  if (!/^\d{4}$/.test(parts[0])) return null;
+  const year = Number(parts[0]);
+  if (year < 1970 || year > 2100) return null;
+  if (parts.length === 1) return `${year}`;
+  if (!/^\d{1,2}$/.test(parts[1])) return null;
+  const month = Number(parts[1]);
+  if (month < 1 || month > 12) return null;
+  const mm = String(month).padStart(2, "0");
+  if (parts.length === 2) return `${year}-${mm}`;
+  if (!/^\d{1,2}$/.test(parts[2])) return null;
+  const day = Number(parts[2]);
+  if (day < 1 || day > daysInMonth(year, month)) return null;
+  const dd = String(day).padStart(2, "0");
+  return `${year}-${mm}-${dd}`;
+}
+
+function splitDateRange(lower: string): [string, string] | null {
+  const dots = lower.indexOf("..");
+  if (dots >= 0) {
+    const right = lower.slice(dots + 2);
+    return right.includes("..") ? null : [lower.slice(0, dots), right];
+  }
+  if (lower.startsWith("todayto")) {
+    const rest = lower.slice(7);
+    return !rest.includes("to") || rest === "today" || rest === "yestoday" ? ["today", rest] : null;
+  }
+  if (lower.startsWith("yestodayto")) {
+    const rest = lower.slice(10);
+    return !rest.includes("to") || rest === "today" || rest === "yestoday" ? ["yestoday", rest] : null;
+  }
+  const to = lower.indexOf("to");
+  if (to >= 0) {
+    if (to === 0 && lower === "today") return null;
+    if (lower === "to") return null;
+    const left = lower.slice(0, to);
+    const right = lower.slice(to + 2);
+    if (!right.includes("to") || right === "today" || right === "yestoday") {
+      return [left, right];
+    }
+  }
+  return null;
+}
+
+function parseDynamicDateLabel(body: string): string | null {
+  if (/^\d+d$/.test(body)) {
+    const days = Number(body.slice(0, -1));
+    if (days >= 1 && days <= 3650) return `近 ${days} 天`;
+    return null;
+  }
+  const range = splitDateRange(body);
+  if (range) {
+    const [left, right] = range;
+    if (!left && !right) return null;
+    const startLabel = left ? formatDateAtom(left) : null;
+    const endLabel = right ? formatDateAtom(right) : null;
+    if (left && !startLabel) return null;
+    if (right && !endLabel) return null;
+    if (startLabel && endLabel) return `${startLabel} 至 ${endLabel}`;
+    if (startLabel) return `${startLabel} 起`;
+    return `截至 ${endLabel}`;
+  }
+  return formatDateAtom(body);
+}
+
+function recognizeToken(token: string): { canonical: string; label: string; icon: CommandIconName } | null {
+  if (!token.startsWith("/") || token.length < 2) return null;
+  const body = token.slice(1);
+  if (body.includes("/")) return null;
+  const lower = token.toLowerCase();
+  const staticCmd = STATIC_LOOKUP.get(lower);
+  if (staticCmd) {
+    return { canonical: staticCmd.cmd, label: staticCmd.label, icon: staticCmd.icon };
+  }
+  const dateLabel = parseDynamicDateLabel(lower.slice(1));
+  if (dateLabel) {
+    return { canonical: lower, label: dateLabel, icon: "calendar" };
+  }
+  return null;
+}
+
+export function parseSearchState(query: string): SearchState {
+  if (!query) return { active: [], pending: null, keyword: "", escaped: false };
+
+  let pos = 0;
+  while (pos < query.length && /\s/.test(query[pos])) pos++;
+  if (query.slice(pos).startsWith("//")) {
+    return { active: [], pending: null, keyword: query.slice(pos + 1), escaped: true };
+  }
+
+  const active: ActiveFilterToken[] = [];
+  let pending: PendingSlash | null = null;
+
+  while (pos < query.length) {
+    while (pos < query.length && /\s/.test(query[pos])) pos++;
+    if (pos >= query.length) break;
+    if (query[pos] !== "/") break;
+    if (active.length > 0 && query.slice(pos).startsWith("//")) {
+      return { active, pending: null, keyword: query.slice(pos + 1), escaped: true };
+    }
+    let end = pos;
+    while (end < query.length && !/\s/.test(query[end])) end++;
+    const token = query.slice(pos, end);
+    const recognized = recognizeToken(token);
+    if (recognized) {
+      active.push({
+        raw: token,
+        canonical: recognized.canonical,
+        label: recognized.label,
+        icon: recognized.icon,
+        start: pos,
+        end,
+      });
+      pos = end;
+      continue;
+    }
+    if (end === query.length && !token.slice(1).includes("/")) {
+      pending = {
+        start: pos,
+        end,
+        text: token,
+        looksLikeDate: /^\/\d/.test(token) || /^\/to/i.test(token),
+      };
+    }
+    break;
+  }
+
+  const keyword = pending ? "" : active.length > 0 ? query.slice(pos).trimStart() : query;
+  return { active, pending, keyword, escaped: false };
+}
+
+export function filterSuggestions(state: SearchState): SlashCommand[] {
+  if (!state.pending) return [];
+  const needle = state.pending.text.toLowerCase();
+  const activeSet = new Set(state.active.map((t) => t.canonical));
+  const pool = SLASH_COMMANDS.filter((item) => item.template || !activeSet.has(item.cmd));
+  if (needle === "/") return pool;
+  const body = needle.slice(1);
+  return pool.filter((item) => {
+    if (item.template) {
+      if (item.aliases.some((alias) => alias.toLowerCase().startsWith(needle))) return true;
+      if (item.label.toLowerCase().includes(body)) return true;
+      const prefix = item.insertText?.toLowerCase();
+      return Boolean(prefix && prefix.startsWith(needle) && needle.length < prefix.length);
+    }
+    if (item.cmd.toLowerCase().startsWith(needle)) return true;
+    if (item.aliases.some((alias) => alias.toLowerCase().startsWith(needle))) return true;
+    if (item.label.toLowerCase().includes(body)) return true;
+    return false;
+  });
+}
+
+export function applySuggestion(query: string, pending: PendingSlash, item: SlashCommand): string {
+  const insert = item.insertText ?? `${item.cmd} `;
+  return query.slice(0, pending.start) + insert + query.slice(pending.end);
+}
+
+export function removeActiveToken(query: string, token: ActiveFilterToken): string {
+  let start = token.start;
+  let end = token.end;
+  if (end < query.length && /\s/.test(query[end])) {
+    while (end < query.length && /\s/.test(query[end])) end++;
+  } else if (start > 0 && /\s/.test(query[start - 1])) {
+    while (start > 0 && /\s/.test(query[start - 1])) start--;
+  }
+  return (query.slice(0, start) + query.slice(end)).replace(/^\s+/, "");
+}

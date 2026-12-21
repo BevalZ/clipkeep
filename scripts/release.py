@@ -12,36 +12,41 @@ ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "release-assets"
 
 
-def version():
+def version(windows_only=False):
     value = json.loads((ROOT / "native/tauri.conf.json").read_text(encoding="utf-8"))["version"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", value), "Invalid release version"
     cargo = (ROOT / "native/Cargo.toml").read_text(encoding="utf-8")
     assert re.search(r'^version = "' + re.escape(value) + '"$', cargo, re.M)
     assert json.loads((ROOT / "ui/package.json").read_text(encoding="utf-8"))["version"] == value
-    android = (ROOT / "android/app/build.gradle").read_text(encoding="utf-8")
-    assert f"versionName '{value}'" in android, "Android version differs"
+    if not windows_only:
+        android = (ROOT / "android/app/build.gradle").read_text(encoding="utf-8")
+        assert f"versionName '{value}'" in android, "Android version differs"
     return value
 
 
-def collect(target, platform):
+def collect(target, platform, windows_only=False):
     build = ROOT / "native/target" / target / "release"
     ASSETS.mkdir(exist_ok=True)
     assert platform == "windows-x64", "Only Windows desktop releases are enabled"
     matches = list((build / "bundle" / "nsis").glob("*.exe"))
     assert len(matches) == 1, f"Expected one NSIS installer, found {matches}"
-    shutil.copy2(matches[0], ASSETS / f"clipkeep-{version()}-windows-x64-setup.exe")
-    shutil.copy2(build / "clipkeep.exe", ASSETS / f"clipkeep-{version()}-windows-x64-portable.exe")
+    value = version(windows_only=windows_only)
+    shutil.copy2(matches[0], ASSETS / f"clipkeep-{value}-windows-x64-setup.exe")
+    shutil.copy2(build / "clipkeep.exe", ASSETS / f"clipkeep-{value}-windows-x64-portable.exe")
 
 
 def gh(*args):
     return subprocess.check_output(["gh", *args], text=True).strip()
 
 
-def publish():
-    value = version()
+def publish(windows_only=False):
+    value = version(windows_only=windows_only)
     tag = f"v{value}"
-    expected = ["windows-x64-setup.exe", "windows-x64-portable.exe", "android.apk", "android.aab"]
-    allowed = {f"clipkeep-{value}-{name}" for name in expected} | {"android-signature.txt", "SHA256SUMS"}
+    expected = ["windows-x64-setup.exe", "windows-x64-portable.exe"]
+    allowed = {f"clipkeep-{value}-{name}" for name in expected} | {"SHA256SUMS"}
+    if not windows_only:
+        expected.extend(["android.apk", "android.aab"])
+        allowed |= {f"clipkeep-{value}-android.apk", f"clipkeep-{value}-android.aab", "android-signature.txt"}
     assert all(p.name in allowed for p in ASSETS.iterdir()), "Unexpected release artifact"
     for name in expected:
         path = ASSETS / f"clipkeep-{value}-{name}"
@@ -75,10 +80,11 @@ if __name__ == "__main__":
     parser.add_argument("command", choices=["version", "collect", "publish"])
     parser.add_argument("--target")
     parser.add_argument("--platform")
+    parser.add_argument("--windows-only", action="store_true")
     args = parser.parse_args()
     if args.command == "version":
-        print(f"version={version()}")
+        print(f"version={version(windows_only=args.windows_only)}")
     elif args.command == "collect":
-        collect(args.target, args.platform)
+        collect(args.target, args.platform, windows_only=args.windows_only)
     else:
-        publish()
+        publish(windows_only=args.windows_only)

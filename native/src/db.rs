@@ -498,82 +498,187 @@ fn delete_where(
     Ok(files)
 }
 
+fn escape_like(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+fn map_clip_row(r: &rusqlite::Row) -> rusqlite::Result<Clip> {
+    let kind: String = r.get(1)?;
+    let body: String = r.get(2)?;
+    let is_image = kind == KIND_IMAGE;
+    let truncated = !is_image && r.get::<_, Option<bool>>(4)?.unwrap_or(false);
+    let color = if !is_image && !truncated {
+        hex_color(&body)
+    } else {
+        None
+    };
+    let (preview, file) = if is_image {
+        (String::new(), Some(body))
+    } else {
+        (body, None)
+    };
+    Ok(Clip {
+        id: r.get(0)?,
+        preview,
+        file,
+        kind,
+        size: r.get(3)?,
+        truncated,
+        color,
+        width: r.get(5)?,
+        height: r.get(6)?,
+        favorite: r.get::<_, i64>(7)? != 0,
+        pinned: r.get::<_, i64>(8)? != 0,
+        updated_at: r.get(9)?,
+        source: r.get(10)?,
+        group_id: r.get(11)?,
+        thumb: None,
+    })
+}
+
+fn resolve_date_bound(
+    conn: &Connection,
+    bound: crate::search::DateBound,
+    reference_ms: i64,
+) -> rusqlite::Result<i64> {
+    let seconds: i64 = match bound {
+        crate::search::DateBound::RelativeDay(days) => {
+            let offset = format!("{days:+} days");
+            conn.prepare_cached(
+                "SELECT CAST(strftime('%s', ?1 / 1000, 'unixepoch', 'localtime', 'start of day', ?2, 'utc') AS INTEGER)",
+            )?
+            .query_row(params![reference_ms, offset], |r| r.get(0))?
+        }
+        crate::search::DateBound::LocalDate { year, month, day } => {
+            let literal = format!("{year:04}-{month:02}-{day:02} 00:00:00");
+            conn.prepare_cached("SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER)")?
+                .query_row(params![literal], |r| r.get(0))?
+        }
+    };
+    Ok(seconds.saturating_mul(1000))
+}
+
 pub fn list(conn: &Connection, scope: Scope, query: &str) -> rusqlite::Result<Vec<Clip>> {
-    let mut filters = Vec::new();
+    list_at(conn, scope, query, now_ms())
+}
+
+pub(crate) fn list_at(
+    conn: &Connection,
+    scope: Scope,
+    query: &str,
+    reference_ms: i64,
+) -> rusqlite::Result<Vec<Clip>> {
+    let parsed = crate::search::parse_query(query);
+    if parsed.impossible {
+        return Ok(Vec::new());
+    }
+
+    let mut filters = Vec::<String>::new();
     let mut args = Vec::<rusqlite::types::Value>::new();
-    let order_index = match scope {
+    let mut order_index = match scope {
         Scope::All => "idx_clips_order",
         Scope::Favorites => {
-            filters.push("favorite = 1");
+            filters.push("favorite = 1".into());
             "idx_clips_favorite_order"
         }
         Scope::Group(id) => {
-            filters.push("group_id = ?");
+            filters.push("group_id = ?".into());
             args.push(id.into());
             "idx_clips_group_order"
         }
     };
-    if !query.is_empty() {
-        filters.push("(kind = 'text' AND content LIKE ? ESCAPE '\\')");
-        args.push(
-            format!(
-                "%{}%",
-                query
-                    .replace('\\', "\\\\")
-                    .replace('%', "\\%")
-                    .replace('_', "\\_")
-            )
-            .into(),
-        );
+    if parsed.favorite_only && !matches!(scope, Scope::Favorites) {
+        filters.push("favorite = 1".into());
+        if matches!(scope, Scope::All) {
+            order_index = "idx_clips_favorite_order";
+        }
     }
+    if parsed.pinned_only {
+        filters.push("pinned = 1".into());
+    }
+    match parsed.kind {
+        Some(crate::search::KindFilter::Image) => filters.push("kind = 'image'".into()),
+        Some(crate::search::KindFilter::Text) => filters.push("kind = 'text'".into()),
+        None => {}
+    }
+    for range in &parsed.date_ranges {
+        if let Some(start) = range.start {
+            filters.push("updated_at >= ?".into());
+            args.push(resolve_date_bound(conn, start, reference_ms)?.into());
+        }
+        if let Some(end) = range.end {
+            filters.push("updated_at < ?".into());
+            args.push(resolve_date_bound(conn, end, reference_ms)?.into());
+        }
+    }
+    if !parsed.keyword.is_empty() {
+        let pattern = format!("%{}%", escape_like(parsed.keyword));
+        if parsed.kind == Some(crate::search::KindFilter::Image) {
+            filters.push("COALESCE(source, '') LIKE ? ESCAPE '\\'".into());
+        } else {
+            filters.push("(kind = 'text' AND content LIKE ? ESCAPE '\\')".into());
+        }
+        args.push(pattern.into());
+    }
+    for &content_filter in &parsed.content_filters {
+        if let Some(prefilter) = content_filter.sql_prefilter() {
+            filters.push(prefilter.into());
+        }
+    }
+
     let where_clause = if filters.is_empty() {
         String::new()
     } else {
         format!("WHERE {}", filters.join(" AND "))
     };
-    // A leading-wildcard search cannot use a text index. Walk in display order so the new
-    // content-key index does not turn a common kind='text' filter into random body reads + sort.
+
+    if parsed.content_filters.is_empty() {
+        // A leading-wildcard search cannot use a text index. Walk in display order so the new
+        // content-key index does not turn a common kind='text' filter into random body reads + sort.
+        let sql = format!(
+            "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
+                    size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id
+             FROM clips INDEXED BY {order_index} {where_clause} {ORDER} LIMIT {LIST_LIMIT}"
+        );
+        let cacheable = parsed.kind.is_none()
+            && !parsed.pinned_only
+            && !parsed.favorite_only
+            && parsed.date_ranges.is_empty();
+        if cacheable {
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(args), map_clip_row)?;
+            return rows.collect();
+        }
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), map_clip_row)?;
+        return rows.collect();
+    }
+
+    // Stream ordered candidates and evaluate deterministic Rust matchers without cloning rejected bodies.
     let sql = format!(
         "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
-                size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id
-         FROM clips INDEXED BY {order_index} {where_clause} {ORDER} LIMIT {LIST_LIMIT}"
+                size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, content
+         FROM clips INDEXED BY {order_index} {where_clause} {ORDER}"
     );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let map = |r: &rusqlite::Row| {
-        let kind: String = r.get(1)?;
-        let body: String = r.get(2)?;
-        let is_image = kind == KIND_IMAGE;
-        let truncated = !is_image && r.get::<_, Option<bool>>(4)?.unwrap_or(false);
-        let color = if !is_image && !truncated {
-            hex_color(&body)
-        } else {
-            None
-        };
-        let (preview, file) = if is_image {
-            (String::new(), Some(body))
-        } else {
-            (body, None)
-        };
-        Ok(Clip {
-            id: r.get(0)?,
-            preview,
-            file,
-            kind,
-            size: r.get(3)?,
-            truncated,
-            color,
-            width: r.get(5)?,
-            height: r.get(6)?,
-            favorite: r.get::<_, i64>(7)? != 0,
-            pinned: r.get::<_, i64>(8)? != 0,
-            updated_at: r.get(9)?,
-            source: r.get(10)?,
-            group_id: r.get(11)?,
-            thumb: None,
-        })
-    };
-    let rows = stmt.query_map(rusqlite::params_from_iter(args), map)?;
-    rows.collect()
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next()? {
+        let content = row.get_ref(12)?.as_str()?;
+        if parsed
+            .content_filters
+            .iter()
+            .all(|&filter| crate::search::matches_content_filter(filter, content))
+        {
+            result.push(map_clip_row(row)?);
+            if result.len() >= LIST_LIMIT as usize {
+                break;
+            }
+        }
+    }
+    Ok(result)
 }
 
 #[cfg(windows)]
@@ -1569,5 +1674,163 @@ mod tests {
                 protected_bytes: 50
             }
         );
+    }
+
+    #[test]
+    fn slash_commands_filter_metadata_content_and_combinations() {
+        let conn = mem();
+        let img1 = {
+            let clip = NewClip {
+                kind: KIND_IMAGE,
+                content: "shot1.png",
+                hash: "img-shot1",
+                width: Some(100),
+                height: Some(80),
+                size: 500,
+                source: Some("微信截图_2026.png"),
+            };
+            upsert(&conn, &clip, 0).unwrap();
+            conn.query_row("SELECT id FROM clips WHERE hash = 'img-shot1'", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        let _img2 = {
+            let clip = NewClip {
+                kind: KIND_IMAGE,
+                content: "shot2.png",
+                hash: "img-shot2",
+                width: Some(200),
+                height: Some(120),
+                size: 800,
+                source: Some("diagram.png"),
+            };
+            upsert(&conn, &clip, 0).unwrap();
+            conn.query_row("SELECT id FROM clips WHERE hash = 'img-shot2'", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+
+        let key_openai = add(&conn, concat!("sk-proj-", "abcDEF1234567890"), 24);
+        let key_anthropic = add(&conn, concat!("sk-ant-", "api03-abcdef1234567890"), 29);
+        let link_gh = add(&conn, "https://github.com/BevalZ/clipkeep", 36);
+        let link_docs = add(&conn, "https://example.com/docs", 24);
+        let git_cmd = add(&conn, "git rebase -i main", 18);
+        let git_ssh = add(&conn, "git@github.com:BevalZ/clipkeep.git", 34);
+        let ip_lan = add(&conn, "192.168.1.50:45788", 18);
+        let cmd_docker = add(&conn, "docker compose up -d", 20);
+        let json_cfg = add(&conn, r#"{"host":"127.0.0.1","port":8080}"#, 32);
+        let win_path = add(&conn, r"C:\Users\alice\clipkeep\notes.txt", 33);
+        let email_row = add(&conn, "support@clipkeep.dev", 20);
+        let color_row = add(&conn, "#2563eb", 7);
+        let literal_slash = add(&conn, "/img is a command and /api/v1/key is a route", 44);
+        let _false_key = add(&conn, "task-1234567890abcdef", 21);
+
+        toggle_favorite(&conn, link_gh).unwrap();
+        toggle_pinned(&conn, key_openai).unwrap();
+
+        let ids = |q: &str| -> Vec<i64> {
+            list(&conn, Scope::All, q)
+                .unwrap()
+                .into_iter()
+                .map(|c| c.id)
+                .collect()
+        };
+
+        // Type & state commands
+        assert_eq!(ids("/img").len(), 2);
+        assert_eq!(ids("/img 截图"), vec![img1]);
+        assert!(ids("/text").iter().all(|&id| id != img1));
+        assert_eq!(ids("/pin"), vec![key_openai]);
+        assert_eq!(ids("/fav"), vec![link_gh]);
+
+        // Content commands
+        let key_hits = ids("/key");
+        assert!(key_hits.contains(&key_openai) && key_hits.contains(&key_anthropic));
+        assert_eq!(key_hits.len(), 2);
+        assert_eq!(ids("/key sk-ant"), vec![key_anthropic]);
+
+        let link_hits = ids("/link");
+        assert!(link_hits.contains(&link_gh) && link_hits.contains(&link_docs));
+        assert_eq!(ids("/link github"), vec![link_gh]);
+        assert_eq!(ids("/fav /link"), vec![link_gh]);
+
+        let git_hits = ids("/git");
+        assert!(git_hits.contains(&git_cmd) && git_hits.contains(&git_ssh));
+        assert_eq!(ids("/git rebase"), vec![git_cmd]);
+
+        let ip_hits = ids("/ip");
+        assert!(ip_hits.contains(&ip_lan) && ip_hits.contains(&json_cfg));
+
+        let cmd_hits = ids("/cmd");
+        assert!(cmd_hits.contains(&cmd_docker) && cmd_hits.contains(&git_cmd));
+
+        assert_eq!(ids("/json"), vec![json_cfg]);
+        assert!(ids("/path").contains(&win_path));
+        assert_eq!(ids("/email"), vec![email_row]);
+        assert_eq!(ids("/color"), vec![color_row]);
+
+        // Contradictory filters return empty cleanly
+        assert!(ids("/img /link").is_empty());
+
+        // Literal escape and unrecognized slash fallback
+        assert_eq!(ids("//img"), vec![literal_slash]);
+        assert_eq!(ids("/api/v1/key"), vec![literal_slash]);
+    }
+
+    #[test]
+    fn slash_date_and_date_range_commands_filter_by_local_time() {
+        let conn = mem();
+        let local_ms = |literal: &str| -> i64 {
+            conn.query_row(
+                "SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER) * 1000",
+                [literal],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let add_at = |text: &str, when: &str| -> i64 {
+            let id = add(&conn, text, text.len() as i64);
+            let ts = local_ms(when);
+            conn.execute(
+                "UPDATE clips SET created_at = ?2, updated_at = ?2 WHERE id = ?1",
+                params![id, ts],
+            )
+            .unwrap();
+            id
+        };
+
+        let y2025 = add_at("2025 报销单", "2025-11-10 10:00:00");
+        let jan2026 = add_at("2026-01 发票 https://a.example.com", "2026-01-15 09:00:00");
+        let may2026 = add_at("2026-05 发票 sk-1234567890abcdef", "2026-05-20 12:00:00");
+        let yest = add_at("昨天的备忘", "2026-06-14 23:30:00");
+        let today = add_at("今天的链接 https://today.example.com", "2026-06-15 08:15:00");
+        let reference = local_ms("2026-06-15 18:00:00");
+
+        let ids_at = |q: &str| -> Vec<i64> {
+            list_at(&conn, Scope::All, q, reference)
+                .unwrap()
+                .into_iter()
+                .map(|c| c.id)
+                .collect()
+        };
+
+        assert_eq!(ids_at("/today"), vec![today]);
+        assert_eq!(ids_at("/yesterday"), vec![yest]);
+        assert_eq!(ids_at("/yestoday"), vec![yest]);
+        assert_eq!(ids_at("/7d"), vec![today, yest]);
+        assert_eq!(ids_at("/30d"), vec![today, yest, may2026]);
+        assert_eq!(ids_at("/2025"), vec![y2025]);
+        assert_eq!(ids_at("/2026-01"), vec![jan2026]);
+        assert_eq!(ids_at("/2026-01-15"), vec![jan2026]);
+
+        // Date range + keyword + content filter combinations
+        assert_eq!(ids_at("/2026-01to2026-12 发票"), vec![may2026, jan2026]);
+        assert_eq!(ids_at("/2026-01to2026-12 /key"), vec![may2026]);
+        assert_eq!(ids_at("/2026-01..2026-05 /link"), vec![jan2026]);
+        assert_eq!(ids_at("/today /link"), vec![today]);
+        assert_eq!(ids_at("/to2026-01"), vec![jan2026, y2025]);
+        assert_eq!(ids_at("/2026-06to"), vec![today, yest]);
     }
 }

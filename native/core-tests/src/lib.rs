@@ -15,6 +15,8 @@ mod lan_wire;
 mod lan_address;
 #[path = "../../src/recovery.rs"]
 mod recovery;
+#[path = "../../src/search.rs"]
+pub mod search;
 
 #[path = "../../src/dib.rs"]
 mod dib;
