@@ -780,8 +780,8 @@ pub(crate) fn preview_clean_at(
              FROM clips {where_clause}"
         );
         let mut stmt = conn.prepare(&sql)?;
-        let (count, image_count, total_bytes, protected_count): (i64, i64, i64, i64) =
-            stmt.query_row(rusqlite::params_from_iter(args), |r| {
+        let (count, image_count, total_bytes, protected_count): (i64, i64, i64, i64) = stmt
+            .query_row(rusqlite::params_from_iter(args), |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?;
         return Ok(CleanSummary {
@@ -860,8 +860,8 @@ pub(crate) fn clean_matching_at(
                  FROM clips {where_clause}"
             );
             let mut stmt = conn.prepare(&summary_sql)?;
-            let (count, image_count, freed_bytes, protected_count): (i64, i64, i64, i64) =
-                stmt.query_row(rusqlite::params_from_iter(args.iter()), |r| {
+            let (count, image_count, freed_bytes, protected_count): (i64, i64, i64, i64) = stmt
+                .query_row(rusqlite::params_from_iter(args.iter()), |r| {
                     Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
                 })?;
             let outcome = CleanOutcome {
@@ -880,7 +880,8 @@ pub(crate) fn clean_matching_at(
                 let mut fstmt = conn.prepare(&format!(
                     "SELECT DISTINCT content FROM clips WHERE kind = 'image' AND ({del_cond})"
                 ))?;
-                let rows = fstmt.query_map(rusqlite::params_from_iter(args.iter()), |r| r.get(0))?;
+                let rows =
+                    fstmt.query_map(rusqlite::params_from_iter(args.iter()), |r| r.get(0))?;
                 rows.collect::<rusqlite::Result<_>>()?
             };
             conn.execute(
