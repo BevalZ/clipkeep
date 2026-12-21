@@ -1332,7 +1332,7 @@ onUnmounted(() => {
       </template>
       <template v-else>
         <div v-if="previewColorVariants && !editing" class="color-bar">
-          <span class="color-bar-swatch"><span :style="{ background: previewClip.color }"></span></span>
+          <span class="color-bar-swatch"><span :style="{ background: previewColorVariants.hex }"></span></span>
           <button type="button" class="color-copy-btn" :title="`复制 ${previewColorVariants.hex}`" @click="copyPlainText(previewColorVariants.hex, ' HEX')">HEX <code>{{ previewColorVariants.hex }}</code></button>
           <button type="button" class="color-copy-btn" :title="`复制 ${previewColorVariants.rgb}`" @click="copyPlainText(previewColorVariants.rgb, ' RGB')">RGB</button>
           <button type="button" class="color-copy-btn" :title="`复制 ${previewColorVariants.hsl}`" @click="copyPlainText(previewColorVariants.hsl, ' HSL')">HSL</button>
