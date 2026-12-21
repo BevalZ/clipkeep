@@ -12,7 +12,8 @@ export type CommandIconName =
   | "braces"
   | "folder-open"
   | "mail"
-  | "calendar";
+  | "calendar"
+  | "trash";
 
 export type CommandGroup = "content" | "date" | "type";
 
@@ -44,12 +45,30 @@ export interface PendingSlash {
   looksLikeDate: boolean;
 }
 
+export interface TokenSpan {
+  start: number;
+  end: number;
+}
+
 export interface SearchState {
   active: ActiveFilterToken[];
   pending: PendingSlash | null;
   keyword: string;
   escaped: boolean;
+  clean: boolean;
+  cleanToken: TokenSpan | null;
 }
+
+const CLEAN_COMMAND: SlashCommand = {
+  cmd: "/clean",
+  aliases: ["clean"],
+  label: "清理",
+  description: "清理当前筛选的普通记录（保留收藏/置顶/分组）",
+  example: "/img clean",
+  icon: "trash",
+  group: "type",
+  insertText: "clean",
+};
 
 const currentYear = new Date().getFullYear();
 
@@ -322,27 +341,49 @@ function recognizeToken(token: string): { canonical: string; label: string; icon
 }
 
 export function parseSearchState(query: string): SearchState {
-  if (!query) return { active: [], pending: null, keyword: "", escaped: false };
+  if (!query) {
+    return { active: [], pending: null, keyword: "", escaped: false, clean: false, cleanToken: null };
+  }
 
   let pos = 0;
   while (pos < query.length && /\s/.test(query[pos])) pos++;
   if (query.slice(pos).startsWith("//")) {
-    return { active: [], pending: null, keyword: query.slice(pos + 1), escaped: true };
+    return {
+      active: [],
+      pending: null,
+      keyword: query.slice(pos + 1),
+      escaped: true,
+      clean: false,
+      cleanToken: null,
+    };
   }
 
   const active: ActiveFilterToken[] = [];
   let pending: PendingSlash | null = null;
+  let cleanToken: TokenSpan | null = null;
 
   while (pos < query.length) {
     while (pos < query.length && /\s/.test(query[pos])) pos++;
     if (pos >= query.length) break;
     if (query[pos] !== "/") break;
     if (active.length > 0 && query.slice(pos).startsWith("//")) {
-      return { active, pending: null, keyword: query.slice(pos + 1), escaped: true };
+      return {
+        active,
+        pending: null,
+        keyword: query.slice(pos + 1),
+        escaped: true,
+        clean: false,
+        cleanToken: null,
+      };
     }
     let end = pos;
     while (end < query.length && !/\s/.test(query[end])) end++;
     const token = query.slice(pos, end);
+    if (active.length > 0 && token.toLowerCase() === "/clean") {
+      cleanToken = { start: pos, end };
+      pos = end;
+      continue;
+    }
     const recognized = recognizeToken(token);
     if (recognized) {
       active.push({
@@ -367,8 +408,26 @@ export function parseSearchState(query: string): SearchState {
     break;
   }
 
-  const keyword = pending ? "" : active.length > 0 ? query.slice(pos).trimStart() : query;
-  return { active, pending, keyword, escaped: false };
+  let keyword = pending ? "" : active.length > 0 ? query.slice(pos).trimStart() : query;
+  if (!pending && active.length > 0 && !cleanToken) {
+    let kwStart = pos;
+    while (kwStart < query.length && /\s/.test(query[kwStart])) kwStart++;
+    const trimmedRight = query.slice(kwStart).replace(/\s+$/, "");
+    if (/^clean$/i.test(trimmedRight)) {
+      cleanToken = { start: kwStart, end: kwStart + trimmedRight.length };
+      keyword = "";
+    } else {
+      const m = /^(.*?)(\s+)(\/?clean)$/i.exec(trimmedRight);
+      if (m) {
+        const cleanStart = kwStart + m[1].length + m[2].length;
+        cleanToken = { start: cleanStart, end: kwStart + trimmedRight.length };
+        keyword = m[1].trimEnd();
+      }
+    }
+  }
+
+  const clean = Boolean(cleanToken && active.length > 0);
+  return { active, pending, keyword, escaped: false, clean, cleanToken: clean ? cleanToken : null };
 }
 
 export function filterSuggestions(state: SearchState): SlashCommand[] {
@@ -376,6 +435,9 @@ export function filterSuggestions(state: SearchState): SlashCommand[] {
   const needle = state.pending.text.toLowerCase();
   const activeSet = new Set(state.active.map((t) => t.canonical));
   const pool = SLASH_COMMANDS.filter((item) => item.template || !activeSet.has(item.cmd));
+  if (state.active.length > 0 && !state.clean) {
+    pool.push(CLEAN_COMMAND);
+  }
   if (needle === "/") return pool;
   const body = needle.slice(1);
   return pool.filter((item) => {
@@ -397,7 +459,7 @@ export function applySuggestion(query: string, pending: PendingSlash, item: Slas
   return query.slice(0, pending.start) + insert + query.slice(pending.end);
 }
 
-export function removeActiveToken(query: string, token: ActiveFilterToken): string {
+export function removeActiveToken(query: string, token: TokenSpan): string {
   let start = token.start;
   let end = token.end;
   if (end < query.length && /\s/.test(query[end])) {

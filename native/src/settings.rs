@@ -28,6 +28,7 @@ pub struct Settings {
     pub theme: Theme,
     pub check_update_on_start: bool,
     pub paste_image_as_file: bool,
+    pub confirm_delete: bool,
 }
 
 /// Only user-editable fields cross IPC; omitted fields keep their current values.
@@ -43,6 +44,7 @@ pub struct SettingsPatch {
     theme: Option<Theme>,
     check_update_on_start: Option<bool>,
     paste_image_as_file: Option<bool>,
+    confirm_delete: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -61,6 +63,7 @@ impl SettingsPatch {
             paste_image_as_file: self
                 .paste_image_as_file
                 .unwrap_or(current.paste_image_as_file),
+            confirm_delete: self.confirm_delete.unwrap_or(current.confirm_delete),
             ..current.clone()
         }
     }
@@ -85,6 +88,7 @@ impl Default for Settings {
             theme: Theme::System,
             check_update_on_start: true,
             paste_image_as_file: false,
+            confirm_delete: true,
         }
     }
 }

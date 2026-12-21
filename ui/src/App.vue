@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, react
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, applyTheme, loadUi, saveUi, type Clip, type Group, type LanPeer, type Scope } from "./api";
+import { api, applyTheme, loadUi, saveUi, type CleanSummary, type Clip, type Group, type LanPeer, type Scope } from "./api";
 import {
   applySuggestion,
   filterSuggestions,
@@ -40,6 +40,7 @@ const clips = shallowRef<Clip[]>([]);
 const groups = ref<Group[]>([]);
 const selected = ref(0);
 const pinnedWindow = ref(false);
+const confirmDelete = ref(true);
 const searchEl = ref<HTMLInputElement | null>(null);
 const paletteEl = ref<HTMLElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
@@ -57,10 +58,14 @@ const paletteOpen = computed(
 );
 const resultCountLabel = computed(() => {
   if (paletteOpen.value) return "";
+  if (searchState.value.clean && cleanSummary.value) return `待清理 ${cleanSummary.value.count} 条`;
   if (!query.value.trim()) return "";
   return `${clips.value.length}${hasMore.value ? "+" : ""} 条`;
 });
 const emptyText = computed(() => {
+  if (searchState.value.clean) {
+    return "当前筛选下没有可清理的普通记录（收藏、置顶与已分组记录已受保护）";
+  }
   if (searchState.value.active.length) {
     const labels = searchState.value.active.map((t) => t.raw).join(" ");
     return searchState.value.keyword
@@ -155,6 +160,17 @@ const unlisteners: UnlistenFn[] = [];
 
 const groupName = (id: number | null) => groups.value.find((g) => g.id === id)?.name ?? null;
 
+const cleanSummary = ref<CleanSummary | null>(null);
+const cleanLoading = ref(false);
+const cleanBusy = ref(false);
+const deleteDialog = reactive({
+  open: false,
+  clip: null as Clip | null,
+  fromPreview: false,
+  dontAskAgain: false,
+  busy: false,
+});
+
 const PAGE_SIZE = 80;
 const MAX_LIST_ROWS = 1000;
 const hasMore = ref(false);
@@ -176,9 +192,21 @@ async function reload(keepScroll = false) {
       : PAGE_SIZE;
   const pageLimit = Math.min(MAX_LIST_ROWS, desiredRows);
   const requestLimit = pageLimit < MAX_LIST_ROWS ? pageLimit + 1 : MAX_LIST_ROWS;
+  const wantsClean = searchState.value.clean && !paletteOpen.value;
+  if (wantsClean) {
+    cleanLoading.value = true;
+  } else {
+    cleanSummary.value = null;
+    cleanLoading.value = false;
+  }
   try {
-    const rows = await api.listClips(scope.value, activeGroup.value, query.value, 0, requestLimit);
+    const listPromise = api.listClips(scope.value, activeGroup.value, query.value, 0, requestLimit);
+    const cleanPromise = wantsClean
+      ? api.previewCleanClips(scope.value, activeGroup.value, query.value)
+      : Promise.resolve(null);
+    const [rows, summary] = await Promise.all([listPromise, cleanPromise]);
     if (seq !== loadSeq) return;
+    cleanSummary.value = summary;
     if (pageLimit < MAX_LIST_ROWS && rows.length > pageLimit) {
       hasMore.value = true;
       clips.value = rows.slice(0, pageLimit);
@@ -198,6 +226,7 @@ async function reload(keepScroll = false) {
     if (windowShown && seq === loadSeq) flash(`读取历史失败：${error}`);
   } finally {
     loading = false;
+    if (seq === loadSeq) cleanLoading.value = false;
     if (pendingReload !== null) {
       const keep = pendingReload;
       pendingReload = null;
@@ -335,6 +364,116 @@ const copyOnly = (c?: Clip) => transfer(c, false);
 const remove = (c?: Clip) => c && api.deleteClip(c.id);
 const toggleFav = (c?: Clip) => c && api.toggleFavorite(c.id);
 const togglePin = (c?: Clip) => c && api.togglePinned(c.id);
+
+function cancelClean() {
+  const token = searchState.value.cleanToken;
+  if (token) {
+    query.value = removeActiveToken(query.value, token);
+  }
+  cleanSummary.value = null;
+  cleanLoading.value = false;
+  nextTick(() => {
+    searchEl.value?.focus();
+    window.clearTimeout(searchTimer);
+    void reload();
+  });
+}
+
+async function executeClean() {
+  if (cleanBusy.value || !searchState.value.clean || !cleanSummary.value?.count) return;
+  cleanBusy.value = true;
+  const currentQuery = query.value;
+  try {
+    const res = await api.cleanClips(scope.value, activeGroup.value, currentQuery);
+    const token = searchState.value.cleanToken;
+    if (token) {
+      query.value = removeActiveToken(query.value, token);
+    }
+    cleanSummary.value = null;
+    const extra = res.protectedCount > 0 ? `，保留 ${res.protectedCount} 条受保护记录` : "";
+    flash(`已清理 ${res.deletedCount} 条记录（释放 ${formatBytes(res.freedBytes)}）${extra}`);
+    nextTick(() => {
+      searchEl.value?.focus();
+      window.clearTimeout(searchTimer);
+      void reload();
+    });
+  } catch (error) {
+    flash(`清理失败：${error}`);
+  } finally {
+    cleanBusy.value = false;
+  }
+}
+
+async function deleteClipNow(c: Clip, fromPreview: boolean) {
+  await api.deleteClip(c.id);
+  if (fromPreview || previewClip.value?.id === c.id) {
+    closePreview();
+  }
+}
+
+function requestDelete(c?: Clip, fromPreview = false) {
+  if (!c) return;
+  if (!confirmDelete.value) {
+    void deleteClipNow(c, fromPreview).catch((error) => flash(`删除失败：${error}`));
+    return;
+  }
+  closeMenus();
+  deleteDialog.clip = c;
+  deleteDialog.fromPreview = fromPreview;
+  deleteDialog.dontAskAgain = false;
+  deleteDialog.busy = false;
+  deleteDialog.open = true;
+}
+
+function cancelDeleteDialog() {
+  deleteDialog.open = false;
+  deleteDialog.clip = null;
+  deleteDialog.busy = false;
+  if (!previewClip.value) {
+    nextTick(() => searchEl.value?.focus());
+  }
+}
+
+async function confirmDeleteAction() {
+  if (!deleteDialog.open || !deleteDialog.clip || deleteDialog.busy) return;
+  deleteDialog.busy = true;
+  const target = deleteDialog.clip;
+  const fromPreview = deleteDialog.fromPreview;
+  const disablePrompt = deleteDialog.dontAskAgain;
+  try {
+    if (disablePrompt) {
+      confirmDelete.value = false;
+      await api.updateSettings({ confirmDelete: false });
+    }
+    await deleteClipNow(target, fromPreview);
+    deleteDialog.open = false;
+    deleteDialog.clip = null;
+    if (!fromPreview) {
+      nextTick(() => searchEl.value?.focus());
+    }
+  } catch (error) {
+    flash(`删除失败：${error}`);
+  } finally {
+    deleteDialog.busy = false;
+  }
+}
+
+function canTriggerDeleteOnKey(e: KeyboardEvent): boolean {
+  if (e.key !== "Delete" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+  const active = document.activeElement;
+  if (active === searchEl.value && searchEl.value) {
+    const start = searchEl.value.selectionStart;
+    const end = searchEl.value.selectionEnd;
+    if (start !== null && end !== null && (start !== end || start < searchEl.value.value.length)) {
+      return false;
+    }
+    return true;
+  }
+  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+    return false;
+  }
+  return true;
+}
 
 function flash(message: string) {
   notice.value = message;
@@ -760,9 +899,22 @@ function cycleTab(dir: number) {
 function onKey(e: KeyboardEvent) {
   // IME confirmation/navigation belongs to the input method, including WebView's 229 fallback.
   if (e.isComposing || e.keyCode === 229) return;
+  if (deleteDialog.open) {
+    if (e.key === "Escape") {
+      cancelDeleteDialog();
+      e.preventDefault();
+    } else if (e.key === "Enter") {
+      void confirmDeleteAction();
+      e.preventDefault();
+    }
+    return;
+  }
   if (previewClip.value) {
     if (e.key === "Escape") {
       closePreview();
+      e.preventDefault();
+    } else if (!editing.value && e.key === "Delete" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      requestDelete(previewClip.value, true);
       e.preventDefault();
     } else if (!editing.value && (e.key === " " || e.code === "Space")) {
       closePreview();
@@ -799,6 +951,9 @@ function onKey(e: KeyboardEvent) {
       clipMenu.open = false;
       e.preventDefault();
       nextTick(() => searchEl.value?.focus());
+    } else if (e.key === "Delete" && menuClip.value) {
+      requestDelete(menuClip.value, false);
+      e.preventDefault();
     }
     return;
   }
@@ -862,6 +1017,27 @@ function onKey(e: KeyboardEvent) {
   const current = clips.value[selected.value];
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
+  if (searchState.value.clean && !paletteOpen.value) {
+    if (ctrl && e.key === "Enter") {
+      void executeClean();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey && !ctrl) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Escape") {
+      cancelClean();
+      e.preventDefault();
+      return;
+    }
+  }
+  if (current && canTriggerDeleteOnKey(e)) {
+    requestDelete(current, false);
+    e.preventDefault();
+    return;
+  }
   let handled = true;
   if (e.key === "Escape") query.value ? (query.value = "") : hideWindow();
   else if (e.key === "ArrowDown") move(1);
@@ -923,6 +1099,12 @@ function onHidden() {
   clips.value = [];
   hasMore.value = false;
   loadingMore.value = false;
+  cleanSummary.value = null;
+  cleanLoading.value = false;
+  cleanBusy.value = false;
+  deleteDialog.open = false;
+  deleteDialog.clip = null;
+  deleteDialog.busy = false;
   page.value = "list"; // Unmount settings listeners while the window is hidden.
   scrollTop.value = 0;
   windowShown = false;
@@ -1047,6 +1229,7 @@ onMounted(async () => {
 async function syncSettings() {
   const { settings } = await api.getSettings();
   pinnedWindow.value = settings.keepOnBlur;
+  confirmDelete.value = settings.confirmDelete ?? true;
   applyTheme(settings.theme);
 }
 
@@ -1155,6 +1338,31 @@ onUnmounted(() => {
       <button v-if="paused" class="pause-banner" @click="api.toggleCapturePaused()">
         <ClipIcon name="pause" /> 记录已暂停 · 点击继续
       </button>
+      <div v-if="searchState.clean && !paletteOpen" class="clean-banner" :class="{ empty: cleanSummary && cleanSummary.count === 0 }" role="region" aria-label="批量清理确认">
+        <div class="clean-banner-info">
+          <ClipIcon name="trash" class="tiny" />
+          <span v-if="cleanLoading && !cleanSummary">正在统计待清理条目…</span>
+          <span v-else-if="cleanSummary && cleanSummary.count > 0">
+            将永久删除 <strong>{{ cleanSummary.count }}</strong> 条记录（<template v-if="cleanSummary.imageCount > 0">含 {{ cleanSummary.imageCount }} 张图片，</template>释放 {{ formatBytes(cleanSummary.totalBytes) }}）<template v-if="cleanSummary.protectedCount > 0"> · 已保留 {{ cleanSummary.protectedCount }} 条收藏/置顶/分组</template><template v-else> · 已保护收藏/置顶/分组</template>
+          </span>
+          <span v-else-if="cleanSummary">
+            没有可清理的普通记录<template v-if="cleanSummary.protectedCount > 0">（匹配到的 {{ cleanSummary.protectedCount }} 条均为收藏/置顶/分组，已受保护）</template>
+          </span>
+        </div>
+        <div class="clean-banner-actions">
+          <button type="button" class="clean-cancel" :disabled="cleanBusy" @click="cancelClean">取消</button>
+          <button
+            v-if="cleanSummary && cleanSummary.count > 0"
+            type="button"
+            class="clean-confirm"
+            :disabled="cleanBusy || cleanLoading"
+            title="确认清理 (Ctrl+Enter)"
+            @click="executeClean"
+          >
+            {{ cleanBusy ? '清理中…' : '确认清理 (Ctrl+Enter)' }}
+          </button>
+        </div>
+      </div>
       <div v-if="notice" class="notice-banner" role="status">{{ notice }}</div>
       <div v-else-if="transferBusy" class="notice-banner" role="status">正在准备内容…</div>
       <div v-else-if="preserveExplorerRename" class="notice-banner" role="status">资源管理器正在重命名，点击记录粘贴；键盘仍由资源管理器接收</div>
@@ -1248,7 +1456,7 @@ onUnmounted(() => {
       <button class="menu-row" @click="menuAction('favorite')"><ClipIcon :name="menuClip.favorite ? 'star-fill' : 'star'" /><span class="menu-text">{{ menuClip.favorite ? '取消收藏' : '收藏' }}</span></button>
       <button class="menu-row" @click="menuAction('pin')"><ClipIcon name="pin" /><span class="menu-text">{{ menuClip.pinned ? '取消置顶' : '置顶' }}</span></button>
       <div class="menu-divider"></div>
-      <button class="menu-row danger" @click="menuAction('delete')"><ClipIcon name="trash" /><span class="menu-text">删除条目</span></button>
+      <button class="menu-row danger" @click="menuAction('delete')"><ClipIcon name="trash" /><span class="menu-text">删除条目</span><span class="menu-shortcut">Del</span></button>
     </div>
     <div v-if="moveMenu.open" class="menu menu-surface move-menu" :style="{ left: moveMenu.x + 'px', top: moveMenu.y + 'px' }" @click.stop>
       <div class="menu-label">移动到</div>
@@ -1352,6 +1560,34 @@ onUnmounted(() => {
         </footer>
       </template>
     </section>
+
+    <div v-if="deleteDialog.open && deleteDialog.clip" class="delete-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-title" @click.self="cancelDeleteDialog">
+      <div class="delete-modal menu-surface">
+        <div class="delete-modal-head">
+          <ClipIcon name="trash" />
+          <h2 id="delete-dialog-title">确认删除这条记录？</h2>
+        </div>
+        <p class="delete-modal-preview">
+          <template v-if="deleteDialog.clip.kind === 'image'">
+            图片：{{ deleteDialog.clip.source || '剪贴板图片' }}<template v-if="deleteDialog.clip.width && deleteDialog.clip.height">（{{ deleteDialog.clip.width }}×{{ deleteDialog.clip.height }}）</template>
+          </template>
+          <template v-else>{{ deleteDialog.clip.preview }}</template>
+        </p>
+        <p v-if="deleteDialog.clip.favorite || deleteDialog.clip.pinned || deleteDialog.clip.groupId" class="delete-modal-warn">
+          注意：该记录处于{{ [deleteDialog.clip.favorite ? '收藏' : '', deleteDialog.clip.pinned ? '置顶' : '', deleteDialog.clip.groupId ? '分组' : ''].filter(Boolean).join(' / ') }}状态，删除后无法恢复。
+        </p>
+        <label class="delete-modal-opt">
+          <input v-model="deleteDialog.dontAskAgain" type="checkbox" />
+          <span>不再提示，以后按 Delete 直接删除（可在设置中重新开启）</span>
+        </label>
+        <div class="delete-modal-actions">
+          <button type="button" class="group-cancel" :disabled="deleteDialog.busy" @click="cancelDeleteDialog">取消 (Esc)</button>
+          <button type="button" class="group-delete-confirm" :disabled="deleteDialog.busy" @click="confirmDeleteAction">
+            {{ deleteDialog.busy ? '删除中…' : '确认删除 (Enter)' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -1583,6 +1819,143 @@ onUnmounted(() => {
 }
 .pause-banner svg { width: 12px; height: 12px; }
 .notice-banner { background: var(--surface-2); color: var(--text-2); }
+.clean-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 4px 10px 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--danger);
+  border-radius: var(--r-md);
+  background: var(--danger-soft);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.clean-banner.empty {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.clean-banner-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.clean-banner-info svg {
+  margin-top: 2px;
+  color: var(--danger);
+}
+.clean-banner.empty .clean-banner-info svg {
+  color: var(--muted);
+}
+.clean-banner-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.clean-cancel,
+.clean-confirm {
+  min-height: 26px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.clean-cancel {
+  background: var(--surface);
+  color: var(--text-2);
+}
+.clean-cancel:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.clean-confirm {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #fff;
+}
+.clean-confirm:hover:not(:disabled) {
+  filter: brightness(0.93);
+}
+.clean-cancel:disabled,
+.clean-confirm:disabled {
+  opacity: 0.55;
+}
+.delete-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.36);
+}
+.delete-modal {
+  width: min(320px, 100%);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.delete-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--danger);
+}
+.delete-modal-head svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.delete-modal-head h2 {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--text);
+}
+.delete-modal-preview {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.delete-modal-warn {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.delete-modal-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  cursor: pointer;
+}
+.delete-modal-opt input {
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+.delete-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
 
 .list {
   flex: 1;

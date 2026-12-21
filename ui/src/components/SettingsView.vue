@@ -373,6 +373,13 @@ onUnmounted(() => {
           <div class="label"><div class="name">图片粘贴时附带文件名</div><div class="desc">Windows 下同时提供 PNG 文件，便于上传网站识别图片名称</div></div>
           <input type="checkbox" class="switch" :checked="s.pasteImageAsFile" @change="save({ pasteImageAsFile: !s.pasteImageAsFile })" />
         </label>
+        <label class="row">
+          <div class="label">
+            <div class="name">按 Delete 键删除前弹窗确认</div>
+            <div class="desc">开启时按 Delete 键会先弹窗确认；关闭后将直接删除当前选中的记录。</div>
+          </div>
+          <input type="checkbox" class="switch" :checked="s.confirmDelete ?? true" @change="save({ confirmDelete: !(s.confirmDelete ?? true) })" />
+        </label>
       </div>
 
       <h3><ClipIcon name="storage" />存储</h3>

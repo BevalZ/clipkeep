@@ -311,6 +311,46 @@ async fn list_clips(
 }
 
 #[tauri::command]
+async fn preview_clean_clips(
+    app: AppHandle,
+    scope: String,
+    group_id: Option<i64>,
+    query: String,
+) -> CmdResult<db::CleanSummary> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        db::preview_clean(&*core.conn()?, scope_of(&scope, group_id), query.trim()).map_err(to_err)
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[tauri::command]
+async fn clean_clips(
+    app: AppHandle,
+    scope: String,
+    group_id: Option<i64>,
+    query: String,
+) -> CmdResult<db::CleanOutcome> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        let (outcome, files) = {
+            let conn = core.conn()?;
+            db::clean_matching(&conn, scope_of(&scope, group_id), query.trim()).map_err(to_err)?
+        };
+        if !files.is_empty() {
+            core.drop_files(&files);
+        }
+        if outcome.deleted_count > 0 {
+            changed(&app);
+        }
+        Ok(outcome)
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[tauri::command]
 async fn get_clip_image_path(app: AppHandle, id: i64) -> CmdResult<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
@@ -2187,6 +2227,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_clips,
+            preview_clean_clips,
+            clean_clips,
             get_clip_text,
             get_clip_image_path,
             write_clipboard_text,

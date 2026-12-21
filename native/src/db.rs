@@ -585,21 +585,30 @@ pub(crate) fn list_at(
     list_at_page(conn, scope, query, reference_ms, 0, LIST_LIMIT as usize)
 }
 
-pub(crate) fn list_at_page(
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanSummary {
+    pub count: usize,
+    pub image_count: usize,
+    pub total_bytes: u64,
+    pub protected_count: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanOutcome {
+    pub deleted_count: usize,
+    pub image_count: usize,
+    pub freed_bytes: u64,
+    pub protected_count: usize,
+}
+
+fn build_query_filters(
     conn: &Connection,
     scope: Scope,
-    query: &str,
+    parsed: &crate::search::ParsedQuery<'_>,
     reference_ms: i64,
-    offset: usize,
-    limit: usize,
-) -> rusqlite::Result<Vec<Clip>> {
-    let parsed = crate::search::parse_query(query);
-    let max_rows = LIST_LIMIT as usize;
-    let page_limit = limit.min(max_rows.saturating_sub(offset));
-    if parsed.impossible || page_limit == 0 {
-        return Ok(Vec::new());
-    }
-
+) -> rusqlite::Result<(Vec<String>, Vec<rusqlite::types::Value>, &'static str)> {
     let mut filters = Vec::<String>::new();
     let mut args = Vec::<rusqlite::types::Value>::new();
     let mut order_index = match scope {
@@ -652,6 +661,29 @@ pub(crate) fn list_at_page(
             filters.push(prefilter.into());
         }
     }
+    Ok((filters, args, order_index))
+}
+
+pub(crate) fn list_at_page(
+    conn: &Connection,
+    scope: Scope,
+    query: &str,
+    reference_ms: i64,
+    offset: usize,
+    limit: usize,
+) -> rusqlite::Result<Vec<Clip>> {
+    let parsed = crate::search::parse_query(query);
+    let max_rows = LIST_LIMIT as usize;
+    let page_limit = limit.min(max_rows.saturating_sub(offset));
+    if parsed.impossible || page_limit == 0 {
+        return Ok(Vec::new());
+    }
+
+    let (mut filters, mut args, order_index) =
+        build_query_filters(conn, scope, &parsed, reference_ms)?;
+    if parsed.clean {
+        filters.push(format!("NOT {KEEP_FOREVER}"));
+    }
 
     let where_clause = if filters.is_empty() {
         String::new()
@@ -672,6 +704,7 @@ pub(crate) fn list_at_page(
         let cacheable = parsed.kind.is_none()
             && !parsed.pinned_only
             && !parsed.favorite_only
+            && !parsed.clean
             && parsed.date_ranges.is_empty();
         if cacheable {
             let mut stmt = conn.prepare_cached(&sql)?;
@@ -711,6 +744,192 @@ pub(crate) fn list_at_page(
         }
     }
     Ok(result)
+}
+
+pub fn preview_clean(
+    conn: &Connection,
+    scope: Scope,
+    query: &str,
+) -> rusqlite::Result<CleanSummary> {
+    preview_clean_at(conn, scope, query, now_ms())
+}
+
+pub(crate) fn preview_clean_at(
+    conn: &Connection,
+    scope: Scope,
+    query: &str,
+    reference_ms: i64,
+) -> rusqlite::Result<CleanSummary> {
+    let parsed = crate::search::parse_query(query);
+    if !parsed.clean || parsed.impossible || !parsed.has_filter() {
+        return Ok(CleanSummary::default());
+    }
+    let (filters, args, _) = build_query_filters(conn, scope, &parsed, reference_ms)?;
+    let where_clause = if filters.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", filters.join(" AND "))
+    };
+    if parsed.content_filters.is_empty() {
+        let sql = format!(
+            "SELECT
+                COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} AND kind = 'image' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} THEN size ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN {KEEP_FOREVER} THEN 1 ELSE 0 END), 0)
+             FROM clips {where_clause}"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let (count, image_count, total_bytes, protected_count): (i64, i64, i64, i64) =
+            stmt.query_row(rusqlite::params_from_iter(args), |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?;
+        return Ok(CleanSummary {
+            count: count.max(0) as usize,
+            image_count: image_count.max(0) as usize,
+            total_bytes: total_bytes.max(0) as u64,
+            protected_count: protected_count.max(0) as usize,
+        });
+    }
+
+    let sql = format!(
+        "SELECT kind, content, size, CASE WHEN {KEEP_FOREVER} THEN 1 ELSE 0 END
+         FROM clips {where_clause}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
+    let mut summary = CleanSummary::default();
+    while let Some(row) = rows.next()? {
+        let content = row.get_ref(1)?.as_str()?;
+        if !parsed
+            .content_filters
+            .iter()
+            .all(|&filter| crate::search::matches_content_filter(filter, content))
+        {
+            continue;
+        }
+        let kept: i64 = row.get(3)?;
+        if kept != 0 {
+            summary.protected_count += 1;
+        } else {
+            summary.count += 1;
+            if row.get_ref(0)?.as_str()? == KIND_IMAGE {
+                summary.image_count += 1;
+            }
+            let size: i64 = row.get(2)?;
+            summary.total_bytes = summary.total_bytes.saturating_add(size.max(0) as u64);
+        }
+    }
+    Ok(summary)
+}
+
+/// Deletes every ordinary clip matching `query` (preserving favorites, pinned, and grouped clips),
+/// returning summary counts and image file names whose disk files may now be unreferenced.
+pub fn clean_matching(
+    conn: &Connection,
+    scope: Scope,
+    query: &str,
+) -> rusqlite::Result<(CleanOutcome, Vec<String>)> {
+    clean_matching_at(conn, scope, query, now_ms())
+}
+
+pub(crate) fn clean_matching_at(
+    conn: &Connection,
+    scope: Scope,
+    query: &str,
+    reference_ms: i64,
+) -> rusqlite::Result<(CleanOutcome, Vec<String>)> {
+    let parsed = crate::search::parse_query(query);
+    if !parsed.clean || parsed.impossible || !parsed.has_filter() {
+        return Ok((CleanOutcome::default(), Vec::new()));
+    }
+    write_atomic(conn, || {
+        let (filters, args, _) = build_query_filters(conn, scope, &parsed, reference_ms)?;
+        let where_clause = if filters.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", filters.join(" AND "))
+        };
+        if parsed.content_filters.is_empty() {
+            let summary_sql = format!(
+                "SELECT
+                    COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} AND kind = 'image' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} THEN size ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN {KEEP_FOREVER} THEN 1 ELSE 0 END), 0)
+                 FROM clips {where_clause}"
+            );
+            let mut stmt = conn.prepare(&summary_sql)?;
+            let (count, image_count, freed_bytes, protected_count): (i64, i64, i64, i64) =
+                stmt.query_row(rusqlite::params_from_iter(args.iter()), |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })?;
+            let outcome = CleanOutcome {
+                deleted_count: count.max(0) as usize,
+                image_count: image_count.max(0) as usize,
+                freed_bytes: freed_bytes.max(0) as u64,
+                protected_count: protected_count.max(0) as usize,
+            };
+            if outcome.deleted_count == 0 {
+                return Ok((outcome, Vec::new()));
+            }
+            let mut del_filters = filters;
+            del_filters.push(format!("NOT {KEEP_FOREVER}"));
+            let del_cond = del_filters.join(" AND ");
+            let files: Vec<String> = {
+                let mut fstmt = conn.prepare(&format!(
+                    "SELECT DISTINCT content FROM clips WHERE kind = 'image' AND ({del_cond})"
+                ))?;
+                let rows = fstmt.query_map(rusqlite::params_from_iter(args.iter()), |r| r.get(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            conn.execute(
+                &format!("DELETE FROM clips WHERE {del_cond}"),
+                rusqlite::params_from_iter(args.iter()),
+            )?;
+            return Ok((outcome, files));
+        }
+
+        let sql = format!(
+            "SELECT id, kind, content, size, CASE WHEN {KEEP_FOREVER} THEN 1 ELSE 0 END
+             FROM clips {where_clause}"
+        );
+        let mut ids = Vec::<i64>::new();
+        let mut files = Vec::<String>::new();
+        let mut outcome = CleanOutcome::default();
+        {
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
+            while let Some(row) = rows.next()? {
+                let content = row.get_ref(2)?.as_str()?;
+                if !parsed
+                    .content_filters
+                    .iter()
+                    .all(|&filter| crate::search::matches_content_filter(filter, content))
+                {
+                    continue;
+                }
+                let kept: i64 = row.get(4)?;
+                if kept != 0 {
+                    outcome.protected_count += 1;
+                } else {
+                    ids.push(row.get(0)?);
+                    outcome.deleted_count += 1;
+                    if row.get_ref(1)?.as_str()? == KIND_IMAGE {
+                        outcome.image_count += 1;
+                        files.push(content.to_owned());
+                    }
+                    let size: i64 = row.get(3)?;
+                    outcome.freed_bytes = outcome.freed_bytes.saturating_add(size.max(0) as u64);
+                }
+            }
+        }
+        let mut del_stmt = conn.prepare_cached("DELETE FROM clips WHERE id = ?1")?;
+        for id in ids {
+            del_stmt.execute(params![id])?;
+        }
+        Ok((outcome, files))
+    })
 }
 
 #[cfg(windows)]
@@ -1905,5 +2124,103 @@ mod tests {
         assert_eq!(page_ids("/link", 0, 2), links[0..2]);
         assert_eq!(page_ids("/link", 2, 2), links[2..4]);
         assert!(page_ids("/link", 4, 2).is_empty());
+    }
+
+    #[test]
+    fn clean_matching_deletes_unprotected_and_preserves_fav_pinned_grouped() {
+        let conn = mem();
+        let group = create_group(&conn, "keep").unwrap();
+        let add_img = |name: &str, hash: &str, size: i64, source: &str| -> i64 {
+            upsert(
+                &conn,
+                &NewClip {
+                    kind: KIND_IMAGE,
+                    content: name,
+                    hash,
+                    width: Some(100),
+                    height: Some(100),
+                    size,
+                    source: Some(source),
+                },
+                0,
+            )
+            .unwrap()
+            .id
+        };
+
+        let img_loose1 = add_img("aa.png", "hash_aa", 1000, "shot1.png");
+        let img_loose2 = add_img("bb.png", "hash_bb", 2000, "shot2.png");
+        let img_fav = add_img("cc.png", "hash_cc", 3000, "fav.png");
+        let img_pin = add_img("dd.png", "hash_dd", 4000, "pin.png");
+        let img_grp = add_img("ee.png", "hash_ee", 5000, "grp.png");
+        toggle_favorite(&conn, img_fav).unwrap();
+        toggle_pinned(&conn, img_pin).unwrap();
+        set_group(&conn, img_grp, Some(group.id)).unwrap();
+
+        let link_loose = add(&conn, "https://example.com/a", 21);
+        let link_fav = add(&conn, "https://example.com/b", 21);
+        toggle_favorite(&conn, link_fav).unwrap();
+        let note = add(&conn, "plain text note", 15);
+
+        // Preview /img clean sees 2 loose images (3000 bytes) and 3 protected images.
+        let summary = preview_clean(&conn, Scope::All, "/img clean").unwrap();
+        assert_eq!(
+            summary,
+            CleanSummary {
+                count: 2,
+                image_count: 2,
+                total_bytes: 3000,
+                protected_count: 3,
+            }
+        );
+        // list_page in clean mode shows only the 2 deletable images.
+        let preview_rows = list_page(&conn, Scope::All, "/img clean", 0, 50).unwrap();
+        let preview_ids: Vec<i64> = preview_rows.iter().map(|c| c.id).collect();
+        assert!(preview_ids.contains(&img_loose1) && preview_ids.contains(&img_loose2));
+        assert_eq!(preview_ids.len(), 2);
+
+        // Execute /img clean: deletes loose images, returns their filenames, keeps protected ones.
+        let (outcome, mut files) = clean_matching(&conn, Scope::All, "/img clean").unwrap();
+        files.sort();
+        assert_eq!(
+            outcome,
+            CleanOutcome {
+                deleted_count: 2,
+                image_count: 2,
+                freed_bytes: 3000,
+                protected_count: 3,
+            }
+        );
+        assert_eq!(files, vec!["aa.png", "bb.png"]);
+        let remaining_imgs: Vec<i64> = list(&conn, Scope::All, "/img")
+            .unwrap()
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(remaining_imgs.len(), 3);
+        assert!(remaining_imgs.contains(&img_fav));
+        assert!(remaining_imgs.contains(&img_pin));
+        assert!(remaining_imgs.contains(&img_grp));
+
+        // Content-filter path: /link clean deletes only the loose link, preserving fav link & note.
+        let link_summary = preview_clean(&conn, Scope::All, "/link clean").unwrap();
+        assert_eq!(link_summary.count, 1);
+        assert_eq!(link_summary.protected_count, 1);
+        let (link_out, link_files) = clean_matching(&conn, Scope::All, "/link clean").unwrap();
+        assert_eq!(link_out.deleted_count, 1);
+        assert_eq!(link_out.protected_count, 1);
+        assert!(link_files.is_empty());
+        assert!(get(&conn, link_loose).unwrap().is_none());
+        assert!(get(&conn, link_fav).unwrap().is_some());
+        assert!(get(&conn, note).unwrap().is_some());
+
+        // /fav clean and bare `clean` delete nothing.
+        let (fav_out, _) = clean_matching(&conn, Scope::All, "/fav clean").unwrap();
+        assert_eq!(fav_out.deleted_count, 0);
+        assert_eq!(fav_out.protected_count, 2);
+        let (bare_out, _) = clean_matching(&conn, Scope::All, "clean").unwrap();
+        assert_eq!(bare_out.deleted_count, 0);
+
+        assert_totals(&conn);
     }
 }

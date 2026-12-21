@@ -36,6 +36,21 @@ export interface Settings {
   theme: Theme;
   checkUpdateOnStart: boolean;
   pasteImageAsFile: boolean;
+  confirmDelete: boolean;
+}
+
+export interface CleanSummary {
+  count: number;
+  imageCount: number;
+  totalBytes: number;
+  protectedCount: number;
+}
+
+export interface CleanOutcome {
+  deletedCount: number;
+  imageCount: number;
+  freedBytes: number;
+  protectedCount: number;
 }
 
 export type Theme = "system" | "light" | "dark";
@@ -79,6 +94,10 @@ function updateSettings(patch: SettingsPatch): Promise<Settings> {
 export const api = {
   listClips: (scope: Scope, groupId: number | null, query: string, offset = 0, limit = 1000) =>
     invoke<Clip[]>("list_clips", { scope, groupId, query, offset, limit }),
+  previewCleanClips: (scope: Scope, groupId: number | null, query: string) =>
+    invoke<CleanSummary>("preview_clean_clips", { scope, groupId, query }),
+  cleanClips: (scope: Scope, groupId: number | null, query: string) =>
+    invoke<CleanOutcome>("clean_clips", { scope, groupId, query }),
   getClipText: (id: number) => invoke<string>("get_clip_text", { id }),
   getClipImagePath: (id: number) => invoke<string>("get_clip_image_path", { id }),
   writeClipboardText: (text: string) => invoke<void>("write_clipboard_text", { text }),

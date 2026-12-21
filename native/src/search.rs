@@ -62,12 +62,22 @@ pub struct ParsedQuery<'a> {
     pub impossible: bool,
     pub pinned_only: bool,
     pub favorite_only: bool,
+    /// True when a clean action (`clean` or `/clean`) follows at least one filter command.
+    pub clean: bool,
     pub content_filters: Vec<ContentFilter>,
     pub date_ranges: Vec<DateRange>,
     pub keyword: &'a str,
 }
 
 impl ParsedQuery<'_> {
+    pub fn has_filter(&self) -> bool {
+        self.kind.is_some()
+            || self.pinned_only
+            || self.favorite_only
+            || !self.content_filters.is_empty()
+            || !self.date_ranges.is_empty()
+    }
+
     fn set_kind(&mut self, next: KindFilter) {
         if let Some(existing) = self.kind {
             if existing != next {
@@ -90,13 +100,25 @@ enum Command {
     Kind(KindFilter),
     Pinned,
     Favorite,
+    Clean,
     Content(ContentFilter),
     Date(DateRange),
 }
 
-/// Parses leading `/command` filters, date/date-range tokens, and trailing search keyword.
+fn split_last_whitespace_token(s: &str) -> Option<(&str, &str)> {
+    let trimmed = s.trim_end();
+    let idx = trimmed.rfind(char::is_whitespace)?;
+    let last = trimmed[idx..].trim_start();
+    let before = trimmed[..idx].trim_end();
+    Some((before, last))
+}
+
+/// Parses leading `/command` filters, date/date-range tokens, optional `clean` action, and trailing
+/// search keyword.
 ///
 /// - Multiple commands can be stacked: `/fav /link github`, `/2026-01to2026-12 /key sk-ant`.
+/// - Trailing `clean` or `/clean` after at least one filter marks a bulk-clean preview/action
+///   (e.g. `/img clean`, `/link /clean`, `/7d /img 截图 clean`).
 /// - Unrecognized `/...` tokens (such as `/api/v1/users` or `/home/file`) fall back to normal substring search.
 /// - Prefixing with `//` escapes literal slash search (`//img` searches literally for `/img`).
 pub fn parse_query(raw: &str) -> ParsedQuery<'_> {
@@ -115,6 +137,7 @@ pub fn parse_query(raw: &str) -> ParsedQuery<'_> {
     let mut parsed = ParsedQuery::default();
     let mut rest = raw;
     let mut matched_any = false;
+    let mut clean_requested = false;
 
     loop {
         let probe = rest.trim_start();
@@ -134,6 +157,12 @@ pub fn parse_query(raw: &str) -> ParsedQuery<'_> {
             Command::Kind(kind) => parsed.set_kind(kind),
             Command::Pinned => parsed.pinned_only = true,
             Command::Favorite => parsed.favorite_only = true,
+            Command::Clean => {
+                if !matched_any {
+                    break;
+                }
+                clean_requested = true;
+            }
             Command::Content(filter) => parsed.add_content_filter(filter),
             Command::Date(range) => parsed.date_ranges.push(range),
         }
@@ -141,7 +170,22 @@ pub fn parse_query(raw: &str) -> ParsedQuery<'_> {
         rest = &probe[token_end..];
     }
 
-    parsed.keyword = if matched_any { rest.trim_start() } else { raw };
+    let mut keyword = if matched_any { rest.trim_start() } else { raw };
+    if matched_any && !clean_requested {
+        let kw_trimmed = keyword.trim_end();
+        if kw_trimmed.eq_ignore_ascii_case("clean") {
+            clean_requested = true;
+            keyword = "";
+        } else if let Some((before, last)) = split_last_whitespace_token(kw_trimmed)
+            && (last.eq_ignore_ascii_case("clean") || last.eq_ignore_ascii_case("/clean"))
+        {
+            clean_requested = true;
+            keyword = before;
+        }
+    }
+
+    parsed.clean = clean_requested && parsed.has_filter();
+    parsed.keyword = keyword;
     parsed
 }
 
@@ -156,6 +200,7 @@ fn parse_command_token(token: &str) -> Option<Command> {
         "text" | "txt" => Some(Command::Kind(KindFilter::Text)),
         "pin" => Some(Command::Pinned),
         "fav" | "star" => Some(Command::Favorite),
+        "clean" => Some(Command::Clean),
         "key" | "token" | "secret" => Some(Command::Content(ContentFilter::Key)),
         "link" | "url" => Some(Command::Content(ContentFilter::Link)),
         "git" => Some(Command::Content(ContentFilter::Git)),
@@ -1457,5 +1502,47 @@ mod tests {
         ok(Color, "#2563eb");
         ok(Color, "rgba(37, 99, 235, 0.5)");
         no(Color, "color is #2563eb");
+    }
+
+    #[test]
+    fn parses_clean_action_only_after_filter() {
+        let q = parse_query("/img clean");
+        assert_eq!(q.kind, Some(KindFilter::Image));
+        assert!(q.clean);
+        assert_eq!(q.keyword, "");
+
+        let q = parse_query("/img /clean");
+        assert_eq!(q.kind, Some(KindFilter::Image));
+        assert!(q.clean);
+        assert_eq!(q.keyword, "");
+
+        let q = parse_query("/7d /link github clean");
+        assert_eq!(q.content_filters, vec![ContentFilter::Link]);
+        assert_eq!(q.date_ranges.len(), 1);
+        assert!(q.clean);
+        assert_eq!(q.keyword, "github");
+
+        let q = parse_query("/img 截图 /clean");
+        assert_eq!(q.kind, Some(KindFilter::Image));
+        assert!(q.clean);
+        assert_eq!(q.keyword, "截图");
+
+        // Bare `clean` or `/clean` without a filter must stay a normal search.
+        let q = parse_query("clean");
+        assert!(!q.clean);
+        assert_eq!(q.keyword, "clean");
+
+        let q = parse_query("/clean");
+        assert!(!q.clean);
+        assert_eq!(q.keyword, "/clean");
+
+        // Filename or escaped literal must not trigger clean.
+        let q = parse_query("/img clean.png");
+        assert!(!q.clean);
+        assert_eq!(q.keyword, "clean.png");
+
+        let q = parse_query("/img //clean");
+        assert!(!q.clean);
+        assert_eq!(q.keyword, "/clean");
     }
 }
