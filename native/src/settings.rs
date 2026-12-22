@@ -2,6 +2,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    Compact,
+    #[default]
+    Standard,
+    Comfortable,
+}
+
 /// Window appearance. `System` follows the Windows app mode.
 #[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -30,6 +39,7 @@ pub struct Settings {
     pub mask_sensitive: bool,
     pub ignore_sensitive: bool,
     pub block_sensitive_sync: bool,
+    pub density: Density,
     pub theme: Theme,
     pub check_update_on_start: bool,
     pub paste_image_as_file: bool,
@@ -51,6 +61,7 @@ pub struct SettingsPatch {
     mask_sensitive: Option<bool>,
     ignore_sensitive: Option<bool>,
     block_sensitive_sync: Option<bool>,
+    density: Option<Density>,
     theme: Option<Theme>,
     check_update_on_start: Option<bool>,
     paste_image_as_file: Option<bool>,
@@ -75,6 +86,7 @@ impl SettingsPatch {
             block_sensitive_sync: self
                 .block_sensitive_sync
                 .unwrap_or(current.block_sensitive_sync),
+            density: self.density.unwrap_or(current.density),
             theme: self.theme.unwrap_or(current.theme),
             check_update_on_start: self
                 .check_update_on_start
@@ -109,6 +121,7 @@ impl Default for Settings {
             mask_sensitive: false,
             ignore_sensitive: false,
             block_sensitive_sync: false,
+            density: Density::default(),
             theme: Theme::System,
             check_update_on_start: true,
             paste_image_as_file: false,

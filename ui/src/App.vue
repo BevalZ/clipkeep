@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, applyTheme, loadUi, saveUi, type BatchAction, type CleanSummary, type Clip, type Group, type LanPeer, type Scope } from "./api";
+import { api, applyTheme, loadUi, saveUi, type BatchAction, type CleanSummary, type Clip, type Density, type Group, type LanPeer, type Scope } from "./api";
 import {
   applySuggestion,
   filterSuggestions,
@@ -15,13 +15,14 @@ import {
   extractHttpUrl,
   formatBytes,
   formatColorVariants,
-  splitHighlight,
+  highlightPattern,
   tryParseJsonContainer,
 } from "./utils";
 const SettingsView = defineAsyncComponent(() => import("./components/SettingsView.vue"));
 import { useCapturePause } from "./pause";
 import { textActions } from "./smartPaste";
 import { useUpdate } from "./update";
+import HighlightText from "./components/HighlightText.vue";
 import ClipIcon from "./components/ClipIcon.vue";
 
 const { newer: newerVersion } = useUpdate();
@@ -46,7 +47,7 @@ const searchEl = ref<HTMLInputElement | null>(null);
 const paletteEl = ref<HTMLElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
 const searchState = computed(() => parseSearchState(query.value));
-const activeKeyword = computed(() => searchState.value.keyword.trim());
+const activeKeyword = computed(() => highlightPattern(searchState.value.keyword));
 const commandSuggestions = computed(() => filterSuggestions(searchState.value));
 const paletteDismissed = ref(false);
 const paletteIndex = ref(0);
@@ -80,12 +81,14 @@ const emptyText = computed(() => {
 });
 const showBackToTop = ref(false);
 // Only mount visible rows and a small overscan; decoded thumbnails leave the DOM on scroll.
-const ROW_HEIGHT = 118;
+const density = ref<Density>("standard");
+const heights = { compact: 74, standard: 118, comfortable: 158 };
+const rowHeight = computed(() => heights[density.value]);
 const scrollTop = ref(0);
 const viewportHeight = ref(600);
 const OVERSCAN = 2;
-const startRow = computed(() => Math.max(0, Math.floor(scrollTop.value / ROW_HEIGHT) - OVERSCAN));
-const endRow = computed(() => Math.min(clips.value.length, Math.ceil((scrollTop.value + viewportHeight.value) / ROW_HEIGHT) + OVERSCAN));
+const startRow = computed(() => Math.max(0, Math.floor(scrollTop.value / rowHeight.value) - OVERSCAN));
+const endRow = computed(() => Math.min(clips.value.length, Math.ceil((scrollTop.value + viewportHeight.value) / rowHeight.value) + OVERSCAN));
 const visibleClips = computed(() => clips.value.slice(startRow.value, endRow.value).map((c, index) => ({ c, i: startRow.value + index })));
 const listResize = new ResizeObserver(([entry]) => {
   if (entry) viewportHeight.value = entry.contentRect.height;
@@ -147,6 +150,19 @@ const canMerge = computed(() => {
 const showSize = computed(() => searchState.value.active.some((t) => t.canonical.startsWith("/size") || t.canonical === "/large"));
 const showFrequency = computed(() => searchState.value.active.some((t) => t.canonical === "/freq"));
 const notice = ref("");
+const pendingDeletes = shallowRef<{ deadline: number; count: number }[]>([]);
+const latestDelete = computed(() => pendingDeletes.value[pendingDeletes.value.length - 1]);
+let undoTimer: number | undefined;
+const details = shallowRef<Clip | null>(null);
+const noteDraft = ref("");
+const templateDraft = ref(false);
+const noteInput = ref<HTMLInputElement | null>(null);
+const detailsError = ref("");
+const detailsBusy = ref(false);
+const pinDrag = ref<number | null>(null);
+const canSortPins = computed(() => scope.value === "all" && !query.value && !picked.value.length);
+const variables = ["{{date}}", "{{time}}", "{{datetime}}", "{{clipboard}}", "{{cursor}}"];
+
 let noticeTimer: number | undefined;
 const previewClip = ref<Clip | null>(null);
 const previewImageSrc = ref("");
@@ -187,6 +203,7 @@ const deleteDialog = reactive({
   open: false,
   clip: null as Clip | null,
   fromPreview: false,
+  afterPaste: false,
   dontAskAgain: false,
   busy: false,
 });
@@ -210,7 +227,7 @@ async function reload(keepScroll = false) {
   const desiredRows = keepScroll
     ? Math.max(PAGE_SIZE, clips.value.length)
     : restoreScroll > 0
-      ? Math.max(PAGE_SIZE, Math.ceil((restoreScroll + viewportHeight.value) / ROW_HEIGHT) + 10)
+      ? Math.max(PAGE_SIZE, Math.ceil((restoreScroll + viewportHeight.value) / rowHeight.value) + 10)
       : PAGE_SIZE;
   const pageLimit = Math.min(MAX_LIST_ROWS, desiredRows);
   const requestLimit = pageLimit < MAX_LIST_ROWS ? pageLimit + 1 : MAX_LIST_ROWS;
@@ -484,13 +501,14 @@ function applyBatch(action: BatchAction, groupId: number | null = null) {
   void runTransfer(async () => {
     updatingSelection = ids;
     try {
-      await api.batchUpdate(ids, action, groupId);
+      const deadline = await api.batchUpdate(ids, action, groupId);
+      if (deadline) offerUndo(deadline, ids.length);
     } finally {
       if (updatingSelection === ids) updatingSelection = null;
     }
     if (picked.value !== ids) return;
     clearSelection();
-    flash(`已${action === "delete" ? "删除" : "更新"} ${ids.length} 条记录`);
+    if (action !== "delete") flash(`已更新 ${ids.length} 条记录`);
   });
 }
 
@@ -546,7 +564,9 @@ function pasteNext(start = false) {
 
 const paste = (c?: Clip) => transfer(c, true);
 const copyOnly = (c?: Clip) => transfer(c, false);
-const remove = (c?: Clip) => c && api.deleteClip(c.id);
+function remove(c?: Clip) {
+  if (c) void deleteClipNow(c, false).catch(reportFocusError);
+}
 const toggleFav = (c?: Clip) => c && api.toggleFavorite(c.id);
 const togglePin = (c?: Clip) => c && api.togglePinned(c.id);
 
@@ -592,20 +612,51 @@ async function executeClean() {
 }
 
 async function deleteClipNow(c: Clip, fromPreview: boolean) {
-  await api.deleteClip(c.id);
+  const deadline = await api.deleteClip(c.id);
+  offerUndo(deadline, 1);
   if (fromPreview || previewClip.value?.id === c.id) {
     closePreview();
   }
 }
 
-function requestDelete(c?: Clip, fromPreview = false) {
+function refreshUndo() {
+  window.clearTimeout(undoTimer);
+  const now = Date.now();
+  pendingDeletes.value = pendingDeletes.value.filter((item) => item.deadline > now);
+  const first = pendingDeletes.value[0];
+  if (first) undoTimer = window.setTimeout(refreshUndo, first.deadline - now);
+}
+
+function offerUndo(deadline: number, count: number) {
+  notice.value = "";
+  pendingDeletes.value = [...pendingDeletes.value, { deadline, count }].sort((a, b) => a.deadline - b.deadline);
+  refreshUndo();
+}
+
+async function undoDelete() {
+  const item = latestDelete.value;
+  if (!item) return;
+  try {
+    const restored = await api.undoDelete(item.deadline);
+    pendingDeletes.value = pendingDeletes.value.filter((entry) => entry.deadline !== item.deadline);
+    refreshUndo();
+    flash(restored ? `已恢复 ${restored} 条记录` : "记录已过期或已重新复制");
+  } catch (error) { reportFocusError(error); }
+}
+
+function requestDelete(c?: Clip, fromPreview = false, afterPaste = false) {
   if (!c) return;
-  if (!confirmDelete.value) {
+  if (afterPaste && !c.favorite && !c.pinned && !c.groupId) {
+    void runTransfer(() => api.pasteAndDelete(c.id));
+    return;
+  }
+  if (!afterPaste && !confirmDelete.value) {
     void deleteClipNow(c, fromPreview).catch((error) => flash(`删除失败：${error}`));
     return;
   }
   closeMenus();
   deleteDialog.clip = c;
+  deleteDialog.afterPaste = afterPaste;
   deleteDialog.fromPreview = fromPreview;
   deleteDialog.dontAskAgain = false;
   deleteDialog.busy = false;
@@ -632,7 +683,8 @@ async function confirmDeleteAction() {
       confirmDelete.value = false;
       await api.updateSettings({ confirmDelete: false });
     }
-    await deleteClipNow(target, fromPreview);
+    if (deleteDialog.afterPaste) await runTransfer(() => api.pasteAndDelete(target.id));
+    else await deleteClipNow(target, fromPreview);
     deleteDialog.open = false;
     deleteDialog.clip = null;
     if (!fromPreview) {
@@ -1077,6 +1129,84 @@ function switchSmartMenu(open: boolean) {
   nextTick(() => document.querySelector<HTMLButtonElement>(".clip-menu .menu-row")?.focus());
 }
 
+function searchTag(tag: string) {
+  query.value = `/note ${tag}`;
+  nextTick(() => searchEl.value?.focus());
+}
+
+function closeDetails() {
+  details.value = null;
+  noteDraft.value = "";
+}
+
+async function editDetails(c: Clip) {
+  closeMenus();
+  details.value = c;
+  templateDraft.value = !!c.template;
+  noteDraft.value = "";
+  detailsError.value = "";
+  detailsBusy.value = true;
+  try {
+    const note = await api.getNote(c.id);
+    if (details.value !== c) return;
+    noteDraft.value = note ?? "";
+    detailsBusy.value = false;
+    nextTick(() => noteInput.value?.focus());
+  } catch (error) {
+    if (details.value === c) detailsError.value = String(error);
+  }
+}
+
+async function saveDetails() {
+  const c = details.value;
+  if (!c || detailsBusy.value) return;
+  detailsBusy.value = true;
+  try {
+    await api.setDetails(c.id, noteDraft.value, templateDraft.value);
+    if (details.value !== c) return;
+    closeDetails();
+    flash("已保存");
+    nextTick(() => searchEl.value?.focus());
+  } catch (error) {
+    if (details.value === c) detailsError.value = String(error);
+  } finally {
+    if (details.value === c) detailsBusy.value = false;
+  }
+}
+
+async function ignoreSource(name: string) {
+  closeMenus();
+  try {
+    const { settings } = await api.getSettings();
+    const apps = settings.ignoredApps ?? [];
+    if (!apps.some((app) => app.toLowerCase() === name.toLowerCase())) {
+      await api.updateSettings({ ignoredApps: [...apps, name] });
+    }
+    flash(`已忽略 ${name} 的后续复制`);
+  } catch (error) { reportFocusError(error); }
+}
+
+function dragPin(c: Clip, event: DragEvent) {
+  if (!canSortPins.value || !c.pinned || !event.dataTransfer) return;
+  pinDrag.value = c.id;
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("application/x-clipferry-pin", String(c.id));
+}
+
+async function dropPin(c: Clip) {
+  const id = pinDrag.value;
+  pinDrag.value = null;
+  if (!id || id === c.id || !canSortPins.value || !c.pinned) return;
+  const ids = clips.value.filter((row) => row.pinned).map((row) => row.id);
+  const from = ids.indexOf(id);
+  const to = ids.indexOf(c.id);
+  if (from < 0 || to < 0) return;
+  ids.splice(from, 1);
+  ids.splice(to, 0, id);
+  try { await api.reorderPins(ids); }
+  catch (error) { reportFocusError(error); void reload(true); }
+}
+
 function openClipMenu(c: Clip, e: MouseEvent) {
   e.preventDefault();
   if (picked.value.length) return;
@@ -1120,10 +1250,10 @@ function move(delta: number) {
   selected.value = Math.min(clips.value.length - 1, Math.max(0, selected.value + delta));
   const list = listEl.value;
   if (!list) return;
-  const top = selected.value * ROW_HEIGHT + 6;
+  const top = selected.value * rowHeight.value + 6;
   if (top < list.scrollTop) list.scrollTop = top;
-  else if (top + ROW_HEIGHT > list.scrollTop + list.clientHeight - 56)
-    list.scrollTop = top + ROW_HEIGHT - list.clientHeight + 56;
+  else if (top + rowHeight.value > list.scrollTop + list.clientHeight - 56)
+    list.scrollTop = top + rowHeight.value - list.clientHeight + 56;
   scrollTop.value = list.scrollTop;
   if (selected.value >= clips.value.length - 10) void loadMore();
 }
@@ -1140,6 +1270,14 @@ function cycleTab(dir: number) {
 function onKey(e: KeyboardEvent) {
   // IME confirmation/navigation belongs to the input method, including WebView's 229 fallback.
   if (e.isComposing || e.keyCode === 229) return;
+  if (details.value) {
+    if (e.key === "Escape") {
+      closeDetails();
+      e.preventDefault();
+      nextTick(() => searchEl.value?.focus());
+    }
+    return;
+  }
   if (deleteDialog.open) {
     if (e.key === "Escape") {
       cancelDeleteDialog();
@@ -1290,6 +1428,11 @@ function onKey(e: KeyboardEvent) {
       return;
     }
   }
+  if (ctrl && key === "z" && latestDelete.value && !query.value) {
+    e.preventDefault();
+    if (!e.repeat) void undoDelete();
+    return;
+  }
   if (current && canTriggerDeleteOnKey(e)) {
     requestDelete(current, false);
     e.preventDefault();
@@ -1348,6 +1491,8 @@ function backToTop() {
 
 function onHidden() {
   sequenceIndex.value = -1;
+  closeDetails();
+  pinDrag.value = null;
   clearSelection();
   showPause(0);
   ++visibilityGeneration;
@@ -1411,6 +1556,7 @@ function itemHint(c: Clip, index: number) {
   return [
     `记录于 ${new Date(c.updatedAt).toLocaleString("zh-CN")}`,
     c.kind === "image" ? `${c.width}×${c.height}` : "",
+    c.note ?? "",
     c.appName ? `来源应用 ${c.appName}` : "",
     c.source ? `来自 ${c.source}` : "",
     index < 9 ? `Ctrl+${index + 1} 快速粘贴` : "",
@@ -1442,6 +1588,7 @@ function backToList() {
 
 async function onShown(renameSafeMode = false) {
   onHidden();
+  refreshUndo();
   const generation = visibilityGeneration;
   ++transferGeneration;
   transferBusy.value = false;
@@ -1499,6 +1646,11 @@ onMounted(async () => {
 async function syncSettings() {
   const { settings, hotkeys } = await api.getSettings();
   hotkey.value = settings.hotkeyEnabled ? hotkeys.find((h) => h.id === settings.hotkey)?.label ?? "" : "";
+  const nextDensity = settings.density ?? "standard";
+  if (page.value === "settings" && density.value !== nextDensity) {
+    restoreScroll = Math.floor(restoreScroll / rowHeight.value) * heights[nextDensity];
+  }
+  density.value = nextDensity;
   pinnedWindow.value = settings.keepOnBlur;
   confirmDelete.value = settings.confirmDelete ?? true;
   applyTheme(settings.theme);
@@ -1511,13 +1663,14 @@ onUnmounted(() => {
   window.clearTimeout(noticeTimer);
   window.clearTimeout(searchTimer);
   window.clearTimeout(scrollTimer);
+  window.clearTimeout(undoTimer);
   listResize.disconnect();
   unlisteners.forEach((u) => u());
 });
 </script>
 
 <template>
-  <div v-if="windowShown" class="shell">
+  <div v-if="windowShown" class="shell" :class="density" :style="{ '--row-height': rowHeight + 'px' }">
     <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" />
 
     <template v-else>
@@ -1555,7 +1708,7 @@ onUnmounted(() => {
             ref="searchEl"
             :disabled="preserveExplorerRename"
             v-model="query"
-            placeholder="搜索内容，或输入 / 筛选…"
+            placeholder="搜索内容或备注，输入 / 筛选…" title='空格组合关键词，-排除，双引号匹配短语，=精确匹配'
             spellcheck="false"
             aria-autocomplete="list"
             :aria-expanded="paletteOpen"
@@ -1665,12 +1818,16 @@ onUnmounted(() => {
           </button>
         </div>
       </div>
+      <div v-if="latestDelete" class="notice-banner undo" role="status">
+        已删除 {{ latestDelete.count }} 条记录
+        <button @click="undoDelete" title="撤销最近一次删除 (Ctrl+Z)">撤销 · 5 秒内</button>
+      </div>
       <div v-if="notice" class="notice-banner" role="status">{{ notice }}</div>
       <div v-else-if="transferBusy" class="notice-banner" role="status">正在准备内容…</div>
       <div v-else-if="preserveExplorerRename" class="notice-banner" role="status">资源管理器正在重命名，点击记录粘贴；键盘仍由资源管理器接收</div>
 
       <ul ref="listEl" class="list" @scroll="onScroll">
-        <li v-if="startRow" aria-hidden="true" :style="{ height: `${startRow * ROW_HEIGHT}px` }"></li>
+        <li v-if="startRow" aria-hidden="true" :style="{ height: `${startRow * rowHeight}px` }"></li>
         <li
           v-for="{ c, i } in visibleClips"
           :key="c.id"
@@ -1680,17 +1837,31 @@ onUnmounted(() => {
           @mousemove="selected = i"
           @click.capture="dismissMenuBeforeItemClick"
           @click="chooseClip(c, $event)"
+          :draggable="canSortPins && c.pinned"
+          @dragstart="dragPin(c, $event)"
+          @dragover="pinDrag && c.pinned && $event.preventDefault()"
+          @drop.prevent="dropPin(c)"
+          @dragend="pinDrag = null"
           @contextmenu="openClipMenu(c, $event)"
         >
-          <div class="body" :class="{ 'image-body': c.kind === 'image' && c.thumb }">
+          <div class="body" :class="{ 'image-body': c.kind === 'image' && c.thumb, annotated: c.note || c.template }">
             <img v-if="c.kind === 'image' && c.thumb" class="thumb" :src="convertFileSrc(c.thumb)" :alt="c.source ? `${c.source} 的缩略图` : '剪贴板图片缩略图'" width="76" height="76" loading="lazy" draggable="false" />
-            <div v-if="c.kind === 'image' && c.thumb" class="image-summary">
-              <span class="image-name" :title="c.source || '剪贴板图片'"><template v-if="activeKeyword"><template v-for="(seg, si) in splitHighlight(c.source || '剪贴板图片', activeKeyword)" :key="si"><mark v-if="seg.hit" class="hl">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></template><template v-else>{{ c.source || '剪贴板图片' }}</template></span>
+            <div v-if="c.kind === 'image'" class="image-summary">
+              <div v-if="c.note" class="note" :title="c.note">
+                <HighlightText :text="c.note" :pattern="activeKeyword" :tags="!picked.length" @tag="searchTag" />
+              </div>
+              <span class="image-name" :title="c.source || '剪贴板图片'">
+                <HighlightText :text="c.source || '剪贴板图片'" :pattern="activeKeyword" />
+              </span>
               <span v-if="c.width && c.height" class="image-dimensions">{{ c.width }} × {{ c.height }}</span>
             </div>
-            <div v-else-if="c.masked" class="text masked"><ClipIcon name="eye" />{{ c.preview }}</div>
+            <div v-else-if="c.note || c.template" class="note" :title="c.note">
+              <span v-if="c.template">模板</span>
+              <HighlightText v-if="c.note" :text="c.note" :pattern="activeKeyword" :tags="!picked.length" @tag="searchTag" />
+            </div>
+            <div v-if="c.kind === 'text' && c.masked" class="text masked"><ClipIcon name="eye" />{{ c.preview }}</div>
             <div v-else-if="c.color" class="hex-preview"><span class="hex-swatch"><span :style="{ background: c.color }"></span></span><code>{{ c.preview }}</code></div>
-            <div v-else class="text"><template v-if="activeKeyword"><template v-for="(seg, si) in splitHighlight(c.preview, activeKeyword)" :key="si"><mark v-if="seg.hit" class="hl">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></template><template v-else>{{ c.preview }}</template><span v-if="c.truncated" class="more">…</span></div>
+            <div v-else-if="c.kind === 'text'" class="text"><HighlightText :text="c.preview" :pattern="activeKeyword" /><span v-if="c.truncated" class="more">…</span></div>
             <div class="item-footer">
               <div class="meta">
                 <strong v-if="picked.includes(c.id)" class="pick-number">{{ picked.indexOf(c.id) + 1 }}</strong>
@@ -1701,7 +1872,7 @@ onUnmounted(() => {
                 <span class="meta-dot" aria-hidden="true">·</span>
                 <span v-if="c.appName" class="app-name" :title="c.appName">{{ c.appName }}</span>
                 <span v-else class="meta-type"><ClipIcon :name="c.kind === 'image' ? 'image' : 'file-text'" class="tiny" />{{ c.kind === 'image' ? '图片' : '文本' }}</span>
-                <span v-if="c.pinned" class="meta-flag pin-flag"><ClipIcon name="pin" class="tiny" />置顶</span>
+                <span v-if="c.pinned" class="meta-flag pin-flag" :title="canSortPins ? '拖动卡片调整置顶顺序' : '置顶'"><ClipIcon name="pin" class="tiny" />置顶</span>
                 <span v-if="scope !== 'group' && groupName(c.groupId)" class="meta-flag group-flag" :title="groupName(c.groupId) ?? ''"><ClipIcon name="folder" class="tiny" /><span class="group-label">{{ groupName(c.groupId) }}</span></span>
               </div>
               <div v-if="!picked.length" class="ops">
@@ -1721,7 +1892,7 @@ onUnmounted(() => {
             </div>
           </div>
         </li>
-        <li v-if="endRow < clips.length" aria-hidden="true" :style="{ height: `${(clips.length - endRow) * ROW_HEIGHT}px` }"></li>
+        <li v-if="endRow < clips.length" aria-hidden="true" :style="{ height: `${(clips.length - endRow) * rowHeight}px` }"></li>
         <li v-if="!clips.length" class="empty">
           <ClipIcon :name="scope === 'fav' ? 'star' : scope === 'group' ? 'folder' : 'clipboard'" class="empty-icon" />
           <p>{{ emptyText }}</p>
@@ -1754,7 +1925,7 @@ onUnmounted(() => {
 
     <div v-if="batchMenu.open && picked.length" class="menu menu-surface batch-menu" :style="{ left: batchMenu.x + 'px', top: batchMenu.y + 'px' }" @click.stop>
       <div v-if="batchMenu.confirming" class="group-confirm">
-        <p>永久删除所选 {{ picked.length }} 条记录？包括选中的收藏、置顶和分组记录。</p>
+        <p>删除所选 {{ picked.length }} 条记录？包含选中的收藏、置顶和分组记录，5 秒内可撤销。</p>
         <div class="group-confirm-actions">
           <button class="group-cancel" @click="closeMenus">取消</button>
           <button class="group-delete-confirm" @click="applyBatch('delete')">确认删除</button>
@@ -1784,6 +1955,9 @@ onUnmounted(() => {
       </template>
       <template v-else>
         <button class="menu-row" @click="menuAction('copy')"><ClipIcon name="copy" /><span class="menu-text">仅复制</span><span class="menu-shortcut">Shift+Enter</span></button>
+        <button class="menu-row" @click="requestDelete(menuClip, false, true); closeMenus()"><ClipIcon name="clipboard" />粘贴并删除</button>
+        <button class="menu-row" @click="editDetails(menuClip)"><ClipIcon name="edit" />{{ menuClip.kind === 'text' ? '备注与模板' : '编辑备注' }}</button>
+        <button v-if="windows && menuClip.appName" class="menu-row" :title="menuClip.appName" @click="ignoreSource(menuClip.appName)"><ClipIcon name="pause" /><span class="menu-text">忽略来自 {{ menuClip.appName }} 的复制</span></button>
         <button v-if="menuClip.kind === 'image'" class="menu-row" @click="saveSelection(menuClip)"><ClipIcon name="download" />另存为 PNG</button>
         <button v-if="menuClip.kind === 'text'" class="menu-row" @click="switchSmartMenu(true)"><ClipIcon name="clipboard" />智能粘贴<ClipIcon name="chevron" class="menu-chevron" /></button>
         <button v-if="!searchState.clean" class="menu-row" @click="menuAction('select')"><ClipIcon name="check" />多选<span class="menu-shortcut">Ctrl+点击</span></button>
@@ -1905,11 +2079,29 @@ onUnmounted(() => {
       </template>
     </section>
 
+    <div v-if="details" class="delete-backdrop" role="dialog" aria-modal="true" aria-label="记录备注" @click.self="closeDetails">
+      <form class="delete-modal menu-surface details" @submit.prevent="saveDetails">
+        <label for="note-input">备注或别名</label>
+        <input id="note-input" ref="noteInput" class="group-editor-input" v-model="noteDraft" maxlength="120" :disabled="detailsBusy" placeholder="例如 客户回复 #售后 #退款" />
+        <p class="help">用空格分隔 #标签。直接搜关键词，或用 /note 只搜备注。留空保存可清除备注。</p>
+        <template v-if="details.kind === 'text'">
+          <label class="delete-modal-opt"><input type="checkbox" v-model="templateDraft" :disabled="detailsBusy" />作为文本模板</label>
+          <p class="help">启用时自动收藏。用「查看 / 编辑」修改正文，粘贴时展开变量，输入 /template 查找。</p>
+          <p v-if="templateDraft" class="help">{{ variables.join(' · ') }}<br />依次为日期、时间、日期时间、剪贴板文本和光标位置。</p>
+        </template>
+        <p v-if="detailsError" role="alert" class="group-editor-error">{{ detailsError }}</p>
+        <div class="delete-modal-actions">
+          <button class="group-cancel" type="button" @click="closeDetails">取消</button>
+          <button class="group-submit" type="submit" :disabled="detailsBusy">保存</button>
+        </div>
+      </form>
+    </div>
+
     <div v-if="deleteDialog.open && deleteDialog.clip" class="delete-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-title" @click.self="cancelDeleteDialog">
       <div class="delete-modal menu-surface">
         <div class="delete-modal-head">
           <ClipIcon name="trash" />
-          <h2 id="delete-dialog-title">确认删除这条记录？</h2>
+          <h2 id="delete-dialog-title">{{ deleteDialog.afterPaste ? '粘贴后永久删除这条记录？' : '确认删除这条记录？' }}</h2>
         </div>
         <p class="delete-modal-preview">
           <template v-if="deleteDialog.clip.kind === 'image'">
@@ -1918,16 +2110,16 @@ onUnmounted(() => {
           <template v-else>{{ deleteDialog.clip.preview }}</template>
         </p>
         <p v-if="deleteDialog.clip.favorite || deleteDialog.clip.pinned || deleteDialog.clip.groupId" class="delete-modal-warn">
-          注意：该记录处于{{ [deleteDialog.clip.favorite ? '收藏' : '', deleteDialog.clip.pinned ? '置顶' : '', deleteDialog.clip.groupId ? '分组' : ''].filter(Boolean).join(' / ') }}状态，删除后无法恢复。
+          注意：该记录处于{{ [deleteDialog.clip.favorite ? '收藏' : '', deleteDialog.clip.pinned ? '置顶' : '', deleteDialog.clip.groupId ? '分组' : ''].filter(Boolean).join(' / ') }}状态。{{ deleteDialog.afterPaste ? '发送粘贴按键后立即删除。' : '删除后 5 秒内可撤销。' }}
         </p>
-        <label class="delete-modal-opt">
+        <label v-if="!deleteDialog.afterPaste" class="delete-modal-opt">
           <input v-model="deleteDialog.dontAskAgain" type="checkbox" />
           <span>不再提示，以后按 Delete 直接删除（可在设置中重新开启）</span>
         </label>
         <div class="delete-modal-actions">
           <button type="button" class="group-cancel" :disabled="deleteDialog.busy" @click="cancelDeleteDialog">取消 (Esc)</button>
           <button type="button" class="group-delete-confirm" :disabled="deleteDialog.busy" @click="confirmDeleteAction">
-            {{ deleteDialog.busy ? '删除中…' : '确认删除 (Enter)' }}
+            {{ deleteDialog.busy ? '处理中…' : deleteDialog.afterPaste ? '粘贴并删除' : '确认删除 (Enter)' }}
           </button>
         </div>
       </div>
@@ -2344,7 +2536,7 @@ onUnmounted(() => {
   height: 17px;
 }
 .item {
-  height: 112px;
+  height: calc(var(--row-height) - 6px);
   box-sizing: border-box;
   position: relative;
   display: flex;
@@ -2358,6 +2550,25 @@ onUnmounted(() => {
   box-shadow: 0 1px 2px rgba(0, 0, 0, .025);
   cursor: default;
 }
+.undo { justify-content: space-between; }
+.undo button { color: var(--accent); font-weight: 600; }
+.details { max-height: calc(100vh - 32px); overflow-y: auto; }
+.help { font-size: var(--fs-sm); color: var(--muted); line-height: 1.5; margin: 0; }
+.note { color: var(--accent); font-weight: 600; font-size: var(--fs-sm); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 20px; }
+.note span { margin-right: 6px; padding: 1px 4px; border-radius: 4px; background: var(--accent-soft); }
+.annotated .text { -webkit-line-clamp: 2; line-clamp: 2; }
+.item[draggable="true"] .pin-flag { cursor: grab; }
+.compact .item { padding-block: 7px; }
+.compact .text { -webkit-line-clamp: 1; line-clamp: 1; }
+.compact .annotated .text, .compact .image-dimensions, .compact .annotated .image-name, .compact .annotated .hex-preview { display: none; }
+.compact .image-body { min-height: 48px; grid-template-columns: 48px minmax(0,1fr); }
+.compact .thumb { width: 48px; height: 48px; }
+.compact .item-footer { margin-top: 2px; }
+.comfortable .item { padding-block: 12px; }
+.comfortable .text { -webkit-line-clamp: 4; line-clamp: 4; }
+.comfortable .annotated .text { -webkit-line-clamp: 3; line-clamp: 3; }
+.comfortable .image-body { min-height: 108px; grid-template-columns: 108px minmax(0,1fr); }
+.comfortable .thumb { width: 108px; height: 108px; }
 .item.selected {
   background: var(--selected);
   border-color: var(--accent);
@@ -2399,13 +2610,6 @@ onUnmounted(() => {
 }
 .more {
   color: var(--muted);
-}
-.hl {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-radius: 3px;
-  padding: 0 1px;
-  font-weight: 600;
 }
 .shortcut-badge {
   flex: none;

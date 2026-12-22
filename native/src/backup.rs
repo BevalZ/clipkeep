@@ -31,6 +31,8 @@ pub struct BundleClip {
     pub group_id: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(default)]
+    pub meta: db::ClipMeta,
 }
 
 struct Clips<'a, F>(&'a mut F);
@@ -153,6 +155,7 @@ pub fn stage(reader: impl Read, data_dir: &Path) -> Result<Staged, String> {
             group_id: clip.group_id,
             created_at: clip.created_at,
             updated_at: clip.updated_at,
+            meta: clip.meta,
         };
         serde_json::to_writer(&mut writer, &row).map_err(|e| e.to_string())?;
         writer.write_all(b"\n").map_err(|e| e.to_string())?;
@@ -187,6 +190,23 @@ mod tests {
         }
     }
     #[test]
+    fn restored_metadata_survives_streaming_and_repeated_imports() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = db::open(&dir.path().join("clips.db")).unwrap();
+        let json = r#"{"app":"clipkeep","version":1,"groups":[],"clips":[{"kind":"text","text":"Hi {{date}}","favorite":true,"pinned":true,"createdAt":10,"updatedAt":20,"meta":{"template":true,"note":"reply","appName":"demo.exe","useCount":23,"pinnedAt":15}}]}"#;
+        let staged = stage(json.as_bytes(), dir.path()).unwrap();
+        let row: db::RawClip = serde_json::from_reader(staged.rows).unwrap();
+        db::import_clip(&conn, &row).unwrap();
+        db::import_clip(&conn, &row).unwrap();
+        let clip = db::export_one(&conn, 1).unwrap().unwrap();
+        assert_eq!(clip.meta.note.as_deref(), Some("reply"));
+        assert_eq!(clip.meta.use_count, 23);
+        assert_eq!(clip.meta.app_name.as_deref(), Some("demo.exe"));
+        assert_eq!(clip.meta.pinned_at, Some(15));
+        assert!(clip.meta.template);
+    }
+
+    #[test]
     fn stages_one_record_at_a_time_and_cleans_up_on_failure() {
         let directory = tempfile::tempdir().unwrap();
         let clip = r#"{"kind":"text","text":"你好","imageB64":null,"favorite":true,"pinned":false,"groupId":null,"createdAt":1,"updatedAt":2}"#;
@@ -199,6 +219,7 @@ mod tests {
             .collect();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].as_ref().unwrap().content, "你好");
+        assert_eq!(rows[0].as_ref().unwrap().meta.note, None);
         drop(staged);
         assert_eq!(directory.path().read_dir().unwrap().count(), 0);
         assert!(stage(format!("{json}broken").as_bytes(), directory.path()).is_err());

@@ -17,6 +17,7 @@ mod recover;
 mod recovery;
 mod search;
 mod settings;
+mod template;
 mod update;
 #[cfg(windows)]
 mod win;
@@ -225,12 +226,61 @@ fn changed(app: &AppHandle) {
     let _ = app.emit("clips-changed", ());
 }
 
-// One waiting capture bounds raw-image memory; saving remains ordered and separate from reads.
-fn start_capture_worker(app: AppHandle) -> std::sync::mpsc::SyncSender<clipboard::Capture> {
+// A wake-up shares the bounded capture queue. Timed receives are only needed while
+// deletes await their undo deadline, including while the WebView is suspended.
+type CaptureQueue = std::sync::mpsc::SyncSender<Option<clipboard::Capture>>;
+
+fn pending_deadline(core: &Core) -> Option<i64> {
+    core.conn()
+        .and_then(|conn| db::next_delete(&conn).map_err(to_err))
+        .unwrap_or_else(|error| {
+            eprintln!("读取待删除记录失败：{error}");
+            Some(db::now_ms() + 5000)
+        })
+}
+
+fn start_capture_worker(app: AppHandle) -> CaptureQueue {
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::time::Duration;
     let (queue, captures) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        for captured in captures {
-            on_local_copy(&app, captured);
+        let core = app.state::<Core>();
+        let mut deadline = pending_deadline(&core);
+        loop {
+            let message = match deadline {
+                Some(at) => {
+                    let delay = at.saturating_sub(db::now_ms()).clamp(0, 5000);
+                    if delay == 0 {
+                        let result = core.conn().and_then(|conn| {
+                            db::finish_deletes(&conn, db::now_ms()).map_err(to_err)
+                        });
+                        match result {
+                            Ok(files) => {
+                                core.drop_files(&files);
+                                deadline = pending_deadline(&core);
+                            }
+                            Err(error) => {
+                                eprintln!("清除待删除记录失败：{error}");
+                                deadline = Some(db::now_ms() + 5000);
+                            }
+                        }
+                        continue;
+                    }
+                    captures.recv_timeout(Duration::from_millis(delay as u64))
+                }
+                None => captures.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            match message {
+                Ok(capture) => {
+                    if let Some(captured) = capture {
+                        on_local_copy(&app, captured);
+                    }
+                    // A queued capture also wakes the worker for pending deletions.
+                    deadline = pending_deadline(&core);
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
         }
     });
     queue
@@ -348,7 +398,11 @@ async fn list_clips(
         .map_err(to_err)?;
         let mask = core.settings.read().map_err(to_err)?.mask_sensitive;
         for clip in &mut clips {
+            if mask && clip.note.as_deref().is_some_and(search::sensitive) {
+                clip.note = None;
+            }
             if mask && clip.kind == db::KIND_TEXT && search::sensitive(&clip.preview) {
+                clip.note = None;
                 clip.preview = "敏感内容 · 按空格查看".into();
                 clip.color = None;
                 clip.truncated = false;
@@ -589,17 +643,80 @@ async fn batch_update(
     ids: Vec<i64>,
     action: db::BatchAction,
     group_id: Option<i64>,
-) -> CmdResult<()> {
+) -> CmdResult<Option<i64>> {
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
-        let files =
+        let deadline =
             db::batch_update(&*core.conn()?, &ids, action, group_id).map_err(|e| match e {
                 rusqlite::Error::QueryReturnedNoRows => "记录或分组已变化，请重新选择".to_owned(),
                 _ => to_err(e),
             })?;
-        core.drop_files(&files);
+        if deadline.is_some() {
+            // Never hold the undo prompt behind a large clipboard image. A full queue
+            // already guarantees that the worker will check the next deadline.
+            if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) =
+                app.state::<CaptureQueue>().try_send(None)
+            {
+                eprintln!("采集线程已退出，待删除记录将在下次启动时清理");
+            }
+        }
         changed(&app);
-        Ok(())
+        Ok(deadline)
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[tauri::command]
+fn undo_delete(app: AppHandle, core: State<Core>, deadline: i64) -> CmdResult<usize> {
+    let count = db::undo_delete(&*core.conn()?, deadline).map_err(to_err)?;
+    changed(&app);
+    Ok(count)
+}
+
+#[tauri::command]
+fn get_note(core: State<Core>, id: i64) -> CmdResult<Option<String>> {
+    core.conn()?
+        .query_row(
+            "SELECT note FROM clips WHERE id=?1 AND delete_at IS NULL",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(to_err)
+}
+
+#[tauri::command]
+fn set_details(
+    app: AppHandle,
+    core: State<Core>,
+    id: i64,
+    note: String,
+    template: bool,
+) -> CmdResult<()> {
+    if note.chars().count() > 120 || note.contains('\0') {
+        return Err("备注最多 120 个字符".into());
+    }
+    db::set_details(&*core.conn()?, id, &note, template).map_err(to_err)?;
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn reorder_pins(app: AppHandle, core: State<Core>, ids: Vec<i64>) -> CmdResult<()> {
+    db::reorder_pins(&*core.conn()?, &ids).map_err(|_| "置顶列表已变化，请重试".to_owned())?;
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+async fn preview_expiry(app: AppHandle, days: u16) -> CmdResult<db::CleanSummary> {
+    if !(1..=3650).contains(&days) {
+        return Err("保留天数无效".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        db::preview_expiry(&*core.conn()?, db::now_ms() - i64::from(days) * 86_400_000)
+            .map_err(to_err)
     })
     .await
     .map_err(to_err)?
@@ -627,11 +744,8 @@ fn move_clip(app: AppHandle, core: State<Core>, id: i64, group_id: Option<i64>) 
 }
 
 #[tauri::command]
-fn delete_clip(app: AppHandle, core: State<Core>, id: i64) -> CmdResult<()> {
-    let files = db::delete(&*core.conn()?, id).map_err(to_err)?;
-    core.drop_files(&files);
-    changed(&app);
-    Ok(())
+async fn delete_clip(app: AppHandle, id: i64) -> CmdResult<Option<i64>> {
+    batch_update(app, vec![id], db::BatchAction::Delete, None).await
 }
 
 #[tauri::command]
@@ -692,78 +806,132 @@ fn reorder_groups(app: AppHandle, core: State<Core>, ids: Vec<i64>) -> CmdResult
     Ok(())
 }
 
+struct Transfer {
+    kind: String,
+    content: String,
+    moves: usize,
+    hash: String,
+    uses: i64,
+}
+
 fn transfer_content(
     core: &Core,
     id: i64,
     replacement: Option<String>,
-) -> CmdResult<(String, String)> {
-    let Some(text) = replacement else {
-        return db::get(&*core.conn()?, id)
-            .map_err(to_err)?
-            .ok_or_else(|| "条目不存在".into());
-    };
-    if text.is_empty() || text.contains('\0') || text.len() > clipboard::MAX_TEXT_BYTES {
-        return Err("处理结果为空、含空字符或超过 2 MiB".into());
-    }
-    // The WebView already read the full text. Only validate the ID and type on the way back.
-    let exists: bool = core
+    paste: bool,
+) -> CmdResult<Transfer> {
+    let (kind, original, template, hash, uses): (String, Option<String>, bool, String, i64) = core
         .conn()?
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM clips WHERE id=?1 AND kind='text')",
-            [id],
-            |row| row.get(0),
+            "SELECT kind, CASE WHEN ?2 THEN NULL ELSE content END, template, hash, use_count
+             FROM clips WHERE id=?1 AND delete_at IS NULL",
+            rusqlite::params![id, replacement.is_some()],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
-        .map_err(to_err)?;
-    if !exists {
-        return Err("原文本已不存在".into());
-    }
-    Ok((db::KIND_TEXT.into(), text))
+        .map_err(|_| "条目不存在")?;
+    let (content, moves) = if let Some(text) = replacement {
+        if kind != db::KIND_TEXT
+            || text.is_empty()
+            || text.contains('\0')
+            || text.len() > clipboard::MAX_TEXT_BYTES
+        {
+            return Err("处理结果无效或超过 2 MiB".into());
+        }
+        (text, 0)
+    } else {
+        let text = original.ok_or("条目不存在")?;
+        if template && paste && kind == db::KIND_TEXT {
+            let local_time: String = core
+                .conn()?
+                .query_row("SELECT datetime('now','localtime')", [], |r| r.get(0))
+                .map_err(to_err)?;
+            let clipboard = if text.contains("{{clipboard}}") {
+                let clip = clipboard::template_text(|name| {
+                    core.settings.read().map_or(true, |s| s.ignores_app(name))
+                })?;
+                if core.settings.read().map_err(to_err)?.ignore_sensitive
+                    && search::sensitive(&clip)
+                {
+                    return Err("当前剪贴板文本已被敏感内容规则忽略".into());
+                }
+                Some(clip)
+            } else {
+                None
+            };
+            template::expand(&text, &local_time, clipboard.as_deref())?
+        } else {
+            (text, 0)
+        }
+    };
+    Ok(Transfer {
+        kind,
+        content,
+        moves,
+        hash,
+        uses,
+    })
 }
 
-/// Reads the stored item and puts it on the clipboard. Image decoding happens before the lock is
-/// taken so a large image never blocks other DB users.
-#[cfg(not(windows))]
-fn put_on_clipboard(core: &Core, id: i64, replacement: Option<String>) -> CmdResult<()> {
-    let (kind, content) = transfer_content(core, id, replacement)?;
-    if kind == db::KIND_IMAGE {
-        let _work = images::IMAGE_WORK.lock().map_err(to_err)?;
-        let img = core.images.load(&content)?;
-        clipboard::write_image(&img).map_err(to_err)?;
-    } else {
-        clipboard::write_text(&content).map_err(to_err)?;
-    }
-    db::touch(&*core.conn()?, id, !core.settings().keep_on_blur).map_err(to_err)?;
+fn delete_after_paste(core: &Core, id: i64, transfer: &Transfer) -> CmdResult<()> {
+    // Keep a newer edit or an external copy of the same content made during the paste.
+    let files = {
+        let conn = core.conn()?;
+        let matches: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM clips
+                 WHERE id=?1 AND hash=?2 AND use_count=?3 AND delete_at IS NULL)",
+                rusqlite::params![id, transfer.hash, transfer.uses + 1],
+                |row| row.get(0),
+            )
+            .map_err(to_err)?;
+        if !matches {
+            return Err("已粘贴，原记录已变化，已保留".into());
+        }
+        db::delete(&conn, id).map_err(to_err)?
+    };
+    core.drop_files(&files);
     Ok(())
 }
 
 #[cfg(not(windows))]
-#[tauri::command]
-fn paste_clip(app: AppHandle, id: i64, replacement: Option<String>) {
+async fn transfer_clip(
+    app: AppHandle,
+    id: i64,
+    paste: bool,
+    replacement: Option<String>,
+    remove: bool,
+) -> CmdResult<()> {
     hide_main(&app);
-    // Off the UI thread: decoding/encoding a large image would otherwise freeze the window.
-    std::thread::spawn(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
-        match put_on_clipboard(&core, id, replacement) {
-            Ok(()) => {
-                changed(&app);
-                win::paste_to_previous_window();
+        let transfer = transfer_content(&core, id, replacement, paste)?;
+        if transfer.kind == db::KIND_IMAGE {
+            let _work = images::IMAGE_WORK.lock().map_err(to_err)?;
+            let img = core.images.load(&transfer.content)?;
+            clipboard::write_image(&img).map_err(to_err)?;
+        } else {
+            clipboard::write_text(&transfer.content).map_err(to_err)?;
+        }
+        db::touch(&*core.conn()?, id, !core.settings().keep_on_blur).map_err(to_err)?;
+        if paste {
+            win::paste_to_previous_window(transfer.moves)?;
+            if remove {
+                delete_after_paste(&core, id, &transfer)?;
             }
-            Err(e) => eprintln!("paste failed: {e}"),
         }
-    });
-}
-
-#[cfg(not(windows))]
-#[tauri::command]
-fn copy_clip(app: AppHandle, id: i64) {
-    hide_main(&app);
-    std::thread::spawn(move || {
-        let core = app.state::<Core>();
-        match put_on_clipboard(&core, id, None) {
-            Ok(()) => changed(&app),
-            Err(e) => eprintln!("copy failed: {e}"),
-        }
-    });
+        changed(&app);
+        Ok(())
+    })
+    .await
+    .map_err(to_err)?
 }
 
 #[cfg(not(windows))]
@@ -776,18 +944,18 @@ fn hide_window(app: AppHandle) {
 fn put_on_clipboard(
     core: &Core,
     id: i64,
-    replacement: Option<String>,
+    transfer: &Transfer,
     to_top: bool,
     action: focus::Action,
 ) -> CmdResult<()> {
-    let (kind, content) = transfer_content(core, id, replacement)?;
-    if kind == db::KIND_IMAGE {
+    let content = transfer.content.as_str();
+    if transfer.kind == db::KIND_IMAGE {
         let _work = images::IMAGE_WORK.lock().map_err(to_err)?;
-        let img = core.images.load(&content)?;
+        let img = core.images.load(content)?;
         let file = if core.settings().paste_image_as_file {
             let source = db::source(&*core.conn()?, id).ok().flatten();
             core.images
-                .png_bytes_limited(&content, 16 * 1024 * 1024)
+                .png_bytes_limited(content, 16 * 1024 * 1024)
                 .ok()
                 .map(|png| (png, paste_file_name(source.as_deref())))
         } else {
@@ -806,7 +974,7 @@ fn put_on_clipboard(
         if !focus::current(action) {
             return Err(focus::CANCELLED.into());
         }
-        clipboard::write_text(&content).map_err(to_err)?;
+        clipboard::write_text(content).map_err(to_err)?;
     }
     db::touch(&*core.conn()?, id, to_top).map_err(to_err)?;
     Ok(())
@@ -851,6 +1019,7 @@ fn return_to_input(
     action: focus::Action,
     paste: bool,
     keep_open: bool,
+    moves: usize,
 ) -> CmdResult<()> {
     // Ignore foreground transitions caused by restoring focus and injecting this paste.
     let _returning = focus::Returning::new();
@@ -888,6 +1057,11 @@ fn return_to_input(
         if !win::send_paste() {
             return Err("无法发送粘贴按键，内容已复制，请手动粘贴".into());
         }
+        for _ in 0..moves {
+            if !focus::target_focused(action)? || !win::move_left() {
+                return Err("已粘贴，无法定位光标".into());
+            }
+        }
     }
     Ok(())
 }
@@ -898,6 +1072,7 @@ async fn transfer_clip(
     id: i64,
     paste: bool,
     replacement: Option<String>,
+    remove: bool,
 ) -> CmdResult<()> {
     let pinned = panel_pinned(&app);
     let action = focus::claim()?;
@@ -906,13 +1081,20 @@ async fn transfer_clip(
             if !focus::current(action) {
                 return Err(focus::CANCELLED.into());
             }
-            put_on_clipboard(&app.state::<Core>(), id, replacement, !pinned, action)?;
+            let core = app.state::<Core>();
+            let transfer = transfer_content(&core, id, replacement, paste)?;
+            put_on_clipboard(&core, id, &transfer, !pinned, action)?;
             changed(&app);
             // A pinned copy-only action leaves a normally focused panel ready for another choice.
             if !paste && pinned && !focus::preserves_editor(action) {
                 return Ok(());
             }
-            return_to_input(&app, action, paste, pinned)
+            return_to_input(&app, action, paste, pinned, transfer.moves)?;
+            if remove {
+                delete_after_paste(&core, id, &transfer)?;
+                changed(&app);
+            }
+            Ok(())
         })();
         focus::finish(action);
         result
@@ -922,15 +1104,18 @@ async fn transfer_clip(
 }
 
 #[tauri::command]
-#[cfg(windows)]
-async fn paste_clip(app: AppHandle, id: i64, replacement: Option<String>) -> CmdResult<()> {
-    transfer_clip(app, id, true, replacement).await
+async fn paste_clip(
+    app: AppHandle,
+    id: i64,
+    replacement: Option<String>,
+    remove: Option<bool>,
+) -> CmdResult<()> {
+    transfer_clip(app, id, true, replacement, remove.unwrap_or(false)).await
 }
 
 #[tauri::command]
-#[cfg(windows)]
 async fn copy_clip(app: AppHandle, id: i64) -> CmdResult<()> {
-    transfer_clip(app, id, false, None).await
+    transfer_clip(app, id, false, None, false).await
 }
 
 #[tauri::command]
@@ -938,7 +1123,7 @@ async fn copy_clip(app: AppHandle, id: i64) -> CmdResult<()> {
 async fn hide_window(app: AppHandle) -> CmdResult<()> {
     let action = focus::dismiss()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let result = return_to_input(&app, action, false, false);
+        let result = return_to_input(&app, action, false, false, 0);
         focus::finish(action);
         result
     })
@@ -1531,6 +1716,7 @@ async fn export_data(app: AppHandle) -> CmdResult<Option<String>> {
                     group_id: raw.group_id,
                     created_at: raw.created_at,
                     updated_at: raw.updated_at,
+                    meta: raw.meta,
                 };
                 if count > 0 {
                     write!(w, ",")?;
@@ -1963,7 +2149,7 @@ fn dismiss_main(app: &AppHandle) {
     };
     let app = app.clone();
     std::thread::spawn(move || {
-        let result = return_to_input(&app, action, false, false);
+        let result = return_to_input(&app, action, false, false, 0);
         focus::finish(action);
         if let Err(error) = result
             && error != focus::CANCELLED
@@ -2479,13 +2665,14 @@ pub fn run() {
 
 
             let captures = start_capture_worker(handle.clone());
+            app.manage(captures.clone());
             let filter_handle = handle.clone();
             let capture_handle = handle.clone();
             clipboard::start_monitor(move |name| {
                 filter_handle.state::<Core>().settings.read().map_or(true, |s| s.ignores_app(name))
             }, move |captured| {
                 if let Some(captured) = captured {
-                    if captures.send(captured).is_err() { eprintln!("capture worker stopped"); }
+                    if captures.send(Some(captured)).is_err() { eprintln!("capture worker stopped"); }
                 } else {
                     let _ = capture_handle.emit("capture-paused-changed", clipboard::pause_until());
                 }
@@ -2572,6 +2759,11 @@ pub fn run() {
             toggle_pinned,
             move_clip,
             delete_clip,
+            undo_delete,
+            get_note,
+            set_details,
+            reorder_pins,
+            preview_expiry,
             clear_data,
             list_groups,
             create_group,

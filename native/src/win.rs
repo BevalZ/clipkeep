@@ -14,7 +14,7 @@ use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadI
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VK_CONTROL, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_3, VK_RMENU, VK_RWIN, VK_SHIFT,
+    VK_CONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_3, VK_RMENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CallNextHookEx, DispatchMessageW, EVENT_OBJECT_FOCUS,
@@ -551,6 +551,10 @@ pub fn hide_no_activate(hwnd: HWND) {
     if unsafe { IsWindow(hwnd) } != 0 {
         unsafe { ShowWindow(hwnd, SW_HIDE) };
     }
+}
+
+pub fn move_left() -> bool {
+    send_keys(&[(VK_LEFT, false), (VK_LEFT, true)])
 }
 
 pub fn send_paste() -> bool {

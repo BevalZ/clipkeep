@@ -83,6 +83,19 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     group: "type",
   },
   {
+    cmd: "/note",
+    aliases: [],
+    label: "备注",
+    description: "仅搜索备注和标签",
+    example: "/note #售后",
+    icon: "file-text",
+    group: "type",
+  },
+  {
+    cmd: "/template", aliases: [], label: "文本模板", description: "粘贴时展开变量的记录",
+    example: "/template 回复", icon: "braces", group: "type",
+  },
+  {
     cmd: "/app:chrome",
     insertText: "/app:",
     aliases: ["/app"],

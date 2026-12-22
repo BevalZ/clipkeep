@@ -70,6 +70,8 @@ pub struct ParsedQuery<'a> {
     /// True when mutually exclusive kind filters are combined (e.g. `/img /text` or `/img /link`).
     pub impossible: bool,
     pub pinned_only: bool,
+    pub template_only: bool,
+    pub note_only: bool,
     pub app: Option<&'a str>,
     pub sort: Sort,
     pub favorite_only: bool,
@@ -86,6 +88,8 @@ impl ParsedQuery<'_> {
     pub fn has_filter(&self) -> bool {
         self.kind.is_some()
             || self.pinned_only
+            || self.template_only
+            || self.note_only
             || self.app.is_some()
             || self.favorite_only
             || self.larger_than.is_some()
@@ -115,6 +119,8 @@ impl ParsedQuery<'_> {
 enum Command {
     Kind(KindFilter),
     Pinned,
+    Template,
+    Note,
     Favorite,
     App,
     Order(Sort),
@@ -186,6 +192,8 @@ pub fn parse_query(raw: &str) -> ParsedQuery<'_> {
                 parsed.app = Some(name);
             }
             Command::Order(order) => parsed.sort = order,
+            Command::Template => parsed.template_only = true,
+            Command::Note => parsed.note_only = true,
             Command::Pinned => parsed.pinned_only = true,
             Command::Favorite => parsed.favorite_only = true,
             Command::LargerThan(bytes) => parsed.larger_than = parsed.larger_than.max(Some(bytes)),
@@ -237,6 +245,8 @@ fn parse_command_token(token: &str) -> Option<Command> {
         "old" => Some(Command::Order(Sort::Oldest)),
         "large" => Some(Command::Order(Sort::Largest)),
         _ if lower.starts_with("app:") && lower.len() > 4 => Some(Command::App),
+        "template" => Some(Command::Template),
+        "note" => Some(Command::Note),
         "pin" => Some(Command::Pinned),
         "fav" | "star" => Some(Command::Favorite),
         "clean" => Some(Command::Clean),

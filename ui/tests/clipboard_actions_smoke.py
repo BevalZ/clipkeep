@@ -15,18 +15,36 @@ mockIPC(async (cmd, args = {}) => {
   if (cmd === 'plugin:window|is_visible') return true;
   if (cmd === 'list_groups') return [];
   if (cmd === 'list_clips') return ['甲', '乙', '丙', '图片'].map((preview, i) => ({
-    preview, id:i+1, kind:i === 3 ? 'image' : 'text', size:2048, updatedAt:Date.now(),
-    appName:'chrome.exe', useCount:7, masked:qa.settings.maskSensitive && i === 0
+    ...qa.details?.[i+1], preview, id:i+1, kind:i === 3 ? 'image' : 'text', size:2048, updatedAt:Date.now(),
+    pinned:qa.pins && i < 2, appName:'chrome.exe', useCount:7, masked:qa.settings.maskSensitive && i === 0
   })).filter(row => !qa.deleted?.includes(row.id));
   if (cmd === 'batch_update' && args.action === 'delete') {
     qa.deleted = args.ids;
     await emit('clips-changed');
     await new Promise(resolve => setTimeout(resolve, 50));
+    return Date.now()+5000;
   }
+  if (cmd === 'undo_delete') {
+    const count = qa.deleted.length;
+    qa.deleted = [];
+    await emit('clips-changed');
+    return count;
+  }
+  if (cmd === 'get_note') return qa.details?.[args.id]?.note ?? null;
+  if (cmd === 'set_details') {
+    qa.details ??= {};
+    qa.details[args.id] = args;
+    return emit('clips-changed');
+  }
+  if (cmd === 'preview_expiry') return {count:3,imageCount:1,totalBytes:4096};
   if (cmd === 'save_selection') return true;
   if (cmd === 'get_settings') return {settings:structuredClone(qa.settings),
     hotkeys:[{id:'v',label:'Win+V'}]};
-  if (cmd === 'update_settings') return structuredClone(Object.assign(qa.settings, args.patch));
+  if (cmd === 'update_settings') {
+    Object.assign(qa.settings, args.patch);
+    await emit('settings-changed');
+    return structuredClone(qa.settings);
+  }
   if (cmd === 'get_update_state') return {kind:'idle'};
   if (cmd === 'get_capture_paused') return 0;
   if (cmd === 'set_capture_pause') return emit('capture-paused-changed', args.minutes > 0 ? Date.now()+500 : args.minutes);
@@ -171,21 +189,60 @@ with sync_playwright() as playwright:
     batch_action('批量删除')
     assert len(calls('batch_update')) == 1
     page.locator('.batch-menu').get_by_text('确认删除').click()
-    expect(page.get_by_role('status')).to_contain_text('已删除 2 条记录')
+    expect(page.locator('.undo')).to_contain_text('已删除 2 条记录')
     expect(rows).to_have_count(2)
+    page.keyboard.press('Control+z')
+    expect(rows).to_have_count(4)
+    assert len(calls('undo_delete')) == 1
+    rows.first.click(button='right')
+    page.get_by_text('备注与模板', exact=True).click()
+    page.get_by_label('备注或别名').fill('常用回复 #售后 #退款')
+    page.get_by_label('作为文本模板').check()
+    page.get_by_role('dialog').get_by_text('保存', exact=True).click()
+    assert calls('set_details') == [{'id': 1, 'note': '常用回复 #售后 #退款', 'template': True}]
+    before = len(calls('paste_clip'))
+    rows.first.get_by_role('button', name='#售后').click()
+    expect(search).to_have_value('/note #售后')
+    expect(page.locator('.filter-chip')).to_contain_text('备注')
+    page.wait_for_function("qa.calls.some(c => c.cmd === 'list_clips' && c.args.query === '/note #售后')")
+    assert len(calls('paste_clip')) == before
+    search.fill('常用 甲 -草稿')
+    expect(rows.first.locator('mark')).to_have_text(['常用', '甲'])
+    search.fill('')
+    rows.nth(3).click(button='right')
+    page.get_by_text('编辑备注', exact=True).click()
+    page.get_by_label('备注或别名').fill('发票 #报销')
+    page.get_by_role('dialog').get_by_text('保存', exact=True).click()
+    expect(rows.nth(3)).to_contain_text('发票')
+    assert calls('set_details')[-1] == {'id': 4, 'note': '发票 #报销', 'template': False}
+    rows.nth(2).click(button='right')
+    page.get_by_text('粘贴并删除', exact=True).click()
+    assert calls('paste_clip')[-1] == {'id': 3, 'remove': True}
 
     page.get_by_title('设置', exact=True).click()
     page.get_by_label('应用程序文件名').fill(r'C:\Apps\KeePass.exe')
     page.locator('form').get_by_text('添加', exact=True).click()
     expect(page.get_by_text('KeePass.exe', exact=True)).to_be_visible()
     page.get_by_text('30', exact=True).click()
+    expect(page.get_by_text('预计清理 3 条', exact=False)).to_be_visible()
+    assert calls('preview_expiry')[-1] == {'days': 30}
     assert len(calls('update_settings')) == 1
     page.get_by_text('保存并永久删除 30 天前的普通历史').click()
     page.get_by_text('遮罩敏感内容', exact=True).click()
+    page.get_by_text('紧凑', exact=True).click()
     page.keyboard.press('Escape')
     expect(page.locator('.item .masked')).to_have_count(1)
     assert [c['patch'] for c in calls('update_settings')] == [
-        {'ignoredApps': ['KeePass.exe']}, {'retentionDays': 30}, {'maskSensitive': True}]
+        {'ignoredApps': ['KeePass.exe']}, {'retentionDays': 30}, {'maskSensitive': True}, {'density': 'compact'}]
+    assert rows.first.evaluate('el => el.offsetHeight') == 68
+    rows.nth(1).click(button='right')
+    page.get_by_text('忽略来自 chrome.exe 的复制').click()
+    expect(page.get_by_role('status')).to_contain_text('已忽略 chrome.exe')
+    assert calls('update_settings')[-1]['patch'] == {'ignoredApps': ['KeePass.exe', 'chrome.exe']}
+    page.evaluate('qa.pins = true; qa.emit("clips-changed")')
+    expect(rows.first).to_have_attribute('draggable', 'true')
+    rows.first.drag_to(rows.nth(1))
+    assert calls('reorder_pins') == [{'ids': [2, 1]}]
     assert not errors, errors
     browser.close()
     print('PASS: clipboard actions, privacy, retention, export, batch management and send retry')

@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, type LanState, type SettingsPatch, type SettingsView, type StorageUsage, type Theme } from "../api";
+import { api, type CleanSummary, type Density, type LanState, type SettingsPatch, type SettingsView, type StorageUsage, type Theme } from "../api";
 import { formatSize, useUpdate } from "../update";
 import ClipIcon from "./ClipIcon.vue";
 
 defineEmits<{ back: [] }>();
 
+const densityOptions: { id: Density; label: string }[] = [
+  { id: "compact", label: "紧凑" },
+  { id: "standard", label: "标准" },
+  { id: "comfortable", label: "舒适" },
+];
 const themeOptions: { id: Theme; label: string }[] = [
   { id: "system", label: "跟随系统" },
   { id: "light", label: "浅色" },
@@ -25,6 +30,25 @@ const notice = ref("");
 const windows = navigator.userAgent.includes("Windows");
 const appDraft = ref("");
 const daysDraft = ref(0);
+const expiry = ref<CleanSummary | null>(null);
+const expiryError = ref("");
+const validDays = computed(() => Number.isInteger(daysDraft.value) && daysDraft.value >= 0 && daysDraft.value <= 3650);
+const expiryRevision = ref(0);
+watch([daysDraft, () => s.value?.retentionDays, expiryRevision], ([days, saved], _, onCleanup) => {
+  expiry.value = null;
+  expiryError.value = "";
+  if (!days || days === saved || !validDays.value) return;
+  let stale = false;
+  const timer = window.setTimeout(async () => {
+    try {
+      const result = await api.previewExpiry(days);
+      if (!stale) expiry.value = result;
+    } catch (e) {
+      if (!stale) expiryError.value = `估算失败：${e}`;
+    }
+  }, 150);
+  onCleanup(() => { stale = true; window.clearTimeout(timer); });
+});
 const storageDraft = ref(500);
 const storageUsage = ref<StorageUsage | null>(null);
 const storageError = ref("");
@@ -136,6 +160,7 @@ async function refreshStorageUsage() {
 }
 
 function queueStorageRefresh() {
+  expiryRevision.value++;
   window.clearTimeout(storageTimer);
   storageTimer = window.setTimeout(() => { void refreshStorageUsage(); }, 120);
 }
@@ -356,6 +381,12 @@ onUnmounted(() => {
             <button v-for="option in themeOptions" :key="option.id" type="button" :class="{ active: s.theme === option.id }" :aria-pressed="s.theme === option.id" @click="save({ theme: option.id })">{{ option.label }}</button>
           </div>
         </div>
+        <div class="row">
+          <div class="label"><div class="name">列表密度</div></div>
+          <div class="segmented" role="group" aria-label="列表密度">
+            <button v-for="option in densityOptions" :key="option.id" type="button" :class="{ active: option.id === (s.density ?? 'standard') }" :aria-pressed="option.id === (s.density ?? 'standard')" @click="save({ density: option.id })">{{ option.label }}</button>
+          </div>
+        </div>
         <label class="row">
           <div class="label">
             <div class="name">开机自启</div>
@@ -477,8 +508,15 @@ onUnmounted(() => {
             <button v-for="n in [0, 7, 30, 90]" :key="n" class="btn" @click="daysDraft = n">{{ n || '不限' }}</button>
           </div>
           <template v-if="daysDraft !== (s.retentionDays ?? 0)">
-            <span v-if="!Number.isInteger(daysDraft) || daysDraft < 0 || daysDraft > 3650" class="desc">请输入 0 到 3650 之间的整数。</span>
-            <button v-else class="btn" :class="{ danger: daysDraft > 0 }" @click="save({ retentionDays: daysDraft })">{{ daysDraft ? `保存并永久删除 ${daysDraft} 天前的普通历史` : '关闭按天清理' }}</button>
+            <span v-if="!validDays" class="desc">请输入 0 到 3650 之间的整数。</span>
+            <template v-else>
+              <div v-if="daysDraft" class="desc" aria-live="polite">
+                <template v-if="expiry">预计清理 {{ expiry.count }} 条，含 {{ expiry.imageCount }} 张图片，约 {{ formatBytes(expiry.totalBytes) }}。</template>
+                <button v-else-if="expiryError" class="btn" @click="expiryRevision++">{{ expiryError }} · 重试</button>
+                <template v-else>正在估算清理范围…</template>
+              </div>
+              <button class="btn" :disabled="!!daysDraft && !expiry" :class="{ danger: daysDraft > 0 }" @click="save({ retentionDays: daysDraft })">{{ daysDraft ? `保存并永久删除 ${daysDraft} 天前的普通历史` : '关闭按天清理' }}</button>
+            </template>
           </template>
         </div>
       </div>

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const PREVIEW_CHARS: usize = 400;
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 const LIST_LIMIT: i64 = 1000;
 
 /// Favorites, pinned, and grouped items are kept forever and don't count toward the size budget;
@@ -36,6 +36,10 @@ pub struct Clip {
     pub source: Option<String>,
     pub app_name: Option<String>,
     pub use_count: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub template: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub masked: bool,
     pub group_id: Option<i64>,
@@ -84,6 +88,18 @@ pub struct RawClip {
     pub group_id: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    pub meta: ClipMeta,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ClipMeta {
+    pub app_name: Option<String>,
+    pub source: Option<String>,
+    pub note: Option<String>,
+    pub template: bool,
+    pub use_count: i64,
+    pub pinned_at: Option<i64>,
 }
 
 pub enum Scope {
@@ -132,6 +148,8 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         ));
     }
     migrate(&mut conn)?;
+    // Expired pending deletes survive an interrupted or suspended session.
+    finish_deletes(&conn, now_ms())?;
     // Repair legacy/imported rows whose hashes disagree even though their content is equal.
     // Image files are collected by the caller after the database is opened.
     let _ = deduplicate(&conn)?;
@@ -156,6 +174,12 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
             2 => migrate_v3(&tx)?,
             3 => migrate_v4(&tx)?,
             4 => tx.execute_batch("ALTER TABLE clips ADD COLUMN app_name TEXT")?,
+            5 => tx.execute_batch(
+                "ALTER TABLE clips ADD COLUMN note TEXT;
+                 ALTER TABLE clips ADD COLUMN template INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE clips ADD COLUMN delete_at INTEGER;
+                 CREATE INDEX idx_delete_at ON clips(delete_at) WHERE delete_at IS NOT NULL;",
+            )?,
             _ => unreachable!(),
         }
         version += 1;
@@ -343,7 +367,7 @@ pub fn upsert(conn: &Connection, clip: &NewClip, max_bytes: i64) -> rusqlite::Re
             "INSERT INTO clips (kind, content, preview, hash, width, height, size, source, created_at, updated_at, content_key, app_name)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)
              ON CONFLICT(hash) DO UPDATE SET updated_at = excluded.updated_at, use_count = use_count + 1,
-                app_name = excluded.app_name,
+                delete_at = NULL, app_name = excluded.app_name,
                 source = CASE WHEN clips.kind = 'image' AND clips.source IS NOT NULL
                                   AND (excluded.source IS NULL OR excluded.source = '局域网')
                               THEN clips.source ELSE excluded.source END",
@@ -409,6 +433,8 @@ fn merge_equal(
             group_id=(SELECT group_id FROM clips WHERE {equal} AND group_id IS NOT NULL ORDER BY updated_at DESC,id DESC LIMIT 1),
             created_at=(SELECT MIN(created_at) FROM clips WHERE {equal}),
             updated_at=(SELECT MAX(updated_at) FROM clips WHERE {equal}),
+            note=COALESCE(note, (SELECT note FROM clips WHERE {equal} AND note IS NOT NULL ORDER BY updated_at DESC,id DESC LIMIT 1)),
+            template=(SELECT MAX(template) FROM clips WHERE {equal}),
             use_count=(SELECT SUM(use_count) FROM clips WHERE {equal})
          WHERE id=?2"), params![representative, survivor],
     )?;
@@ -460,7 +486,7 @@ pub fn enforce_storage(conn: &Connection, max_bytes: i64) -> rusqlite::Result<Ve
     {
         let mut stmt = conn.prepare(&format!(
             "SELECT id, size, CASE WHEN kind = 'image' THEN content END FROM clips
-             WHERE NOT {KEEP_FOREVER} ORDER BY updated_at ASC, id ASC"
+             WHERE NOT {KEEP_FOREVER} AND delete_at IS NULL ORDER BY updated_at ASC, id ASC"
         ))?;
         let mut rows = stmt.query([])?;
         while total - freed > max_bytes {
@@ -483,13 +509,17 @@ pub fn enforce_storage(conn: &Connection, max_bytes: i64) -> rusqlite::Result<Ve
 
 /// Uses the same eligibility rule as automatic cleanup, so the displayed quota matches trimming.
 pub fn storage_usage(conn: &Connection) -> rusqlite::Result<StorageUsage> {
-    conn.prepare_cached("SELECT ordinary_bytes,protected_bytes FROM storage_totals WHERE id=1")?
-        .query_row([], |row| {
-            Ok(StorageUsage {
-                ordinary_bytes: row.get(0)?,
-                protected_bytes: row.get(1)?,
-            })
+    conn.prepare_cached(&format!(
+        "SELECT ordinary_bytes - COALESCE(SUM(size) FILTER(WHERE NOT {KEEP_FOREVER}),0),
+        protected_bytes - COALESCE(SUM(size) FILTER(WHERE {KEEP_FOREVER}),0)
+        FROM storage_totals LEFT JOIN clips INDEXED BY idx_delete_at ON delete_at IS NOT NULL WHERE storage_totals.id=1"
+    ))?
+    .query_row([], |row| {
+        Ok(StorageUsage {
+            ordinary_bytes: row.get(0)?,
+            protected_bytes: row.get(1)?,
         })
+    })
 }
 
 fn delete_where(
@@ -546,6 +576,8 @@ fn map_clip_row(r: &rusqlite::Row) -> rusqlite::Result<Clip> {
         group_id: r.get(11)?,
         app_name: r.get(12)?,
         use_count: r.get(13)?,
+        note: r.get(14)?,
+        template: r.get(15)?,
         masked: false,
         thumb: None,
     })
@@ -616,13 +648,65 @@ pub struct CleanOutcome {
     pub protected_count: usize,
 }
 
+struct SearchTerm<'a> {
+    text: &'a str,
+    exclude: bool,
+    exact: bool,
+}
+
+// Quoted phrases keep their whitespace. Limit the SQL expression depth for pasted long queries.
+fn search_terms(mut input: &str) -> Vec<SearchTerm<'_>> {
+    let mut terms = Vec::new();
+    while !input.trim_start().is_empty() {
+        input = input.trim_start();
+        let mut word = input;
+        let exclude =
+            word.starts_with('-') && word.len() > 1 && !word[1..].starts_with(char::is_whitespace);
+        if exclude {
+            word = &word[1..];
+        }
+        let exact =
+            word.starts_with('=') && word.len() > 1 && !word[1..].starts_with(char::is_whitespace);
+        if exact {
+            word = &word[1..];
+        }
+        if terms.len() == 31 {
+            terms.push(SearchTerm {
+                text: input,
+                exclude: false,
+                exact: false,
+            });
+            break;
+        }
+        let (text, rest) = match word.strip_prefix('"').and_then(|s| s.split_once('"')) {
+            Some((phrase, rest))
+                if !phrase.is_empty()
+                    && (rest.is_empty() || rest.starts_with(char::is_whitespace)) =>
+            {
+                (phrase, rest)
+            }
+            _ => word.split_at(word.find(char::is_whitespace).unwrap_or(word.len())),
+        };
+        terms.push(SearchTerm {
+            text,
+            exclude,
+            exact,
+        });
+        input = rest;
+    }
+    terms
+}
+
 fn build_query_filters(
     conn: &Connection,
     scope: Scope,
     parsed: &crate::search::ParsedQuery<'_>,
     reference_ms: i64,
 ) -> rusqlite::Result<(Vec<String>, Vec<rusqlite::types::Value>, &'static str)> {
-    let mut filters = Vec::<String>::new();
+    if parsed.keyword.contains('\0') {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    let mut filters = vec![String::from("delete_at IS NULL")];
     let mut args = Vec::<rusqlite::types::Value>::new();
     let mut order_index = match scope {
         Scope::All => "idx_clips_order",
@@ -672,14 +756,35 @@ fn build_query_filters(
             args.push(resolve_date_bound(conn, end, reference_ms)?.into());
         }
     }
-    if !parsed.keyword.is_empty() {
-        let pattern = format!("%{}%", escape_like(parsed.keyword));
-        if parsed.kind == Some(crate::search::KindFilter::Image) {
-            filters.push("COALESCE(source, '') LIKE ? ESCAPE '\\'".into());
+    if parsed.template_only {
+        filters.push("template=1".into());
+    }
+    if parsed.note_only {
+        filters.push("note IS NOT NULL AND note <> ''".into());
+    }
+    for term in search_terms(parsed.keyword) {
+        let comparison = if term.exact {
+            "= ? COLLATE NOCASE"
         } else {
-            filters.push("(kind = 'text' AND content LIKE ? ESCAPE '\\')".into());
+            "LIKE ? ESCAPE '\\'"
+        };
+        let value = if term.exact {
+            term.text.to_owned()
+        } else {
+            format!("%{}%", escape_like(term.text))
+        };
+        let negate = if term.exclude { "NOT " } else { "" };
+        if parsed.note_only {
+            filters.push(format!("{negate}(note {comparison})"));
+            args.push(value.into());
+            continue;
         }
-        args.push(pattern.into());
+        filters.push(format!(
+            "{negate}(COALESCE(note,'') {comparison} OR
+            (CASE WHEN kind='image' THEN COALESCE(source,'') ELSE content END) {comparison})"
+        ));
+        args.push(value.clone().into());
+        args.push(value.into());
     }
     for &content_filter in &parsed.content_filters {
         if let Some(prefilter) = content_filter.sql_prefilter() {
@@ -733,7 +838,7 @@ pub(crate) fn list_at_page(
         // content-key index does not turn a common kind='text' filter into random body reads + sort.
         let sql = format!(
             "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
-                    size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count
+                    size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template
              FROM clips {index} {where_clause} {order} LIMIT ? OFFSET ?"
         );
         args.push((page_limit as i64).into());
@@ -761,7 +866,7 @@ pub(crate) fn list_at_page(
     };
     let sql = format!(
         "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
-                size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, content
+                size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template, content
          FROM {candidates}"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -769,7 +874,7 @@ pub(crate) fn list_at_page(
     let mut result = Vec::with_capacity(page_limit.min(128));
     let mut skipped = 0usize;
     while let Some(row) = rows.next()? {
-        let content = row.get_ref(14)?.as_str()?;
+        let content = row.get_ref(16)?.as_str()?;
         if parsed
             .content_filters
             .iter()
@@ -981,7 +1086,7 @@ pub fn source(conn: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
 
 pub fn get(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, String)>> {
     conn.query_row(
-        "SELECT kind, content FROM clips WHERE id = ?1",
+        "SELECT kind, content FROM clips WHERE id = ?1 AND delete_at IS NULL",
         params![id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
@@ -1150,7 +1255,7 @@ pub fn batch_update(
     ids: &[i64],
     action: BatchAction,
     group_id: Option<i64>,
-) -> rusqlite::Result<Vec<String>> {
+) -> rusqlite::Result<Option<i64>> {
     if ids.is_empty() || ids.len() > LIST_LIMIT as usize {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -1177,18 +1282,18 @@ pub fn batch_update(
                 ("UPDATE clips SET group_id=?2 WHERE id=?1", group_id)
             }
             BatchAction::Delete => {
-                let mut files = Vec::new();
-                let mut delete = conn.prepare(
-                    "DELETE FROM clips WHERE id=?1 RETURNING CASE WHEN kind='image' THEN content END",
-                )?;
-                for id in ids {
-                    if let Some(file) =
-                        delete.query_row([id], |row| row.get::<_, Option<String>>(0))?
-                    {
-                        files.push(file);
-                    }
+                // The deadline also identifies a single undo operation. Windows clock ticks can
+                // span several requests, so reserve the first unused millisecond.
+                let mut deadline = now_ms() + 5000;
+                let mut taken =
+                    conn.prepare("SELECT EXISTS(SELECT 1 FROM clips WHERE delete_at=?1)")?;
+                while taken.query_row([deadline], |row| row.get::<_, bool>(0))? {
+                    deadline += 1;
                 }
-                return Ok(files);
+                (
+                    "UPDATE clips SET delete_at=?2 WHERE id=?1 AND delete_at IS NULL",
+                    Some(deadline),
+                )
             }
         };
         let mut stmt = conn.prepare(sql)?;
@@ -1197,7 +1302,90 @@ pub fn batch_update(
                 return Err(rusqlite::Error::QueryReturnedNoRows);
             }
         }
-        Ok(Vec::new())
+        Ok(if matches!(action, BatchAction::Delete) {
+            value
+        } else {
+            None
+        })
+    })
+}
+
+pub fn undo_delete(conn: &Connection, deadline: i64) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE clips SET delete_at=NULL WHERE delete_at=?1 AND delete_at>?2",
+        params![deadline, now_ms()],
+    )
+}
+
+pub fn next_delete(conn: &Connection) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT MIN(delete_at) FROM clips WHERE delete_at IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )
+}
+
+pub fn finish_deletes(conn: &Connection, now: i64) -> rusqlite::Result<Vec<String>> {
+    write_atomic(conn, || delete_where(conn, "delete_at <= ?1", [now]))
+}
+
+pub fn preview_expiry(conn: &Connection, cutoff: i64) -> rusqlite::Result<CleanSummary> {
+    conn.query_row(
+        &format!(
+            "SELECT COUNT(*),COALESCE(SUM(size),0),COUNT(*) FILTER (WHERE kind='image')
+        FROM clips WHERE delete_at IS NULL AND updated_at < ?1 AND NOT {KEEP_FOREVER}"
+        ),
+        [cutoff],
+        |row| {
+            Ok(CleanSummary {
+                count: row.get::<_, i64>(0)? as usize,
+                total_bytes: row.get::<_, i64>(1)?.max(0) as u64,
+                image_count: row.get::<_, i64>(2)? as usize,
+                protected_count: 0,
+            })
+        },
+    )
+}
+
+pub fn set_details(conn: &Connection, id: i64, note: &str, template: bool) -> rusqlite::Result<()> {
+    let note = note.trim();
+    let updated = conn.execute(
+        "UPDATE clips SET note=NULLIF(?2,''), template=?3,
+        favorite=CASE WHEN ?3 AND NOT template THEN 1 ELSE favorite END,
+        fav_at=CASE WHEN ?3 AND NOT template THEN COALESCE(fav_at,?4) ELSE fav_at END
+        WHERE id=?1 AND delete_at IS NULL AND (kind='text' OR NOT ?3)",
+        params![id, note, template, now_ms()],
+    )?;
+    if updated == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    Ok(())
+}
+
+// Reuse the pin timestamp as a rank. Assign distinct values even for pins made in one batch.
+pub fn reorder_pins(conn: &Connection, ids: &[i64]) -> rusqlite::Result<()> {
+    if ids.len() < 2
+        || ids.len() > LIST_LIMIT as usize
+        || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    write_atomic(conn, || {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id FROM clips WHERE pinned=1 AND delete_at IS NULL {ORDER} LIMIT ?1"
+        ))?;
+        let current = stmt
+            .query_map([ids.len() as i64], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<HashSet<_>>>()?;
+        if current.len() != ids.len() || ids.iter().any(|id| !current.contains(id)) {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        let start = now_ms();
+        let mut update = conn.prepare("UPDATE clips SET pinned_at=?2 WHERE id=?1")?;
+        for (i, id) in ids.iter().enumerate() {
+            update.execute(params![id, start - i as i64])?;
+        }
+        Ok(())
     })
 }
 
@@ -1205,7 +1393,7 @@ pub fn expire(conn: &Connection, cutoff: i64) -> rusqlite::Result<Vec<String>> {
     write_atomic(conn, || {
         delete_where(
             conn,
-            &format!("updated_at < ?1 AND NOT {KEEP_FOREVER}"),
+            &format!("delete_at IS NULL AND updated_at < ?1 AND NOT {KEEP_FOREVER}"),
             [cutoff],
         )
     })
@@ -1308,15 +1496,16 @@ pub fn last_clip_id(conn: &Connection) -> rusqlite::Result<i64> {
 
 pub fn clip_id_batch(conn: &Connection, after: i64, last: i64) -> rusqlite::Result<Vec<i64>> {
     let mut stmt =
-        conn.prepare("SELECT id FROM clips WHERE id > ?1 AND id <= ?2 ORDER BY id LIMIT 128")?;
+        conn.prepare("SELECT id FROM clips WHERE id > ?1 AND id <= ?2 AND delete_at IS NULL ORDER BY id LIMIT 128")?;
     stmt.query_map(params![after, last], |r| r.get(0))?
         .collect()
 }
 
 pub fn export_one(conn: &Connection, id: i64) -> rusqlite::Result<Option<RawClip>> {
     conn.query_row(
-        "SELECT kind, content, hash, width, height, size, favorite, pinned, group_id, created_at, updated_at
-         FROM clips WHERE id = ?1",
+        "SELECT kind, content, hash, width, height, size, favorite, pinned, group_id, created_at, updated_at,
+                app_name, source, note, template, use_count, pinned_at
+         FROM clips WHERE id = ?1 AND delete_at IS NULL",
         params![id],
         |r| {
             Ok(RawClip {
@@ -1331,6 +1520,10 @@ pub fn export_one(conn: &Connection, id: i64) -> rusqlite::Result<Option<RawClip
                 group_id: r.get(8)?,
                 created_at: r.get(9)?,
                 updated_at: r.get(10)?,
+                meta: ClipMeta {
+                    app_name: r.get(11)?, source: r.get(12)?, note: r.get(13)?,
+                    template: r.get(14)?, use_count: r.get(15)?, pinned_at: r.get(16)?,
+                },
             })
         },
     )
@@ -1341,21 +1534,28 @@ pub fn export_one(conn: &Connection, id: i64) -> rusqlite::Result<Option<RawClip
 pub fn import_clip(conn: &Connection, c: &RawClip) -> rusqlite::Result<()> {
     let stamp = now_ms();
     let fav_at = c.favorite.then_some(stamp);
-    let pinned_at = c.pinned.then_some(stamp);
+    let pinned_at = c.pinned.then_some(c.meta.pinned_at.unwrap_or(stamp));
     conn.prepare_cached(
-        "INSERT INTO clips (kind, content, preview, hash, width, height, size, favorite, fav_at, pinned, pinned_at, group_id, created_at, updated_at, content_key)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+        "INSERT INTO clips (kind, content, preview, hash, width, height, size, favorite, fav_at, pinned, pinned_at, group_id, created_at, updated_at, content_key,
+            app_name,source,note,template,use_count)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
          ON CONFLICT(hash) DO UPDATE SET
              favorite = MAX(favorite, excluded.favorite),
              fav_at = COALESCE(fav_at, excluded.fav_at),
              pinned = MAX(pinned, excluded.pinned),
              pinned_at = COALESCE(pinned_at, excluded.pinned_at),
              group_id = COALESCE(group_id, excluded.group_id),
+             delete_at = NULL,
+             app_name = COALESCE(app_name, excluded.app_name),
+             source = COALESCE(source, excluded.source),
+             note = COALESCE(note, excluded.note),
+             use_count = MAX(use_count, excluded.use_count),
              updated_at = MAX(updated_at, excluded.updated_at)",
     )?.execute(
         params![
             c.kind, c.content, preview_of(&c.kind, &c.content), c.hash, c.width, c.height, c.size,
-            c.favorite as i64, fav_at, c.pinned as i64, pinned_at, c.group_id, c.created_at, c.updated_at, &content_key(&c.content)[..]
+            c.favorite as i64, fav_at, c.pinned as i64, pinned_at, c.group_id, c.created_at, c.updated_at, &content_key(&c.content)[..],
+            c.meta.app_name, c.meta.source, c.meta.note, c.kind == KIND_TEXT && c.meta.template, c.meta.use_count.clamp(1, i64::from(u32::MAX))
         ],
     )?;
     Ok(())
@@ -1510,7 +1710,10 @@ mod tests {
             .unwrap(),
             0
         );
-        assert_eq!(get(&conn, 1).unwrap().unwrap().1, "中\0文😀");
+        let stored: String = conn
+            .query_row("SELECT content FROM clips WHERE id=1", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored, "中\0文😀");
         conn.execute_batch("DROP TRIGGER fail_key").unwrap();
         migrate(&mut conn).unwrap();
         assert_eq!(get(&conn, 1).unwrap().unwrap().1, "中\0文😀");
@@ -1948,6 +2151,7 @@ mod tests {
         let conn = mem();
         add(&conn, "same", 4);
         let raw = RawClip {
+            meta: ClipMeta::default(),
             kind: KIND_TEXT.into(),
             content: "same".into(),
             hash: text_hash("same"),
@@ -2389,12 +2593,125 @@ mod tests {
         image.app_name = Some("editor.exe");
         upsert(&conn, &image, 0).unwrap();
         let id = list(&conn, Scope::All, "/app:editor /img photo").unwrap()[0].id;
+        set_details(&conn, id, "合同 #项目甲 #签章", false).unwrap();
+        upsert(&conn, &image, 0).unwrap();
+        assert_eq!(list(&conn, Scope::All, "签章").unwrap()[0].id, id);
+        assert_eq!(
+            list(&conn, Scope::All, "/img /note 合同 #项目甲").unwrap()[0].id,
+            id
+        );
+        assert!(list(&conn, Scope::All, "/note photo").unwrap().is_empty());
         assert!(batch_update(&conn, &[id, -1], BatchAction::Delete, None).is_err());
         assert!(is_file_referenced(&conn, "test.png").unwrap());
         let text = add(&conn, "text", 4);
-        let files = batch_update(&conn, &[id, text], BatchAction::Delete, None).unwrap();
+        let until = batch_update(&conn, &[id, text], BatchAction::Delete, None)
+            .unwrap()
+            .unwrap();
+        assert!(list(&conn, Scope::All, "").unwrap().is_empty());
+        assert_eq!(undo_delete(&conn, until).unwrap(), 2);
+        assert_eq!(list(&conn, Scope::All, "").unwrap().len(), 2);
+        let until = batch_update(&conn, &[id, text], BatchAction::Delete, None)
+            .unwrap()
+            .unwrap();
+        assert!(finish_deletes(&conn, until - 1).unwrap().is_empty());
+        let files = finish_deletes(&conn, until).unwrap();
         assert_eq!(files, ["test.png"]);
         assert!(!is_file_referenced(&conn, "test.png").unwrap());
+        assert_totals(&conn);
+    }
+
+    #[test]
+    fn successive_deletes_have_independent_undo_actions() {
+        let conn = mem();
+        let a = add(&conn, "first", 5);
+        let b = add(&conn, "second", 6);
+        let delete = |id| {
+            batch_update(&conn, &[id], BatchAction::Delete, None)
+                .unwrap()
+                .unwrap()
+        };
+        let first = delete(a);
+        let second = delete(b);
+        assert_ne!(first, second);
+        assert_eq!(undo_delete(&conn, second).unwrap(), 1);
+        assert_eq!(list(&conn, Scope::All, "").unwrap()[0].id, b);
+        assert_eq!(undo_delete(&conn, first).unwrap(), 1);
+        assert_totals(&conn);
+    }
+
+    #[test]
+    fn pending_delete_does_not_remove_a_fresh_copy() {
+        let conn = mem();
+        let id = add(&conn, "copy", 4);
+        let until = batch_update(&conn, &[id], BatchAction::Delete, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(next_delete(&conn).unwrap(), Some(until));
+        assert!(clip_id_batch(&conn, 0, id).unwrap().is_empty());
+        assert_eq!(storage_usage(&conn).unwrap().ordinary_bytes, 0);
+        assert_eq!(add(&conn, "copy", 4), id);
+        finish_deletes(&conn, until).unwrap();
+        assert!(get(&conn, id).unwrap().is_some());
+        assert_eq!(next_delete(&conn).unwrap(), None);
+        assert_totals(&conn);
+    }
+
+    #[test]
+    fn search_notes_independently_from_clipboard_text() {
+        let conn = mem();
+        let id = add(&conn, "原文", 6);
+        add(&conn, "客户 #售后", 14);
+        set_details(&conn, id, "客户回复 #售后 #退款", false).unwrap();
+        assert_eq!(list(&conn, Scope::All, "客户").unwrap().len(), 2);
+        assert_eq!(list(&conn, Scope::All, "原文 退款").unwrap()[0].id, id);
+        for query in ["/note", "/note 客户", "/note #售后 -发票"] {
+            let rows = list(&conn, Scope::All, query).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].id, id);
+        }
+        assert!(list(&conn, Scope::All, "/note 原文").unwrap().is_empty());
+        assert_eq!(get(&conn, id).unwrap().unwrap().1, "原文");
+        set_details(&conn, id, "  ", false).unwrap();
+        assert!(list(&conn, Scope::All, "/note").unwrap().is_empty());
+    }
+
+    #[test]
+    fn details_search_pins_and_expiry_agree_with_cleanup() {
+        let conn = mem();
+        let one = add(&conn, "alpha red blue", 14);
+        let two = add(&conn, "blue alpha", 10);
+        let three = add(&conn, "blue alpha draft", 16);
+        set_details(&conn, one, "  回复 100%  ", true).unwrap();
+        set_details(&conn, two, "1000", false).unwrap();
+        for q in [
+            "blue 回复",
+            "alpha blue -draft -1000",
+            "=\"alpha red blue\"",
+            "100%",
+            "/template",
+        ] {
+            let rows = list(&conn, Scope::All, q).unwrap();
+            assert_eq!(rows.len(), 1, "{q}");
+            assert_eq!(rows[0].id, one);
+            assert!(rows[0].template && rows[0].favorite);
+        }
+        assert_eq!(list(&conn, Scope::All, "\"blue alpha\"").unwrap().len(), 2);
+        toggle_pinned(&conn, one).unwrap();
+        toggle_pinned(&conn, two).unwrap();
+        reorder_pins(&conn, &[two, one]).unwrap();
+        assert_eq!(list(&conn, Scope::All, "").unwrap()[0].id, two);
+        assert!(reorder_pins(&conn, &[one, three]).is_err());
+        let cutoff = now_ms() + 1;
+        let estimate = preview_expiry(&conn, cutoff).unwrap();
+        assert_eq!((estimate.count, estimate.total_bytes), (1, 16));
+        assert_eq!(
+            preview_clean(&conn, Scope::All, "/text blue -red clean")
+                .unwrap()
+                .count,
+            1
+        );
+        expire(&conn, cutoff).unwrap();
+        assert!(get(&conn, three).unwrap().is_none());
         assert_totals(&conn);
     }
 

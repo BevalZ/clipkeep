@@ -64,24 +64,26 @@ pub fn set_hotkey(enabled: bool, id: &str) -> bool {
 
 pub fn log_diagnostic(_message: &str) {}
 
-pub fn paste_to_previous_window() {
+pub fn paste_to_previous_window(moves: usize) -> Result<(), String> {
     // Hiding the window restores the previous desktop application before injecting paste.
     std::thread::sleep(std::time::Duration::from_millis(150));
-    let result = (|| -> Result<(), String> {
-        let mut input = Enigo::new(&enigo::Settings::default()).map_err(|e| e.to_string())?;
-        let modifier = if cfg!(target_os = "macos") {
-            Key::Meta
-        } else {
-            Key::Control
-        };
+
+    let mut input = Enigo::new(&enigo::Settings::default()).map_err(|e| e.to_string())?;
+    let modifier = if cfg!(target_os = "macos") {
+        Key::Meta
+    } else {
+        Key::Control
+    };
+    input
+        .key(modifier, Direction::Press)
+        .map_err(|e| e.to_string())?;
+    let paste = input.key(Key::Unicode('v'), Direction::Click);
+    let release = input.key(modifier, Direction::Release);
+    paste.and(release).map_err(|e| e.to_string())?;
+    for _ in 0..moves {
         input
-            .key(modifier, Direction::Press)
+            .key(Key::LeftArrow, Direction::Click)
             .map_err(|e| e.to_string())?;
-        let paste = input.key(Key::Unicode('v'), Direction::Click);
-        let release = input.key(modifier, Direction::Release);
-        paste.and(release).map_err(|e| e.to_string())
-    })();
-    if let Err(error) = result {
-        eprintln!("automatic paste unavailable; clipboard is ready for manual paste: {error}");
     }
+    Ok(())
 }

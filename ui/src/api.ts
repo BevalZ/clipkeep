@@ -16,6 +16,8 @@ export interface Clip {
   appName: string | null;
   useCount: number;
   masked?: boolean;
+  note?: string;
+  template?: boolean;
   groupId: number | null;
   thumb: string | null;
   color: string | null;
@@ -27,7 +29,10 @@ export interface Group {
   sortOrder: number;
 }
 
+export type Density = "compact" | "standard" | "comfortable";
+
 export interface Settings {
+  density: Density;
   hotkeyEnabled: boolean;
   hotkey: string;
   captureImages: boolean;
@@ -128,12 +133,17 @@ export const api = {
   copyLanCode: (address: string) => invoke<void>("copy_lan_code", { address }),
   sendClipToPeer: (id: number, address: string) => invoke<void>("send_clip_to_peer", { id, address }),
   batchUpdate: (ids: number[], action: BatchAction, groupId: number | null) =>
-    invoke<void>("batch_update", { ids, action, groupId }),
+    invoke<number | null>("batch_update", { ids, action, groupId }),
   saveSelection: (ids: number[], image: boolean) => invoke<boolean>("save_selection", { ids, image }),
   toggleFavorite: (id: number) => invoke<boolean>("toggle_favorite", { id }),
   togglePinned: (id: number) => invoke<boolean>("toggle_pinned", { id }),
   moveClip: (id: number, groupId: number | null) => invoke<void>("move_clip", { id, groupId }),
-  deleteClip: (id: number) => invoke<void>("delete_clip", { id }),
+  deleteClip: (id: number) => invoke<number>("delete_clip", { id }),
+  undoDelete: (deadline: number) => invoke<number>("undo_delete", { deadline }),
+  getNote: (id: number) => invoke<string | null>("get_note", { id }),
+  setDetails: (id: number, note: string, template: boolean) => invoke<void>("set_details", { id, note, template }),
+  reorderPins: (ids: number[]) => invoke<void>("reorder_pins", { ids }),
+  previewExpiry: (days: number) => invoke<CleanSummary>("preview_expiry", { days }),
   clearData: (includePinned: boolean, includeGrouped: boolean, includeAll: boolean) =>
     invoke<void>("clear_data", { includePinned, includeGrouped, includeAll }),
   listGroups: () => invoke<Group[]>("list_groups"),
@@ -142,6 +152,7 @@ export const api = {
   deleteGroup: (id: number, deleteItems: boolean) => invoke<void>("delete_group", { id, deleteItems }),
   reorderGroups: (ids: number[]) => invoke<void>("reorder_groups", { ids }),
   pasteClip: (id: number, replacement?: string) => invoke<void>("paste_clip", { id, replacement }),
+  pasteAndDelete: (id: number) => invoke<void>("paste_clip", { id, remove: true }),
   mergeClips: (ids: number[], separator: string) => invoke<void>("merge_clips", { ids, separator }),
   setPasteSequence: (active: boolean) => invoke<void>("set_paste_sequence", { active }),
   copyClip: (id: number) => invoke<void>("copy_clip", { id }),

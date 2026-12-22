@@ -29,6 +29,7 @@ fn main() {
                     .write_image(&pixels, 1024, 1024, ExtendedColorType::Rgba8)
                     .unwrap();
                 let clip = backup::BundleClip {
+                    meta: Default::default(),
                     kind: "image".into(),
                     text: None,
                     image_b64: Some(STANDARD.encode(png)),

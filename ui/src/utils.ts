@@ -5,39 +5,32 @@ export interface HighlightSegment {
 
 const MAX_HIGHLIGHT_HITS = 20;
 
-/**
- * Splits `text` into plain/highlighted segments for case-insensitive keyword matching.
- * Rendered as Vue text nodes (never v-html) so untrusted clipboard text cannot inject HTML.
- */
-export function splitHighlight(text: string, keyword: string): HighlightSegment[] {
-  const needle = keyword.trim();
-  if (!needle || !text) return [{ text, hit: false }];
-
-  const lowerText = text.toLocaleLowerCase();
-  const lowerNeedle = needle.toLocaleLowerCase();
-  if (lowerText.length !== text.length || lowerNeedle.length !== needle.length) {
-    // Fallback when locale lowercasing shifts UTF-16 indices (e.g. Turkish İ).
-    const idx = text.indexOf(needle);
-    if (idx === -1) return [{ text, hit: false }];
-    const out: HighlightSegment[] = [];
-    if (idx > 0) out.push({ text: text.slice(0, idx), hit: false });
-    out.push({ text: text.slice(idx, idx + needle.length), hit: true });
-    if (idx + needle.length < text.length) out.push({ text: text.slice(idx + needle.length), hit: false });
-    return out;
+// Mirror the positive terms accepted by db::search_terms. Only visible previews need matches.
+export function highlightPattern(keyword: string): RegExp | null {
+  const terms: string[] = [];
+  let count = 0;
+  for (const match of keyword.matchAll(/(-(?=\S))?=?(?:"([^"]+)"(?=\s|$)|(\S+))/g)) {
+    const word = match[2] ?? match[3];
+    if (!match[1] && word.length <= 800) terms.push(word);
+    if (++count === 32) break;
   }
+  if (!terms.length) return null;
+  const pattern = terms.sort((a, b) => b.length - a.length)
+    .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(pattern.join("|"), "gi");
+}
 
+export function splitHighlight(text: string, pattern: RegExp): HighlightSegment[] {
   const out: HighlightSegment[] = [];
   let cursor = 0;
   let hits = 0;
-  while (hits < MAX_HIGHLIGHT_HITS) {
-    const idx = lowerText.indexOf(lowerNeedle, cursor);
-    if (idx === -1) break;
+  for (const match of text.matchAll(pattern)) {
+    const idx = match.index;
     if (idx > cursor) out.push({ text: text.slice(cursor, idx), hit: false });
-    out.push({ text: text.slice(idx, idx + needle.length), hit: true });
-    cursor = idx + needle.length;
-    hits += 1;
+    out.push({ text: match[0], hit: true });
+    cursor = idx + match[0].length;
+    if (++hits === MAX_HIGHLIGHT_HITS) break;
   }
-  if (!out.length) return [{ text, hit: false }];
   if (cursor < text.length) out.push({ text: text.slice(cursor), hit: false });
   return out;
 }

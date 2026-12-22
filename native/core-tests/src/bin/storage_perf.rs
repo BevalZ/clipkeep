@@ -55,6 +55,7 @@ fn main() {
             db::import_clip(
                 &tx,
                 &RawClip {
+                    meta: Default::default(),
                     kind: if image { "image" } else { "text" }.into(),
                     size: content.len() as i64,
                     content,

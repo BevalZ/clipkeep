@@ -591,6 +591,31 @@ const IMAGE_RETRY_DELAYS: [Duration; 5] = [
     Duration::from_millis(500),
 ];
 
+pub fn template_text(ignored: impl Fn(&str) -> bool) -> Result<String, String> {
+    #[cfg(windows)]
+    let sequence = unsafe { GetClipboardSequenceNumber() };
+    #[cfg(windows)]
+    if owner_name().as_deref().is_some_and(ignored) {
+        return Err("当前应用已设为忽略".into());
+    }
+    #[cfg(not(windows))]
+    let _ = ignored;
+    if is_excluded() || too_large() {
+        return Err("当前剪贴板受保护或过大".into());
+    }
+    let text = arboard::Clipboard::new()
+        .and_then(|mut c| c.get_text())
+        .map_err(|_| "当前剪贴板没有文本")?;
+    #[cfg(windows)]
+    if unsafe { GetClipboardSequenceNumber() } != sequence {
+        return Err("剪贴板已变化，请重试".into());
+    }
+    if !should_record_text(&text) {
+        return Err("剪贴板文本为空、受保护或过大".into());
+    }
+    Ok(text)
+}
+
 /// Text wins when both exist (e.g. spreadsheet cells also carry a bitmap).
 fn read() -> Option<Captured> {
     read_with_retry(&CLIPBOARD_RETRY_DELAYS)
