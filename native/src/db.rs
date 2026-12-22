@@ -632,6 +632,14 @@ fn build_query_filters(
     if parsed.pinned_only {
         filters.push("pinned = 1".into());
     }
+    if let Some(bytes) = parsed.larger_than {
+        filters.push("size > ?".into());
+        args.push(bytes.into());
+    }
+    if let Some(bytes) = parsed.smaller_than {
+        filters.push("size < ?".into());
+        args.push(bytes.into());
+    }
     match parsed.kind {
         Some(crate::search::KindFilter::Image) => filters.push("kind = 'image'".into()),
         Some(crate::search::KindFilter::Text) => filters.push("kind = 'text'".into()),
@@ -701,12 +709,7 @@ pub(crate) fn list_at_page(
         );
         args.push((page_limit as i64).into());
         args.push((offset as i64).into());
-        let cacheable = parsed.kind.is_none()
-            && !parsed.pinned_only
-            && !parsed.favorite_only
-            && !parsed.clean
-            && parsed.date_ranges.is_empty();
-        if cacheable {
+        if !parsed.has_filter() {
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt.query_map(rusqlite::params_from_iter(args), map_clip_row)?;
             return rows.collect();
@@ -945,6 +948,38 @@ pub fn get(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, Strin
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .optional()
+}
+
+pub fn merge_text(conn: &Connection, ids: &[i64], separator: &str) -> Result<String, String> {
+    if !(2..=LIST_LIMIT as usize).contains(&ids.len()) {
+        return Err("请选择 2 至 1000 条文本".into());
+    }
+    let mut stmt = conn
+        .prepare_cached("SELECT content FROM clips WHERE id=?1 AND kind='text'")
+        .map_err(|e| e.to_string())?;
+    let mut merged = String::new();
+    for (index, id) in ids.iter().enumerate() {
+        let mut rows = stmt.query([id]).map_err(|e| e.to_string())?;
+        let row = rows
+            .next()
+            .map_err(|e| e.to_string())?
+            .ok_or("记录已移除或包含图片，请重新选择文本")?;
+        let text = row
+            .get_ref(0)
+            .map_err(|e| e.to_string())?
+            .as_str()
+            .map_err(|e| e.to_string())?;
+        let prefix = if index == 0 { "" } else { separator };
+        if text.contains('\0') || prefix.contains('\0') {
+            return Err("合并文本不能含空字符".into());
+        }
+        if merged.len() + prefix.len() + text.len() > crate::lan_wire::MAX_TEXT_BYTES {
+            return Err("合并文本不能超过 2 MiB".into());
+        }
+        merged.push_str(prefix);
+        merged.push_str(text);
+    }
+    Ok(merged)
 }
 
 /// Edits a text row in place, preserving its ID, favorite, pin and group.
@@ -2125,6 +2160,60 @@ mod tests {
         assert_eq!(page_ids("/link", 0, 2), links[0..2]);
         assert_eq!(page_ids("/link", 2, 2), links[2..4]);
         assert!(page_ids("/link", 4, 2).is_empty());
+    }
+
+    #[test]
+    fn merge_checks_every_item_and_separator_before_copying() {
+        let conn = mem();
+        let first = add(&conn, "one", 3);
+        let second = add(&conn, "二", 3);
+        assert_eq!(
+            merge_text(&conn, &[second, first], "、").unwrap(),
+            "二、one"
+        );
+        assert!(merge_text(&conn, &[first, -1], "").is_err());
+        let oversized = "a".repeat(crate::lan_wire::MAX_TEXT_BYTES - 5);
+        assert!(merge_text(&conn, &[first, second], &oversized).is_err());
+        conn.execute("UPDATE clips SET kind='image' WHERE id=?1", [second])
+            .unwrap();
+        assert!(merge_text(&conn, &[first, second], "").is_err());
+    }
+
+    #[test]
+    fn size_filters_use_the_same_byte_bounds_for_search_and_cleanup() {
+        let conn = mem();
+        let small = add(&conn, "small", 1024);
+        let target = add(&conn, "target", 1025);
+        let keep = add(&conn, "keep", 2047);
+        toggle_favorite(&conn, keep).unwrap();
+        let large = add(&conn, "large", 2048);
+        let query = "/text /size>1KB /size<2kib /size>0 /size<1mb clean";
+        let rows = list(&conn, Scope::All, query).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, target);
+        let preview = preview_clean(&conn, Scope::All, query).unwrap();
+        assert_eq!(
+            (preview.count, preview.total_bytes, preview.protected_count),
+            (1, 1025, 1)
+        );
+        assert_eq!(
+            clean_matching(&conn, Scope::All, query)
+                .unwrap()
+                .0
+                .deleted_count,
+            1
+        );
+        for id in [small, keep, large] {
+            assert!(get(&conn, id).unwrap().is_some());
+        }
+        for invalid in [
+            "/size>mb",
+            "/size<-1",
+            "/size>99999999999999999gb",
+            "//size>1kb",
+        ] {
+            assert!(!crate::search::parse_query(&format!("{invalid} clean")).clean);
+        }
     }
 
     #[test]

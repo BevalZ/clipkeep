@@ -495,6 +495,7 @@ onUnmounted(() => {
         </div>
         <p class="hint">
           <kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 粘贴 · <kbd>Shift+Enter</kbd> 仅复制 · <kbd>Ctrl+1–9</kbd> 快速粘贴 ·
+          <kbd>Ctrl+点击</kbd> 多选 · <kbd>Shift+点击</kbd> 连选 · <kbd>Ctrl+E</kbd> 发送到上次设备 ·
           <kbd>Ctrl+P</kbd> 置顶 · <kbd>Ctrl+S</kbd> 收藏 · <kbd>Ctrl+D</kbd> 删除 · <kbd>Tab</kbd> 切分组 · <kbd>Esc</kbd> 关闭
         </p>
       </div>

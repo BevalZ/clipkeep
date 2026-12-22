@@ -4,9 +4,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api, applyTheme } from "../api";
 import { useUpdate } from "../update";
+import { useCapturePause } from "../pause";
 import ClipIcon from "./ClipIcon.vue";
 
-const paused = ref(false);
+const { paused, showPause, refreshPause } = useCapturePause();
 const autostart = ref(false);
 const hotkey = ref("");
 const busy = ref(false);
@@ -43,10 +44,9 @@ const unlisteners: UnlistenFn[] = [];
 
 async function refresh() {
   try {
-    const [isPaused, isAutostart, view] = await Promise.all([
-      api.getCapturePaused(), api.getAutostart(), api.getSettings(),
+    const [, isAutostart, view] = await Promise.all([
+      refreshPause(), api.getAutostart(), api.getSettings(),
     ]);
-    paused.value = isPaused;
     autostart.value = isAutostart;
     applyTheme(view.settings.theme);
     hotkey.value = view.settings.hotkeyEnabled
@@ -65,7 +65,8 @@ async function act(action: "show" | "pause" | "autostart" | "quit" | "update") {
   busy.value = true;
   error.value = "";
   try {
-    await invoke("tray_menu_action", { action });
+    if (action === "pause") await api.setCapturePause(paused.value ? 0 : -1);
+    else await invoke("tray_menu_action", { action });
   } catch (e) {
     error.value = String(e);
   } finally {
@@ -90,7 +91,7 @@ onMounted(async () => {
   document.addEventListener("contextmenu", preventContextMenu);
   unlisteners.push(
     await listen("tray-menu-shown", refresh),
-    await listen("capture-paused-changed", refresh),
+    await listen<number>("capture-paused-changed", (e) => showPause(e.payload)),
     await listen("autostart-changed", refresh),
     await listen("settings-changed", refresh),
   );

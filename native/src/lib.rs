@@ -71,6 +71,7 @@ static FOCUS_EPOCH: AtomicU64 = AtomicU64::new(0);
 /// here (stale `true` after a hide), which made the toggle hotkey need two presses; every show/hide
 /// goes through show_main/hide_main, so this flag is the authoritative toggle state.
 static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(false);
+static PASTE_SEQUENCE: AtomicBool = AtomicBool::new(false);
 /// Ignore a transient blur while WebView2 is being shown, then check real focus.
 #[cfg(windows)]
 static NOACTIVATE_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -378,6 +379,17 @@ async fn write_clipboard_text(text: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
+async fn merge_clips(app: AppHandle, ids: Vec<i64>, separator: String) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        let text = db::merge_text(&*core.conn()?, &ids, &separator)?;
+        clipboard::write_text(&text).map_err(to_err)
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[tauri::command]
 async fn get_clip_text(app: AppHandle, id: i64) -> CmdResult<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
@@ -407,20 +419,20 @@ fn update_clip_text(app: AppHandle, core: State<Core>, id: i64, text: String) ->
 }
 
 #[tauri::command]
-fn get_capture_paused() -> bool {
-    clipboard::capture_paused()
-}
-
-fn set_capture_paused(app: &AppHandle, paused: bool) {
-    clipboard::set_capture_paused(paused);
-    let _ = app.emit("capture-paused-changed", paused);
+fn get_capture_paused() -> i64 {
+    clipboard::pause_until()
 }
 
 #[tauri::command]
-fn toggle_capture_paused(app: AppHandle) -> bool {
-    let paused = !clipboard::capture_paused();
-    set_capture_paused(&app, paused);
-    paused
+fn set_capture_pause(app: AppHandle, minutes: i32) -> CmdResult<()> {
+    let deadline = match minutes {
+        -1 | 0 => i64::from(minutes),
+        5 | 15 | 30 | 60 => db::now_ms() + i64::from(minutes) * 60_000,
+        _ => return Err("暂停时长无效".into()),
+    };
+    clipboard::set_pause_until(deadline);
+    let _ = app.emit("capture-paused-changed", deadline);
+    Ok(())
 }
 
 #[tauri::command]
@@ -475,19 +487,20 @@ fn copy_lan_code(core: State<Core>, address: String) -> CmdResult<()> {
 async fn send_clip_to_peer(app: AppHandle, id: i64, address: String) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
-        send_stored_clip(&core, id, &address)
+        send_stored_clip(&core, id, &address, true)
     })
     .await
     .map_err(to_err)?
 }
 
-fn send_stored_clip(core: &Core, id: i64, address: &str) -> CmdResult<()> {
+fn send_stored_clip(core: &Core, id: i64, address: &str, manual: bool) -> CmdResult<()> {
     let _send = lan::SEND_WORK.lock().map_err(to_err)?;
+    let peer = core.lan.peer(address)?;
     let (kind, text) = db::get(&*core.conn()?, id)
         .map_err(to_err)?
         .ok_or("条目不存在")?;
     if kind == db::KIND_TEXT {
-        core.lan.send_text(address, &text)
+        peer.send_text(&text)?;
     } else {
         let png = core
             .images
@@ -500,8 +513,12 @@ fn send_stored_clip(core: &Core, id: i64, address: &str) -> CmdResult<()> {
         if u64::from(w) * u64::from(h) > lan_wire::MAX_IMAGE_PIXELS {
             return Err("传送图片最多 1600 万像素".into());
         }
-        core.lan.send_image(address, &png)
+        peer.send_image(&png)?;
     }
+    if manual && let Err(error) = core.lan.remember_sent(&peer) {
+        eprintln!("无法保存最近发送设备：{error}");
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -591,13 +608,39 @@ fn reorder_groups(app: AppHandle, core: State<Core>, ids: Vec<i64>) -> CmdResult
     Ok(())
 }
 
+fn transfer_content(
+    core: &Core,
+    id: i64,
+    replacement: Option<String>,
+) -> CmdResult<(String, String)> {
+    let Some(text) = replacement else {
+        return db::get(&*core.conn()?, id)
+            .map_err(to_err)?
+            .ok_or_else(|| "条目不存在".into());
+    };
+    if text.is_empty() || text.contains('\0') || text.len() > clipboard::MAX_TEXT_BYTES {
+        return Err("处理结果为空、含空字符或超过 2 MiB".into());
+    }
+    // The WebView already read the full text. Only validate the ID and type on the way back.
+    let exists: bool = core
+        .conn()?
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM clips WHERE id=?1 AND kind='text')",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(to_err)?;
+    if !exists {
+        return Err("原文本已不存在".into());
+    }
+    Ok((db::KIND_TEXT.into(), text))
+}
+
 /// Reads the stored item and puts it on the clipboard. Image decoding happens before the lock is
 /// taken so a large image never blocks other DB users.
 #[cfg(not(windows))]
-fn put_on_clipboard(core: &Core, id: i64) -> CmdResult<()> {
-    let (kind, content) = db::get(&*core.conn()?, id)
-        .map_err(to_err)?
-        .ok_or("条目不存在")?;
+fn put_on_clipboard(core: &Core, id: i64, replacement: Option<String>) -> CmdResult<()> {
+    let (kind, content) = transfer_content(core, id, replacement)?;
     if kind == db::KIND_IMAGE {
         let _work = images::IMAGE_WORK.lock().map_err(to_err)?;
         let img = core.images.load(&content)?;
@@ -611,12 +654,12 @@ fn put_on_clipboard(core: &Core, id: i64) -> CmdResult<()> {
 
 #[cfg(not(windows))]
 #[tauri::command]
-fn paste_clip(app: AppHandle, id: i64) {
+fn paste_clip(app: AppHandle, id: i64, replacement: Option<String>) {
     hide_main(&app);
     // Off the UI thread: decoding/encoding a large image would otherwise freeze the window.
     std::thread::spawn(move || {
         let core = app.state::<Core>();
-        match put_on_clipboard(&core, id) {
+        match put_on_clipboard(&core, id, replacement) {
             Ok(()) => {
                 changed(&app);
                 win::paste_to_previous_window();
@@ -632,7 +675,7 @@ fn copy_clip(app: AppHandle, id: i64) {
     hide_main(&app);
     std::thread::spawn(move || {
         let core = app.state::<Core>();
-        match put_on_clipboard(&core, id) {
+        match put_on_clipboard(&core, id, None) {
             Ok(()) => changed(&app),
             Err(e) => eprintln!("copy failed: {e}"),
         }
@@ -646,10 +689,14 @@ fn hide_window(app: AppHandle) {
 }
 
 #[cfg(windows)]
-fn put_on_clipboard(core: &Core, id: i64, to_top: bool, action: focus::Action) -> CmdResult<()> {
-    let (kind, content) = db::get(&*core.conn()?, id)
-        .map_err(to_err)?
-        .ok_or("条目不存在")?;
+fn put_on_clipboard(
+    core: &Core,
+    id: i64,
+    replacement: Option<String>,
+    to_top: bool,
+    action: focus::Action,
+) -> CmdResult<()> {
+    let (kind, content) = transfer_content(core, id, replacement)?;
     if kind == db::KIND_IMAGE {
         let _work = images::IMAGE_WORK.lock().map_err(to_err)?;
         let img = core.images.load(&content)?;
@@ -763,17 +810,20 @@ fn return_to_input(
 }
 
 #[cfg(windows)]
-async fn transfer_clip(app: AppHandle, id: i64, paste: bool) -> CmdResult<()> {
-    let pinned = app
-        .try_state::<Core>()
-        .is_some_and(|core| core.settings().keep_on_blur);
+async fn transfer_clip(
+    app: AppHandle,
+    id: i64,
+    paste: bool,
+    replacement: Option<String>,
+) -> CmdResult<()> {
+    let pinned = panel_pinned(&app);
     let action = focus::claim()?;
     tauri::async_runtime::spawn_blocking(move || {
         let result = (|| {
             if !focus::current(action) {
                 return Err(focus::CANCELLED.into());
             }
-            put_on_clipboard(&app.state::<Core>(), id, !pinned, action)?;
+            put_on_clipboard(&app.state::<Core>(), id, replacement, !pinned, action)?;
             changed(&app);
             // A pinned copy-only action leaves a normally focused panel ready for another choice.
             if !paste && pinned && !focus::preserves_editor(action) {
@@ -790,14 +840,14 @@ async fn transfer_clip(app: AppHandle, id: i64, paste: bool) -> CmdResult<()> {
 
 #[tauri::command]
 #[cfg(windows)]
-async fn paste_clip(app: AppHandle, id: i64) -> CmdResult<()> {
-    transfer_clip(app, id, true).await
+async fn paste_clip(app: AppHandle, id: i64, replacement: Option<String>) -> CmdResult<()> {
+    transfer_clip(app, id, true, replacement).await
 }
 
 #[tauri::command]
 #[cfg(windows)]
 async fn copy_clip(app: AppHandle, id: i64) -> CmdResult<()> {
-    transfer_clip(app, id, false).await
+    transfer_clip(app, id, false, None).await
 }
 
 #[tauri::command]
@@ -812,6 +862,23 @@ async fn hide_window(app: AppHandle) -> CmdResult<()> {
     .await
     .map_err(to_err)?
 }
+
+#[tauri::command]
+fn set_paste_sequence(app: AppHandle, active: bool) -> CmdResult<()> {
+    if active && (!cfg!(windows) || !WINDOW_VISIBLE.load(Ordering::Relaxed)) {
+        return Err("请在 Windows 面板中启动顺序粘贴".into());
+    }
+    let was_active = PASTE_SEQUENCE.swap(active, Ordering::Relaxed);
+    if was_active
+        && !active
+        && !panel_pinned(&app)
+        && main_window(&app).is_some_and(|w| !w.is_focused().unwrap_or(true))
+    {
+        hide_main(&app);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn get_rename_safe_mode() -> bool {
     PRESERVE_EDITOR_MODE.load(Ordering::Relaxed)
@@ -1571,7 +1638,7 @@ fn tray_menu_action(app: AppHandle, action: String) -> CmdResult<()> {
             show_main(&app);
         }
         "pause" => {
-            set_capture_paused(&app, !clipboard::capture_paused());
+            set_capture_pause(app, if clipboard::capture_paused() { 0 } else { -1 })?;
         }
         "autostart" => {
             let enabled = autostart_task_exists() || app.autolaunch().is_enabled().unwrap_or(false);
@@ -1717,6 +1784,7 @@ fn dismiss_main(app: &AppHandle) {
 
 #[cfg(windows)]
 fn hide_main_window(app: &AppHandle) {
+    PASTE_SEQUENCE.store(false, Ordering::Relaxed);
     win::log_diagnostic("hide-main");
     FOCUS_EPOCH.fetch_add(1, Ordering::Relaxed);
     DRAG_HIDE_UNTIL.store(0, Ordering::Relaxed);
@@ -1747,6 +1815,7 @@ fn show_main(app: &AppHandle) {
     if recover::blocks_show(app) {
         return;
     }
+    PASTE_SEQUENCE.store(false, Ordering::Relaxed);
     win::log_diagnostic("show-main-begin");
     let preserve_editor = focus::begin_session();
     hide_tray_menu_window(app);
@@ -1832,9 +1901,7 @@ fn watch_preserved_editor(app: &AppHandle) {
                         && PRESERVE_EDITOR_MODE.load(Ordering::Relaxed)
                         && !focus::preserved_editor_active()
                     {
-                        let pinned = handle
-                            .try_state::<Core>()
-                            .is_some_and(|core| core.settings().keep_on_blur);
+                        let pinned = panel_pinned(&handle);
                         if pinned {
                             if let Some(window) = main_window(&handle) {
                                 if let Err(error) = window.set_focusable(true) {
@@ -1923,9 +1990,14 @@ fn should_keep_open(app: &AppHandle) -> bool {
     if db::now_ms() < SUPPRESS_HIDE_UNTIL.load(Ordering::Relaxed) {
         return true;
     }
-    app.try_state::<Core>()
-        .map(|c| c.settings().keep_on_blur)
-        .unwrap_or(false)
+    panel_pinned(app)
+}
+
+fn panel_pinned(app: &AppHandle) -> bool {
+    PASTE_SEQUENCE.load(Ordering::Relaxed)
+        || app
+            .try_state::<Core>()
+            .is_some_and(|core| core.settings().keep_on_blur)
 }
 
 #[cfg(not(windows))]
@@ -1992,9 +2064,7 @@ fn on_main_focus_changed(app: &AppHandle, focused: bool) {
     // Keep the destination current while pinned. If the newly focused window is an Explorer
     // rename edit, make the visible panel nonfocusable instead of dismissing the pinned window.
     if focus::external_foreground() {
-        let pinned = app
-            .try_state::<Core>()
-            .is_some_and(|core| core.settings().keep_on_blur);
+        let pinned = panel_pinned(app);
         if pinned {
             if focus::foreground_changed() {
                 if let Some(window) = main_window(app) {
@@ -2183,7 +2253,15 @@ pub fn run() {
             #[cfg(windows)]
             win::install_hotkey_hook(move || {
                 let h = hook_handle.clone();
-                if let Err(e) = hook_handle.run_on_main_thread(move || toggle_main(&h)) {
+                if let Err(e) = hook_handle.run_on_main_thread(move || {
+                    if PASTE_SEQUENCE.load(Ordering::Relaxed) {
+                        if let Some(w) = main_window(&h) {
+                            let _ = w.emit("sequence-next", ());
+                        }
+                    } else {
+                        toggle_main(&h);
+                    }
+                }) {
                     win::log_diagnostic(&format!("dispatch-to-main-failed {e}"));
                 }
             });
@@ -2232,9 +2310,10 @@ pub fn run() {
             get_clip_text,
             get_clip_image_path,
             write_clipboard_text,
+            merge_clips,
             update_clip_text,
             get_capture_paused,
-            toggle_capture_paused,
+            set_capture_pause,
             get_lan_state,
             set_lan_receive,
             set_lan_copy_received,
@@ -2257,6 +2336,7 @@ pub fn run() {
             paste_clip,
             copy_clip,
             hide_window,
+            set_paste_sequence,
             get_rename_safe_mode,
             open_release_page,
             open_external_url,

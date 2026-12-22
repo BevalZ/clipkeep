@@ -76,6 +76,7 @@ export interface LanState {
   receiveEnabled: boolean;
   copyReceived: boolean;
   autoSend: string | null;
+  lastSent: string | null;
   localCodes: { address: string; code: string }[];
   peers: LanPeer[];
 }
@@ -102,8 +103,8 @@ export const api = {
   getClipImagePath: (id: number) => invoke<string>("get_clip_image_path", { id }),
   writeClipboardText: (text: string) => invoke<void>("write_clipboard_text", { text }),
   updateClipText: (id: number, text: string) => invoke<void>("update_clip_text", { id, text }),
-  getCapturePaused: () => invoke<boolean>("get_capture_paused"),
-  toggleCapturePaused: () => invoke<boolean>("toggle_capture_paused"),
+  getCapturePaused: () => invoke<number>("get_capture_paused"),
+  setCapturePause: (minutes: number) => invoke<void>("set_capture_pause", { minutes }),
   getLanState: () => invoke<LanState>("get_lan_state"),
   setLanAutoSend: (address: string | null) => invoke<LanState>("set_lan_auto_send", { address }),
   setLanCopyReceived: (enabled: boolean) => invoke<LanState>("set_lan_copy_received", { enabled }),
@@ -124,8 +125,11 @@ export const api = {
   renameGroup: (id: number, name: string) => invoke<void>("rename_group", { id, name }),
   deleteGroup: (id: number, deleteItems: boolean) => invoke<void>("delete_group", { id, deleteItems }),
   reorderGroups: (ids: number[]) => invoke<void>("reorder_groups", { ids }),
-  pasteClip: (id: number) => invoke<void>("paste_clip", { id }),
+  pasteClip: (id: number, replacement?: string) => invoke<void>("paste_clip", { id, replacement }),
+  mergeClips: (ids: number[], separator: string) => invoke<void>("merge_clips", { ids, separator }),
+  setPasteSequence: (active: boolean) => invoke<void>("set_paste_sequence", { active }),
   copyClip: (id: number) => invoke<void>("copy_clip", { id }),
+  isMainVisible: () => invoke<boolean>("plugin:window|is_visible", { label: "main" }),
   hideWindow: () => invoke<void>("hide_window"),
   getRenameSafeMode: () => invoke<boolean>("get_rename_safe_mode"),
   startDrag: () => invoke<void>("start_drag"),

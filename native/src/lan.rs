@@ -27,7 +27,7 @@ const CODE_PREFIX: &str = "cklan1://";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Peer {
+pub(crate) struct Peer {
     name: String,
     address: String,
     key: String,
@@ -41,6 +41,8 @@ struct Config {
     copy_received: bool,
     #[serde(default)]
     auto_send: Option<String>,
+    #[serde(default)]
+    last_sent: Option<String>,
     receive_key: String,
     peers: Vec<Peer>,
 }
@@ -53,6 +55,7 @@ impl Config {
             receive_enabled: false,
             copy_received: false,
             auto_send: None,
+            last_sent: None,
             receive_key: URL_SAFE_NO_PAD.encode(key),
             peers: Vec::new(),
         }
@@ -79,6 +82,7 @@ pub struct LanState {
     pub receive_enabled: bool,
     pub copy_received: bool,
     pub auto_send: Option<String>,
+    pub last_sent: Option<String>,
     pub local_codes: Vec<LocalCode>,
     pub peers: Vec<PeerView>,
 }
@@ -165,6 +169,7 @@ impl LanService {
             receive_enabled: config.receive_enabled,
             copy_received: config.copy_received,
             auto_send: config.auto_send.clone(),
+            last_sent: config.last_sent.clone(),
             local_codes: ips
                 .into_iter()
                 .map(|ip| {
@@ -309,7 +314,7 @@ impl LanService {
                     .ok()
                 });
                 if let Some(id) = id
-                    && let Err(error) = crate::send_stored_clip(&core, id, &address)
+                    && let Err(error) = crate::send_stored_clip(&core, id, &address, false)
                 {
                     eprintln!("Clipboard sync failed: {error}");
                     let _ = app.emit("lan-sync-error", error);
@@ -339,6 +344,9 @@ impl LanService {
         let (address, key) = parse_code(code)?;
         let mut config = self.config.lock().map_err(|e| e.to_string())?.clone();
         if let Some(peer) = config.peers.iter_mut().find(|p| p.address == address) {
+            if peer.key != key && config.last_sent.as_ref() == Some(&address) {
+                config.last_sent = None;
+            }
             peer.name = name.to_owned();
             peer.key = key;
         } else {
@@ -360,6 +368,9 @@ impl LanService {
         let _guard = self.operation.lock().map_err(|e| e.to_string())?;
         let mut config = self.config.lock().map_err(|e| e.to_string())?.clone();
         config.peers.retain(|p| p.address != address);
+        if config.last_sent.as_deref() == Some(address) {
+            config.last_sent = None;
+        }
         if config.auto_send.as_deref() == Some(address) {
             config.auto_send = None;
         }
@@ -399,39 +410,66 @@ impl LanService {
         self.state()
     }
 
-    pub fn send_text(&self, address: &str, text: &str) -> Result<(), String> {
-        if text.trim().is_empty() || text.len() > lan_wire::MAX_TEXT_BYTES {
-            return Err("文本为空或超过 2 MiB".into());
-        }
-        if text.len() > CHUNK_BYTES {
-            return self.send_chunked(address, b"CKL1", text.as_bytes());
-        }
-        self.send(address, |key| encrypt_frame(key, text))
-    }
-    pub fn send_image(&self, address: &str, png: &[u8]) -> Result<(), String> {
-        if png.is_empty() || png.len() > lan_wire::MAX_IMAGE_BYTES {
-            return Err("图片为空或超过 8 MiB".into());
-        }
-        if png.len() > CHUNK_BYTES {
-            return self.send_chunked(address, b"CKI1", png);
-        }
-        self.send(address, |key| encrypt_payload(key, b"CKI1", png))
-    }
-    fn send_chunked(&self, address: &str, kind: &[u8; 4], bytes: &[u8]) -> Result<(), String> {
-        let peer = self
-            .config
+    pub fn peer(&self, address: &str) -> Result<Peer, String> {
+        self.config
             .lock()
             .map_err(|e| e.to_string())?
             .peers
             .iter()
             .find(|p| p.address == address)
             .cloned()
-            .ok_or("设备未配对")?;
-        let key = decode_key(&peer.key)?;
-        let (target, _) = parse_code(&format!("{CODE_PREFIX}{}/{}", peer.address, peer.key))?;
-        let target = crate::lan_address::resolve(&target)?;
+            .ok_or_else(|| "设备未配对".into())
+    }
+
+    // Network I/O runs without the settings lock. Only remember the exact pairing that replied.
+    pub fn remember_sent(&self, peer: &Peer) -> Result<(), String> {
+        let _guard = self.operation.lock().map_err(|e| e.to_string())?;
+        let mut config = self.config.lock().map_err(|e| e.to_string())?;
+        if config.last_sent.as_ref() == Some(&peer.address)
+            || !config
+                .peers
+                .iter()
+                .any(|p| p.address == peer.address && p.key == peer.key)
+        {
+            return Ok(());
+        }
+        let mut next = config.clone();
+        next.last_sent = Some(peer.address.clone());
+        save(&self.path, &next)?;
+        *config = next;
+        Ok(())
+    }
+}
+
+impl Peer {
+    fn destination(&self) -> Result<(SocketAddr, [u8; 32]), String> {
+        let key = decode_key(&self.key)?;
+        let (target, _) = parse_code(&format!("{CODE_PREFIX}{}/{}", self.address, self.key))?;
+        Ok((crate::lan_address::resolve(&target)?, key))
+    }
+
+    pub fn send_text(&self, text: &str) -> Result<(), String> {
+        if text.trim().is_empty() || text.len() > lan_wire::MAX_TEXT_BYTES {
+            return Err("文本为空或超过 2 MiB".into());
+        }
+        if text.len() > CHUNK_BYTES {
+            return self.send_chunked(b"CKL1", text.as_bytes());
+        }
+        self.send(|key| encrypt_frame(key, text))
+    }
+    pub fn send_image(&self, png: &[u8]) -> Result<(), String> {
+        if png.is_empty() || png.len() > lan_wire::MAX_IMAGE_BYTES {
+            return Err("图片为空或超过 8 MiB".into());
+        }
+        if png.len() > CHUNK_BYTES {
+            return self.send_chunked(b"CKI1", png);
+        }
+        self.send(|key| encrypt_payload(key, b"CKI1", png))
+    }
+    fn send_chunked(&self, kind: &[u8; 4], bytes: &[u8]) -> Result<(), String> {
+        let (target, key) = self.destination()?;
         if !probe_chunk_capability(target, &key).unwrap_or(false) {
-            return self.send(address, |key| {
+            return self.send(|key| {
                 if kind == b"CKI1" {
                     encrypt_payload(key, kind, bytes)
                 } else {
@@ -465,23 +503,8 @@ impl LanService {
         }
     }
 
-    fn send(
-        &self,
-        address: &str,
-        frame: impl FnOnce(&[u8; 32]) -> Result<Vec<u8>, String>,
-    ) -> Result<(), String> {
-        let peer = self
-            .config
-            .lock()
-            .map_err(|e| e.to_string())?
-            .peers
-            .iter()
-            .find(|p| p.address == address)
-            .cloned()
-            .ok_or("设备未配对")?;
-        let key = decode_key(&peer.key)?;
-        let (target, _) = parse_code(&format!("{CODE_PREFIX}{}/{}", peer.address, peer.key))?;
-        let target = crate::lan_address::resolve(&target)?;
+    fn send(&self, frame: impl FnOnce(&[u8; 32]) -> Result<Vec<u8>, String>) -> Result<(), String> {
+        let (target, key) = self.destination()?;
         let mut stream = connect_retry(target)?;
         transfer(&mut stream, &key, &frame(&key)?)
     }
@@ -783,7 +806,11 @@ mod tests {
                     stream.write_all(&make_ack(&key).unwrap()).unwrap();
                 }
             });
-            service.send_text(&format!("{host}:{PORT}"), &text).unwrap();
+            service
+                .peer(&format!("{host}:{PORT}"))
+                .unwrap()
+                .send_text(&text)
+                .unwrap();
             worker.join().unwrap();
         }
     }
@@ -816,6 +843,39 @@ mod tests {
         assert!(json.get("key").is_none());
         assert!(json.get("code").is_none());
     }
+    #[test]
+    fn last_manual_destination_tracks_the_pairing() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = LanService::new(dir.path());
+        let address = format!("100.64.0.2:{PORT}");
+        let pair = || {
+            service
+                .add_peer(
+                    "phone",
+                    &format!("{CODE_PREFIX}{address}/{}", Config::fresh().receive_key),
+                )
+                .unwrap()
+        };
+        pair();
+        let peer = service.peer(&address).unwrap();
+        service.remember_sent(&peer).unwrap();
+        assert_eq!(
+            LanService::new(dir.path())
+                .state()
+                .unwrap()
+                .last_sent
+                .as_ref(),
+            Some(&address)
+        );
+        assert!(pair().last_sent.is_none());
+        service.remember_sent(&peer).unwrap();
+        assert!(service.state().unwrap().last_sent.is_none());
+        service
+            .remember_sent(&service.peer(&address).unwrap())
+            .unwrap();
+        assert!(service.remove_peer(&address).unwrap().last_sent.is_none());
+    }
+
     #[test]
     fn sync_settings_persist_and_pairing_never_blocks_receiver_shutdown() {
         let dir = tempfile::tempdir().unwrap();

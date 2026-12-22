@@ -62,6 +62,8 @@ pub struct ParsedQuery<'a> {
     pub impossible: bool,
     pub pinned_only: bool,
     pub favorite_only: bool,
+    pub larger_than: Option<i64>,
+    pub smaller_than: Option<i64>,
     /// True when a clean action (`clean` or `/clean`) follows at least one filter command.
     pub clean: bool,
     pub content_filters: Vec<ContentFilter>,
@@ -74,6 +76,8 @@ impl ParsedQuery<'_> {
         self.kind.is_some()
             || self.pinned_only
             || self.favorite_only
+            || self.larger_than.is_some()
+            || self.smaller_than.is_some()
             || !self.content_filters.is_empty()
             || !self.date_ranges.is_empty()
     }
@@ -100,6 +104,8 @@ enum Command {
     Kind(KindFilter),
     Pinned,
     Favorite,
+    LargerThan(i64),
+    SmallerThan(i64),
     Clean,
     Content(ContentFilter),
     Date(DateRange),
@@ -157,6 +163,10 @@ pub fn parse_query(raw: &str) -> ParsedQuery<'_> {
             Command::Kind(kind) => parsed.set_kind(kind),
             Command::Pinned => parsed.pinned_only = true,
             Command::Favorite => parsed.favorite_only = true,
+            Command::LargerThan(bytes) => parsed.larger_than = parsed.larger_than.max(Some(bytes)),
+            Command::SmallerThan(bytes) => {
+                parsed.smaller_than = Some(parsed.smaller_than.unwrap_or(i64::MAX).min(bytes));
+            }
             Command::Clean => {
                 if !matched_any {
                     break;
@@ -226,8 +236,26 @@ fn parse_command_token(token: &str) -> Option<Command> {
             start: Some(DateBound::RelativeDay(-29)),
             end: Some(DateBound::RelativeDay(1)),
         })),
+        _ if lower.starts_with("size>") => parse_size(&lower[5..]).map(Command::LargerThan),
+        _ if lower.starts_with("size<") => parse_size(&lower[5..]).map(Command::SmallerThan),
         _ => parse_dynamic_date(&lower).map(Command::Date),
     }
+}
+
+fn parse_size(value: &str) -> Option<i64> {
+    let (digits, unit) = value.split_at(value.bytes().take_while(u8::is_ascii_digit).count());
+    let multiplier = match unit {
+        "" | "b" => 1,
+        "kb" | "kib" => 1024,
+        "mb" | "mib" => 1024 * 1024,
+        "gb" | "gib" => 1024 * 1024 * 1024,
+        _ => return None,
+    };
+    digits
+        .parse::<i64>()
+        .ok()?
+        .checked_mul(multiplier)
+        .filter(|&bytes| bytes <= 9_007_199_254_740_991)
 }
 
 fn parse_dynamic_date(lower: &str) -> Option<DateRange> {

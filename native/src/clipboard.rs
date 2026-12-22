@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::ptr::null_mut;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 #[cfg(windows)]
@@ -53,14 +53,25 @@ const CF_DIBV5: u32 = 17;
 const MAX_IMAGE_FILE_DROP: u32 = 128;
 
 static CAPTURE_IMAGES: AtomicBool = AtomicBool::new(true);
-static CAPTURE_PAUSED: AtomicBool = AtomicBool::new(false);
+// Zero records normally, -1 pauses until resumed, positive values are epoch milliseconds.
+static PAUSE_UNTIL: AtomicI64 = AtomicI64::new(0);
 
-pub fn set_capture_paused(paused: bool) {
-    CAPTURE_PAUSED.store(paused, Ordering::SeqCst);
+pub fn set_pause_until(deadline: i64) {
+    PAUSE_UNTIL.store(deadline, Ordering::SeqCst);
+}
+
+pub fn pause_until() -> i64 {
+    let deadline = PAUSE_UNTIL.load(Ordering::SeqCst);
+    if deadline > 0 && deadline <= crate::db::now_ms() {
+        // An expired pause must never overwrite a newer pause from the tray.
+        let _ = PAUSE_UNTIL.compare_exchange(deadline, 0, Ordering::SeqCst, Ordering::SeqCst);
+        return PAUSE_UNTIL.load(Ordering::SeqCst);
+    }
+    deadline
 }
 
 pub fn capture_paused() -> bool {
-    CAPTURE_PAUSED.load(Ordering::SeqCst)
+    pause_until() != 0
 }
 
 /// Writeback echo suppression guard.
@@ -756,6 +767,18 @@ fn has_bitmap() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_expires_without_a_timer_and_can_be_resumed() {
+        set_pause_until(crate::db::now_ms() + 60_000);
+        assert!(capture_paused());
+        set_pause_until(crate::db::now_ms() - 1);
+        assert!(!capture_paused());
+        set_pause_until(-1);
+        assert!(capture_paused());
+        set_pause_until(0);
+        assert!(!capture_paused());
+    }
 
     #[test]
     fn pairing_credentials_never_enter_clipboard_history() {

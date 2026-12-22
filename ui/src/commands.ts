@@ -83,6 +83,16 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     group: "type",
   },
   {
+    cmd: "/size>1mb",
+    aliases: ["/size"],
+    label: "大小",
+    description: "按大小筛选，可改为 <10kb 等",
+    example: "/img /size>1mb clean",
+    icon: "file-text",
+    group: "type",
+    template: true,
+  },
+  {
     cmd: "/key",
     aliases: ["/token", "/secret"],
     label: "密钥",
@@ -329,6 +339,13 @@ function recognizeToken(token: string): { canonical: string; label: string; icon
   const body = token.slice(1);
   if (body.includes("/")) return null;
   const lower = token.toLowerCase();
+  const size = /^\/size([<>])(\d+)([kmg]i?b|b)?$/.exec(lower);
+  if (size) {
+    const unit = size[3]?.[0] ?? "b";
+    const bytes = Number(size[2]) * 1024 ** "bkmg".indexOf(unit);
+    if (!Number.isSafeInteger(bytes)) return null;
+    return { canonical: lower, label: `${size[1]} ${size[2]} ${(size[3] || "b").toUpperCase()}`, icon: "file-text" };
+  }
   const staticCmd = STATIC_LOOKUP.get(lower);
   if (staticCmd) {
     return { canonical: staticCmd.cmd, label: staticCmd.label, icon: staticCmd.icon };
