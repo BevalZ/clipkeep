@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, type CleanSummary, type Density, type LanState, type SettingsPatch, type SettingsView, type StorageUsage, type Theme } from "../api";
+import { api, type CleanSummary, type Density, type ImportPreview, type LanState, type SettingsPatch, type SettingsView, type StorageUsage, type Theme } from "../api";
 import { formatSize, useUpdate } from "../update";
 import ClipIcon from "./ClipIcon.vue";
 
@@ -53,6 +53,8 @@ const storageDraft = ref(500);
 const storageUsage = ref<StorageUsage | null>(null);
 const storageError = ref("");
 const busy = ref(false);
+const importPreview = ref<ImportPreview | null>(null);
+const importBusy = ref(false);
 
 const clearOpen = ref(false);
 const clearFlags = reactive({ pinned: false, grouped: false, all: false });
@@ -120,6 +122,7 @@ watch(
 let clearTimer: number | undefined;
 let noticeTimer: number | undefined;
 let storageTimer: number | undefined;
+let importExpiryTimer: number | undefined;
 let storageRequest = 0;
 let settingsRequest = 0;
 let disposed = false;
@@ -283,6 +286,61 @@ async function run(fn: () => Promise<string | null>) {
   }
 }
 
+function clearImportExpiryTimer() {
+  if (importExpiryTimer !== undefined) window.clearTimeout(importExpiryTimer);
+  importExpiryTimer = undefined;
+}
+
+async function previewBackupImport() {
+  clearImportExpiryTimer();
+  importBusy.value = true;
+  error.value = "";
+  try {
+    importPreview.value = await api.previewImport();
+    if (importPreview.value) {
+      importExpiryTimer = window.setTimeout(() => {
+        importPreview.value = null;
+        error.value = "导入预览已过期，请重新选择备份";
+        void api.cancelImport().catch(() => {});
+      }, 300_000);
+    }
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    importBusy.value = false;
+  }
+}
+
+async function cancelBackupImport() {
+  clearImportExpiryTimer();
+  importBusy.value = true;
+  try {
+    await api.cancelImport();
+    importPreview.value = null;
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    importBusy.value = false;
+  }
+}
+
+async function confirmBackupImport() {
+  clearImportExpiryTimer();
+  importBusy.value = true;
+  error.value = "";
+  try {
+    const msg = await api.confirmImport();
+    importPreview.value = null;
+    if (msg) flash(msg);
+  } catch (e) {
+    const message = String(e);
+    if (message.includes("已过期")) importPreview.value = null;
+    error.value = message;
+  } finally {
+    importBusy.value = false;
+  }
+}
+
 const clearSummary = computed(() => {
   if (clearFlags.all) return "将删除全部数据，包括收藏、置顶和分组内容。";
   const extra = [clearFlags.pinned ? "置顶" : "", clearFlags.grouped ? "分组内容" : ""].filter(Boolean);
@@ -344,6 +402,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true;
+  clearImportExpiryTimer();
+  if (importPreview.value || importBusy.value) void api.cancelImport().catch(() => {});
   window.clearTimeout(clearTimer);
   window.clearTimeout(noticeTimer);
   window.clearTimeout(storageTimer);
@@ -598,8 +658,20 @@ onUnmounted(() => {
           <button class="btn" :disabled="busy" @click="run(api.exportData)"><ClipIcon name="download" class="tiny" />导出</button>
         </div>
         <div class="row">
-          <div class="label"><div class="name">导入备份</div><div class="desc">从 .ckbak 合并导入，已存在的不重复。</div></div>
-          <button class="btn" :disabled="busy" @click="run(api.importData)"><ClipIcon name="upload" class="tiny" />导入</button>
+          <div class="label"><div class="name">导入备份</div><div class="desc">先预览记录、图片和重复项，再确认合并导入。</div></div>
+          <button class="btn" :disabled="busy || importBusy" @click="previewBackupImport"><ClipIcon name="upload" class="tiny" />选择备份</button>
+        </div>
+        <div v-if="importPreview" class="row confirm" role="dialog" aria-label="备份导入预览">
+          <div class="label">
+            <div class="name">备份导入预览</div>
+            <div class="desc">{{ importPreview.count }} 条记录，{{ importPreview.imageCount }} 张图片，{{ importPreview.groupCount }} 个分组。</div>
+            <div class="desc">其中 {{ importPreview.duplicateCount }} 条已存在。重复内容会合并，已有备注优先，模板、收藏和置顶状态会合并，使用次数取较大值。</div>
+            <div class="desc">其他记录将添加到本机。若记录超过容量上限，普通历史仍按当前存储设置清理。</div>
+          </div>
+          <div class="confirm-btns">
+            <button class="btn" :disabled="importBusy" @click="cancelBackupImport">取消</button>
+            <button class="btn" :disabled="importBusy" @click="confirmBackupImport">{{ importBusy ? '处理中…' : '确认合并导入' }}</button>
+          </div>
         </div>
         <div class="row">
           <div class="label"><div class="name">{{ view.portableData ? '便携数据目录' : '数据目录' }}</div><div v-if="view.portableData" class="desc">设备配对和自动发送设置保存在当前电脑。</div><div class="desc sel">{{ view.dataDir }}</div></div>

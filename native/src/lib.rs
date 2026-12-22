@@ -35,7 +35,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use settings::{Settings, SettingsFile, SettingsPatch};
 use std::collections::HashMap;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Seek, Write};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -92,6 +92,22 @@ struct Core {
     data_dir: PathBuf,
     portable_data: bool,
     next_expiry_check: AtomicI64,
+    pending_import: Mutex<Option<PendingImport>>,
+    pending_import_revision: AtomicU64,
+}
+
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ImportPreview {
+    count: usize,
+    image_count: usize,
+    duplicate_count: usize,
+    group_count: usize,
+}
+
+struct PendingImport {
+    staged: backup::Staged,
+    created: std::time::Instant,
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -814,6 +830,64 @@ struct Transfer {
     uses: i64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TemplatePreview {
+    text: String,
+    cursor_moves: usize,
+    masked: bool,
+}
+
+fn expand_saved_template(
+    core: &Core,
+    text: &str,
+    preview: bool,
+) -> CmdResult<(String, usize, bool)> {
+    let local_time: String = core
+        .conn()?
+        .query_row("SELECT datetime('now','localtime')", [], |row| row.get(0))
+        .map_err(to_err)?;
+    let clipboard_text = if text.contains("{{clipboard}}") {
+        let clip = clipboard::template_text(|name| {
+            core.settings
+                .read()
+                .map_or(true, |settings| settings.ignores_app(name))
+        })?;
+        let settings = core.settings.read().map_err(to_err)?;
+        if search::sensitive(&clip) {
+            if settings.ignore_sensitive {
+                return Err("当前剪贴板文本已被敏感内容规则忽略".into());
+            }
+            if preview && settings.mask_sensitive {
+                return Ok(("敏感剪贴板内容已遮罩".into(), 0, true));
+            }
+        }
+        Some(clip)
+    } else {
+        None
+    };
+    let (expanded, moves) = template::expand(text, &local_time, clipboard_text.as_deref())?;
+    Ok((expanded, moves, false))
+}
+
+#[tauri::command]
+fn preview_template(core: State<Core>, id: i64) -> CmdResult<TemplatePreview> {
+    let text: String = core
+        .conn()?
+        .query_row(
+            "SELECT content FROM clips WHERE id=?1 AND kind='text' AND delete_at IS NULL",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|_| "文本记录不存在")?;
+    let (text, cursor_moves, masked) = expand_saved_template(&core, &text, true)?;
+    Ok(TemplatePreview {
+        text,
+        cursor_moves,
+        masked,
+    })
+}
+
 fn transfer_content(
     core: &Core,
     id: i64,
@@ -849,24 +923,8 @@ fn transfer_content(
     } else {
         let text = original.ok_or("条目不存在")?;
         if template && paste && kind == db::KIND_TEXT {
-            let local_time: String = core
-                .conn()?
-                .query_row("SELECT datetime('now','localtime')", [], |r| r.get(0))
-                .map_err(to_err)?;
-            let clipboard = if text.contains("{{clipboard}}") {
-                let clip = clipboard::template_text(|name| {
-                    core.settings.read().map_or(true, |s| s.ignores_app(name))
-                })?;
-                if core.settings.read().map_err(to_err)?.ignore_sensitive
-                    && search::sensitive(&clip)
-                {
-                    return Err("当前剪贴板文本已被敏感内容规则忽略".into());
-                }
-                Some(clip)
-            } else {
-                None
-            };
-            template::expand(&text, &local_time, clipboard.as_deref())?
+            let (expanded, moves, _) = expand_saved_template(core, &text, false)?;
+            (expanded, moves)
         } else {
             (text, 0)
         }
@@ -1733,7 +1791,10 @@ async fn export_data(app: AppHandle) -> CmdResult<Option<String>> {
 }
 
 #[tauri::command]
-async fn import_data(app: AppHandle) -> CmdResult<Option<String>> {
+async fn preview_import(app: AppHandle) -> CmdResult<Option<ImportPreview>> {
+    let core = app.state::<Core>();
+    let revision = core.pending_import_revision.fetch_add(1, Ordering::Relaxed) + 1;
+    *core.pending_import.lock().map_err(to_err)? = None;
     let Some(path) = app
         .dialog()
         .file()
@@ -1746,8 +1807,56 @@ async fn import_data(app: AppHandle) -> CmdResult<Option<String>> {
     if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > MAX_IMPORT_FILE {
         return Err("备份文件过大".into());
     }
+    let mut staged = backup::stage(std::fs::File::open(&path).map_err(to_err)?, &core.data_dir)?;
+    let duplicate_count = {
+        let conn = core.conn()?;
+        let mut duplicates = 0usize;
+        for row in serde_json::Deserializer::from_reader(std::io::BufReader::new(&staged.rows))
+            .into_iter::<RawClip>()
+        {
+            let raw = row.map_err(to_err)?;
+            duplicates += db::hash_exists(&conn, &raw.hash).map_err(to_err)? as usize;
+        }
+        duplicates
+    };
+    staged.rows.rewind().map_err(to_err)?;
+    let preview = ImportPreview {
+        count: staged.count,
+        image_count: staged.image_count,
+        duplicate_count,
+        group_count: staged.groups.len(),
+    };
+    if core.pending_import_revision.load(Ordering::Relaxed) != revision {
+        return Ok(None);
+    }
+    let mut pending = core.pending_import.lock().map_err(to_err)?;
+    *pending = Some(PendingImport {
+        staged,
+        created: std::time::Instant::now(),
+    });
+    Ok(Some(preview))
+}
+
+#[tauri::command]
+async fn cancel_import(core: State<'_, Core>) -> CmdResult<()> {
+    core.pending_import_revision.fetch_add(1, Ordering::Relaxed);
+    *core.pending_import.lock().map_err(to_err)? = None;
+    Ok(())
+}
+
+#[tauri::command]
+async fn confirm_import(app: AppHandle) -> CmdResult<Option<String>> {
     let core = app.state::<Core>();
-    let staged = backup::stage(std::fs::File::open(&path).map_err(to_err)?, &core.data_dir)?;
+    let pending = core
+        .pending_import
+        .lock()
+        .map_err(to_err)?
+        .take()
+        .ok_or("导入预览已过期，请重新选择备份")?;
+    if pending.created.elapsed() > std::time::Duration::from_secs(300) {
+        return Err("导入预览已过期，请重新选择备份".into());
+    }
+    let staged = pending.staged;
 
     let imported = {
         let core = app.state::<Core>();
@@ -2616,6 +2725,8 @@ pub fn run() {
                 settings_file,
                 position_dirty: AtomicBool::new(false),
                 data_dir,
+                pending_import: Mutex::new(None),
+                pending_import_revision: AtomicU64::new(0),
             };
             let expired = {
                 let conn = core.conn().map_err(io::Error::other)?;
@@ -2762,6 +2873,7 @@ pub fn run() {
             undo_delete,
             get_note,
             set_details,
+            preview_template,
             reorder_pins,
             preview_expiry,
             clear_data,
@@ -2793,7 +2905,9 @@ pub fn run() {
             get_storage_usage,
             update_settings,
             export_data,
-            import_data
+            preview_import,
+            cancel_import,
+            confirm_import
         ])
         .run(tauri::generate_context!())
         .expect("error while running ClipFerry");

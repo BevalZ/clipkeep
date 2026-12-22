@@ -1494,6 +1494,26 @@ pub fn last_clip_id(conn: &Connection) -> rusqlite::Result<i64> {
     conn.query_row("SELECT COALESCE(MAX(id), 0) FROM clips", [], |r| r.get(0))
 }
 
+/// Count backup rows that already have the same content hash in the local database.
+/// The hashes are streamed so preview memory remains independent of backup size.
+pub fn hash_exists(conn: &Connection, hash: &str) -> rusqlite::Result<bool> {
+    conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM clips WHERE hash=?1)")?
+        .query_row([hash], |row| row.get(0))
+}
+
+#[cfg(test)]
+fn count_existing_hashes(
+    conn: &Connection,
+    hashes: impl IntoIterator<Item = String>,
+) -> rusqlite::Result<usize> {
+    let mut statement = conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM clips WHERE hash=?1)")?;
+    let mut count = 0;
+    for hash in hashes {
+        count += statement.query_row([hash], |row| row.get::<_, bool>(0))? as usize;
+    }
+    Ok(count)
+}
+
 pub fn clip_id_batch(conn: &Connection, after: i64, last: i64) -> rusqlite::Result<Vec<i64>> {
     let mut stmt =
         conn.prepare("SELECT id FROM clips WHERE id > ?1 AND id <= ?2 AND delete_at IS NULL ORDER BY id LIMIT 128")?;
@@ -1823,6 +1843,27 @@ mod tests {
             r.get(0)
         })
         .unwrap()
+    }
+
+    #[test]
+    fn backup_preview_counts_existing_rows_including_pending_deletes() {
+        let conn = mem();
+        add(&conn, "same", 4);
+        add(&conn, "other", 5);
+        let same = text_hash("same");
+        let other = text_hash("other");
+        let missing = text_hash("missing");
+        assert_eq!(
+            count_existing_hashes(&conn, [same.clone(), other.clone(), missing]).unwrap(),
+            2
+        );
+        let id: i64 = conn
+            .query_row("SELECT id FROM clips WHERE hash=?1", [&same], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        batch_update(&conn, &[id], BatchAction::Delete, None).unwrap();
+        assert_eq!(count_existing_hashes(&conn, [same]).unwrap(), 1);
     }
 
     #[test]

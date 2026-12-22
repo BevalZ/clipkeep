@@ -71,3 +71,28 @@ fn expands_once_and_bounds_the_result() {
         .is_err()
     );
 }
+
+#[test]
+fn cursor_validation_handles_exact_limit_and_line_endings() {
+    let date = "2026-12-22 15:00:02";
+    let source = format!("{{{{cursor}}}}{}", "好".repeat(256));
+    assert_eq!(expand(&source, date, None).unwrap().1, 256);
+    assert!(expand(&(source + "多"), date, None).is_err());
+    assert_eq!(expand("前{{cursor}}后\r\n行", date, None).unwrap().1, 3);
+    assert!(expand("{{cursor}}", date, None).is_err());
+}
+
+#[test]
+fn expansion_preserves_unknown_tokens_and_rejects_invalid_results() {
+    let date = "2026-12-22 15:00:02";
+    assert_eq!(
+        expand("{{unknown}} {{open", date, None).unwrap().0,
+        "{{unknown}} {{open"
+    );
+    assert!(expand("has\0null", date, None).is_err());
+    assert!(expand(&"x".repeat(MAX_TEXT_BYTES + 1), date, None).is_err());
+    assert_eq!(
+        expand("{{clipboard}}", date, Some("hello")).unwrap().0,
+        "hello"
+    );
+}

@@ -10,6 +10,7 @@ window.qa = {calls: [], emit, text: '甲\r\n乙\r\n甲', peers: [
   {address:'a', name:'手机'}, {address:'b', name:'电脑'}
 ]};
 qa.settings = {theme:'light', hotkeyEnabled:true, hotkey:'v', ignoredApps:[], retentionDays:0};
+qa.details = {1:{note:'客户回复 #售后 #退款'}, 2:{note:'常用地址 #售后'}, 3:{note:'物流信息 #跟进'}};
 mockIPC(async (cmd, args = {}) => {
   qa.calls.push({cmd, args});
   if (cmd === 'plugin:window|is_visible') return true;
@@ -30,6 +31,7 @@ mockIPC(async (cmd, args = {}) => {
     await emit('clips-changed');
     return count;
   }
+  if (cmd === 'preview_template') return {text:'您好，申请已于 2026-12-22 受理。', cursorMoves:0, masked:false};
   if (cmd === 'get_note') return qa.details?.[args.id]?.note ?? null;
   if (cmd === 'set_details') {
     qa.details ??= {};
@@ -53,6 +55,9 @@ mockIPC(async (cmd, args = {}) => {
   if (cmd === 'get_lan_state') return {peers:qa.peers, lastSent:qa.lastSent, localCodes:[]};
   if (cmd === 'send_clip_to_peer' && args.id === qa.failId) throw '设备离线';
   if (cmd === 'preview_clean_clips') return {count:1,imageCount:0,totalBytes:2048,protectedCount:0};
+  if (cmd === 'preview_import') return {count:12,imageCount:3,duplicateCount:4,groupCount:2};
+  if (cmd === 'confirm_import') return '已导入 8 条记录';
+  if (cmd === 'cancel_import') return;
   return false;
 }, {shouldMockEvents:true});
 '''
@@ -194,12 +199,24 @@ with sync_playwright() as playwright:
     page.keyboard.press('Control+z')
     expect(rows).to_have_count(4)
     assert len(calls('undo_delete')) == 1
+    search.fill('/note #售')
+    expect(page.get_by_role('listbox', name='标签建议')).to_contain_text('#售后')
+    page.keyboard.press('Enter')
+    expect(search).to_have_value('/note #售后 ')
+    expect(page.locator('.filter-chip')).to_contain_text('备注')
+    search.fill('')
     rows.first.click(button='right')
     page.get_by_text('备注与模板', exact=True).click()
     page.get_by_label('备注或别名').fill('常用回复 #售后 #退款')
     page.get_by_label('作为文本模板').check()
     page.get_by_role('dialog').get_by_text('保存', exact=True).click()
     assert calls('set_details') == [{'id': 1, 'note': '常用回复 #售后 #退款', 'template': True}]
+    rows.first.click(button='right')
+    page.get_by_text('备注与模板', exact=True).click()
+    page.get_by_text('预览展开结果', exact=True).click()
+    expect(page.locator('.template-preview-result')).to_contain_text('2026-12-22')
+    assert calls('preview_template') == [{'id': 1}]
+    page.get_by_role('dialog').get_by_text('取消', exact=True).click()
     before = len(calls('paste_clip'))
     rows.first.get_by_role('button', name='#售后').click()
     expect(search).to_have_value('/note #售后')
@@ -243,6 +260,20 @@ with sync_playwright() as playwright:
     expect(rows.first).to_have_attribute('draggable', 'true')
     rows.first.drag_to(rows.nth(1))
     assert calls('reorder_pins') == [{'ids': [2, 1]}]
+    page.get_by_title('设置', exact=True).click()
+    page.locator('.settings .scroll').evaluate('(el) => el.scrollTop = el.scrollHeight')
+    page.get_by_text('导入备份', exact=True).scroll_into_view_if_needed()
+    page.get_by_role('button', name='选择备份').click()
+    import_dialog = page.get_by_role('dialog', name='备份导入预览')
+    expect(import_dialog).to_contain_text('12 条记录，3 张图片，2 个分组')
+    expect(import_dialog).to_contain_text('4 条已存在')
+    assert calls('preview_import') == [{}]
+    import_dialog.get_by_text('取消', exact=True).click()
+    assert calls('cancel_import') == [{}]
+    page.get_by_role('button', name='选择备份').click()
+    page.get_by_role('dialog', name='备份导入预览').get_by_text('确认合并导入').click()
+    expect(page.locator('.settings .banner.notice')).to_contain_text('已导入 8 条记录')
+    assert calls('confirm_import') == [{}]
     assert not errors, errors
     browser.close()
     print('PASS: clipboard actions, privacy, retention, export, batch management and send retry')

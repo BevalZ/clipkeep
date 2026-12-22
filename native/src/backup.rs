@@ -104,6 +104,7 @@ pub struct Staged {
     pub groups: Vec<BundleGroup>,
     pub images: images::ImageStore,
     pub count: usize,
+    pub image_count: usize,
     _directory: tempfile::TempDir,
 }
 
@@ -116,6 +117,7 @@ pub fn stage(reader: impl Read, data_dir: &Path) -> Result<Staged, String> {
     let mut rows = tempfile::tempfile_in(directory.path()).map_err(|e| e.to_string())?;
     let mut writer = BufWriter::new(&mut rows);
     let mut count = 0;
+    let mut image_count = 0;
     let groups = read(BufReader::new(reader), |clip| {
         let (kind, content, hash, width, height, size) =
             match (clip.kind.as_str(), clip.text, clip.image_b64) {
@@ -125,6 +127,7 @@ pub fn stage(reader: impl Read, data_dir: &Path) -> Result<Staged, String> {
                     (db::KIND_TEXT, text, hash, None, None, size)
                 }
                 (db::KIND_IMAGE, _, Some(encoded)) => {
+                    image_count += 1;
                     let _work = images::IMAGE_WORK.lock().map_err(|e| e.to_string())?;
                     let png = STANDARD.decode(&encoded).map_err(|_| "图片数据损坏")?;
                     drop(encoded);
@@ -170,6 +173,7 @@ pub fn stage(reader: impl Read, data_dir: &Path) -> Result<Staged, String> {
         groups,
         images,
         count,
+        image_count,
         _directory: directory,
     })
 }

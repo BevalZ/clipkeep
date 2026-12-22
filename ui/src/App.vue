@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, applyTheme, loadUi, saveUi, type BatchAction, type CleanSummary, type Clip, type Density, type Group, type LanPeer, type Scope } from "./api";
+import { api, applyTheme, loadUi, saveUi, type BatchAction, type CleanSummary, type Clip, type Density, type Group, type LanPeer, type Scope, type TemplatePreview } from "./api";
 import {
   applySuggestion,
   filterSuggestions,
@@ -49,6 +49,23 @@ const listEl = ref<HTMLElement | null>(null);
 const searchState = computed(() => parseSearchState(query.value));
 const activeKeyword = computed(() => highlightPattern(searchState.value.keyword));
 const commandSuggestions = computed(() => filterSuggestions(searchState.value));
+const knownTags = shallowRef<string[]>([]);
+const searchFocused = ref(false);
+const tagQuery = computed(() => {
+  const keyword = searchState.value.keyword;
+  const match = keyword.match(/(?:^|\s)(#[^\s"]*)$/u);
+  if (!match) return null;
+  return {
+    value: match[1],
+    start: query.value.length - keyword.length + match.index! + match[0].lastIndexOf(match[1]),
+  };
+});
+const tagSuggestions = computed(() => {
+  if (!tagQuery.value) return [];
+  const prefix = tagQuery.value.value.toLocaleLowerCase();
+  return knownTags.value.filter((tag) => tag.toLocaleLowerCase().startsWith(prefix)).slice(0, 8);
+});
+const tagsOpen = computed(() => searchFocused.value && !!tagQuery.value && tagSuggestions.value.length > 0);
 const paletteDismissed = ref(false);
 const paletteIndex = ref(0);
 const paletteOpen = computed(
@@ -156,6 +173,9 @@ let undoTimer: number | undefined;
 const details = shallowRef<Clip | null>(null);
 const noteDraft = ref("");
 const templateDraft = ref(false);
+const templatePreviewResult = shallowRef<TemplatePreview | null>(null);
+const templatePreviewError = ref("");
+const templatePreviewBusy = ref(false);
 const noteInput = ref<HTMLInputElement | null>(null);
 const detailsError = ref("");
 const detailsBusy = ref(false);
@@ -253,6 +273,7 @@ async function reload(keepScroll = false) {
       hasMore.value = false;
       clips.value = rows;
     }
+    rememberTags(clips.value);
     if (picked.value.length && picked.value !== updatingSelection) {
       const loaded = new Set(clips.value.map((c) => c.id));
       if (picked.value.some((id) => !loaded.has(id))) {
@@ -306,7 +327,10 @@ async function loadMore() {
     if (pageRows.length) {
       const seen = new Set(clips.value.map((c) => c.id));
       const appended = pageRows.filter((c) => !seen.has(c.id));
-      if (appended.length) clips.value = [...clips.value, ...appended];
+      if (appended.length) {
+        clips.value = [...clips.value, ...appended];
+        rememberTags(appended);
+      }
     }
     hasMore.value = more && pageRows.length > 0;
   } catch {
@@ -358,6 +382,33 @@ watch(query, (next) => {
   if (paletteOpen.value) return;
   searchTimer = window.setTimeout(reload, 100);
 });
+
+function rememberTags(rows: Clip[]) {
+  const tags = new Set(knownTags.value);
+  for (const clip of rows) {
+    if (!clip.note) continue;
+    for (const match of clip.note.matchAll(/(?:^|\s)(#[^\s"]+)/gu)) {
+      tags.add(match[1]);
+      if (tags.size >= 100) break;
+    }
+    if (tags.size >= 100) break;
+  }
+  if (tags.size !== knownTags.value.length) {
+    knownTags.value = [...tags].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  }
+}
+
+function pickTag(tag: string) {
+  const active = tagQuery.value;
+  if (!active) return;
+  query.value = query.value.slice(0, active.start) + tag + " " + query.value.slice(active.start + active.value.length);
+  nextTick(() => {
+    searchEl.value?.focus();
+    searchEl.value?.setSelectionRange(query.value.length, query.value.length);
+    window.clearTimeout(searchTimer);
+    void reload();
+  });
+}
 
 function pickCommand(item: SlashCommand) {
   const pending = searchState.value.pending;
@@ -1137,12 +1188,34 @@ function searchTag(tag: string) {
 function closeDetails() {
   details.value = null;
   noteDraft.value = "";
+  templatePreviewResult.value = null;
+  templatePreviewError.value = "";
+  templatePreviewBusy.value = false;
+}
+
+async function previewSavedTemplate() {
+  const clip = details.value;
+  if (!clip || !clip.template || templatePreviewBusy.value) return;
+  templatePreviewBusy.value = true;
+  templatePreviewResult.value = null;
+  templatePreviewError.value = "";
+  try {
+    const result = await api.previewTemplate(clip.id);
+    if (details.value === clip) templatePreviewResult.value = result;
+  } catch (error) {
+    if (details.value === clip) templatePreviewError.value = String(error);
+  } finally {
+    if (details.value === clip) templatePreviewBusy.value = false;
+  }
 }
 
 async function editDetails(c: Clip) {
   closeMenus();
   details.value = c;
   templateDraft.value = !!c.template;
+  templatePreviewResult.value = null;
+  templatePreviewError.value = "";
+  templatePreviewBusy.value = false;
   noteDraft.value = "";
   detailsError.value = "";
   detailsBusy.value = true;
@@ -1370,6 +1443,28 @@ function onKey(e: KeyboardEvent) {
       backToList();
     }
     return;
+  }
+  if (tagsOpen.value) {
+    if (e.key === "ArrowDown") {
+      paletteIndex.value = (paletteIndex.value + 1) % tagSuggestions.value.length;
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      paletteIndex.value = (paletteIndex.value + tagSuggestions.value.length - 1) % tagSuggestions.value.length;
+      e.preventDefault();
+      return;
+    }
+    if ((e.key === "Enter" || e.key === "Tab") && tagSuggestions.value[paletteIndex.value]) {
+      pickTag(tagSuggestions.value[paletteIndex.value]);
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Escape") {
+      query.value = query.value.slice(0, tagQuery.value?.start ?? query.value.length).trimEnd();
+      e.preventDefault();
+      return;
+    }
   }
   if (paletteOpen.value) {
     if (e.key === "Escape") {
@@ -1711,7 +1806,9 @@ onUnmounted(() => {
             placeholder="搜索内容或备注，输入 / 筛选…" title='空格组合关键词，-排除，双引号匹配短语，=精确匹配'
             spellcheck="false"
             aria-autocomplete="list"
-            :aria-expanded="paletteOpen"
+            :aria-expanded="paletteOpen || tagsOpen"
+            @focus="searchFocused = true"
+            @blur="searchFocused = false"
           />
           <span v-if="resultCountLabel" class="search-count" aria-live="polite">{{ resultCountLabel }}</span>
           <button v-if="query" class="icon-btn clear" title="清除" @click="query = ''"><ClipIcon name="close" /></button>
@@ -1734,7 +1831,30 @@ onUnmounted(() => {
         </div>
 
         <div
-          v-if="paletteOpen"
+          v-if="tagsOpen"
+          class="menu-surface command-palette tag-palette"
+          role="listbox"
+          aria-label="标签建议"
+        >
+          <div class="palette-head"><span>标签</span><span class="palette-tip">来自已加载的记录</span></div>
+          <button
+            v-for="(tag, idx) in tagSuggestions"
+            :key="tag"
+            type="button"
+            class="menu-row palette-row"
+            :class="{ active: idx === paletteIndex }"
+            role="option"
+            :aria-selected="idx === paletteIndex"
+            @mousemove="paletteIndex = idx"
+            @mousedown.prevent="pickTag(tag)"
+          >
+            <ClipIcon name="file-text" />
+            <code class="palette-cmd">{{ tag }}</code>
+          </button>
+        </div>
+
+        <div
+          v-if="paletteOpen && !tagsOpen"
           ref="paletteEl"
           class="menu-surface command-palette"
           role="listbox"
@@ -2088,6 +2208,12 @@ onUnmounted(() => {
           <label class="delete-modal-opt"><input type="checkbox" v-model="templateDraft" :disabled="detailsBusy" />作为文本模板</label>
           <p class="help">启用时自动收藏。用「查看 / 编辑」修改正文，粘贴时展开变量，输入 /template 查找。</p>
           <p v-if="templateDraft" class="help">{{ variables.join(' · ') }}<br />依次为日期、时间、日期时间、剪贴板文本和光标位置。</p>
+          <button v-if="details.template && templateDraft" type="button" class="btn" :disabled="templatePreviewBusy" @click="previewSavedTemplate">{{ templatePreviewBusy ? '正在展开…' : '预览展开结果' }}</button>
+          <p v-if="templatePreviewError" class="group-editor-error" role="alert">{{ templatePreviewError }}</p>
+          <div v-if="templatePreviewResult" class="template-preview-result" role="status">
+            <div class="template-preview-label">{{ templatePreviewResult.masked ? '剪贴板变量已遮罩' : '粘贴内容预览' }}<span v-if="templatePreviewResult.cursorMoves">光标将左移 {{ templatePreviewResult.cursorMoves }} 个字符</span></div>
+            <pre>{{ templatePreviewResult.text }}</pre>
+          </div>
         </template>
         <p v-if="detailsError" role="alert" class="group-editor-error">{{ detailsError }}</p>
         <div class="delete-modal-actions">
@@ -2553,6 +2679,9 @@ onUnmounted(() => {
 .undo { justify-content: space-between; }
 .undo button { color: var(--accent); font-weight: 600; }
 .details { max-height: calc(100vh - 32px); overflow-y: auto; }
+.template-preview-result { min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); }
+.template-preview-label { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--fs-xs); }
+.template-preview-result pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; font: inherit; line-height: 1.45; }
 .help { font-size: var(--fs-sm); color: var(--muted); line-height: 1.5; margin: 0; }
 .note { color: var(--accent); font-weight: 600; font-size: var(--fs-sm); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 20px; }
 .note span { margin-right: 6px; padding: 1px 4px; border-radius: 4px; background: var(--accent-soft); }

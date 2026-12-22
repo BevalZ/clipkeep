@@ -23,6 +23,12 @@ export interface Clip {
   color: string | null;
 }
 
+export interface TemplatePreview {
+  text: string;
+  cursorMoves: number;
+  masked: boolean;
+}
+
 export interface Group {
   id: number;
   name: string;
@@ -57,6 +63,13 @@ export interface CleanSummary {
   imageCount: number;
   totalBytes: number;
   protectedCount: number;
+}
+
+export interface ImportPreview {
+  count: number;
+  imageCount: number;
+  duplicateCount: number;
+  groupCount: number;
 }
 
 export interface CleanOutcome {
@@ -142,6 +155,7 @@ export const api = {
   undoDelete: (deadline: number) => invoke<number>("undo_delete", { deadline }),
   getNote: (id: number) => invoke<string | null>("get_note", { id }),
   setDetails: (id: number, note: string, template: boolean) => invoke<void>("set_details", { id, note, template }),
+  previewTemplate: (id: number) => invoke<TemplatePreview>("preview_template", { id }),
   reorderPins: (ids: number[]) => invoke<void>("reorder_pins", { ids }),
   previewExpiry: (days: number) => invoke<CleanSummary>("preview_expiry", { days }),
   clearData: (includePinned: boolean, includeGrouped: boolean, includeAll: boolean) =>
@@ -170,7 +184,9 @@ export const api = {
   getStorageUsage: () => invoke<StorageUsage>("get_storage_usage"),
   updateSettings,
   exportData: () => invoke<string | null>("export_data"),
-  importData: () => invoke<string | null>("import_data"),
+  previewImport: () => invoke<ImportPreview | null>("preview_import"),
+  cancelImport: () => invoke<void>("cancel_import"),
+  confirmImport: () => invoke<string | null>("confirm_import"),
   // In the browser, never inside our WebView: following a link there replaces the app's page.
   openReleasePage: () => invoke<void>("open_release_page"),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
