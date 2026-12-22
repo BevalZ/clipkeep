@@ -74,6 +74,22 @@ mod tests {
     }
 
     #[test]
+    fn text_content_can_be_offered_as_a_plain_txt_file() {
+        let root = tempfile::tempdir().unwrap();
+        let path = write(
+            root.path(),
+            "客户回复\r\n已收到。".as_bytes(),
+            "clipferry.txt",
+        )
+        .unwrap();
+        assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("txt"));
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            "客户回复\r\n已收到。"
+        );
+    }
+
+    #[test]
     fn full_cache_keeps_recent_files_and_expired_directories_are_reclaimed() {
         let root = tempfile::tempdir().unwrap();
         for i in 0..MAX_FILES {

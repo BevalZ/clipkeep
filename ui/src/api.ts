@@ -166,6 +166,7 @@ export const api = {
   deleteGroup: (id: number, deleteItems: boolean) => invoke<void>("delete_group", { id, deleteItems }),
   reorderGroups: (ids: number[]) => invoke<void>("reorder_groups", { ids }),
   pasteClip: (id: number, replacement?: string) => invoke<void>("paste_clip", { id, replacement }),
+  pasteTextFile: (id: number) => invoke<void>("paste_text_file", { id }),
   pasteAndDelete: (id: number) => invoke<void>("paste_clip", { id, remove: true }),
   mergeClips: (ids: number[], separator: string) => invoke<void>("merge_clips", { ids, separator }),
   setPasteSequence: (active: boolean) => invoke<void>("set_paste_sequence", { active }),

@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::GlobalFree;
 #[cfg(windows)]
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW,
-    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+    GetClipboardFormatNameW, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
 };
 #[cfg(windows)]
@@ -810,9 +810,37 @@ fn write_paste_file(png: &[u8], name: &str) -> std::io::Result<PathBuf> {
     crate::paste_files::write(&paste_dir(), png, name)
 }
 
-/// Adds CF_HDROP for `path` next to the bitmap formats arboard just wrote.
+/// Put an existing file on the Windows clipboard as CF_HDROP.
+#[cfg(windows)]
+pub fn write_file_drop(bytes: &[u8], name: &str) -> Result<(), String> {
+    let path = write_paste_file(bytes, name).map_err(|error| error.to_string())?;
+    suppress_writeback(Captured::ImageFiles(vec![path.clone()]).content_hash());
+    if let Some(_cb) = OpenedClipboard::open() {
+        unsafe {
+            EmptyClipboard();
+        }
+        if set_file_drop_open(&path) {
+            return Ok(());
+        }
+    }
+    Err("无法将 TXT 文件放入剪贴板".into())
+}
+
 #[cfg(windows)]
 fn add_file_drop(path: &Path) {
+    let _ = set_file_drop(path);
+}
+
+#[cfg(windows)]
+fn set_file_drop(path: &Path) -> bool {
+    let Some(_cb) = OpenedClipboard::open() else {
+        return false;
+    };
+    set_file_drop_open(path)
+}
+
+#[cfg(windows)]
+fn set_file_drop_open(path: &Path) -> bool {
     // DROPFILES: offset of the file list, drop point, non-client flag, wide-character flag.
     let mut data = Vec::with_capacity(20 + path.as_os_str().len() * 2 + 4);
     for field in [20u32, 0, 0, 0, 1] {
@@ -821,23 +849,23 @@ fn add_file_drop(path: &Path) {
     for unit in path.as_os_str().encode_wide().chain([0, 0]) {
         data.extend_from_slice(&unit.to_le_bytes());
     }
-    let Some(_cb) = OpenedClipboard::open() else {
-        return;
-    };
     unsafe {
         let handle = GlobalAlloc(GMEM_MOVEABLE, data.len());
         if handle.is_null() {
-            return;
+            return false;
         }
         let ptr = GlobalLock(handle) as *mut u8;
         if ptr.is_null() {
             GlobalFree(handle);
-            return;
+            return false;
         }
         std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
         GlobalUnlock(handle);
         if SetClipboardData(CF_HDROP, handle).is_null() {
             GlobalFree(handle);
+            false
+        } else {
+            true
         }
     }
 }

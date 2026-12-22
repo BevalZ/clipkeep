@@ -31,6 +31,7 @@ mockIPC(async (cmd, args = {}) => {
     await emit('clips-changed');
     return count;
   }
+  if (cmd === 'paste_text_file') return;
   if (cmd === 'preview_template') return {text:'您好，申请已于 2026-12-22 受理。', cursorMoves:0, masked:false};
   if (cmd === 'get_note') return qa.details?.[args.id]?.note ?? null;
   if (cmd === 'set_details') {
@@ -232,6 +233,10 @@ with sync_playwright() as playwright:
     page.get_by_role('dialog').get_by_text('保存', exact=True).click()
     expect(rows.nth(3)).to_contain_text('发票')
     assert calls('set_details')[-1] == {'id': 4, 'note': '发票 #报销', 'template': False}
+    rows.first.click(button='right')
+    page.get_by_text('粘贴为 TXT 文件', exact=True).click()
+    page.wait_for_function("qa.calls.some(c => c.cmd === 'paste_text_file')")
+    assert calls('paste_text_file') == [{'id': 1}]
     rows.nth(2).click(button='right')
     page.get_by_text('粘贴并删除', exact=True).click()
     assert calls('paste_clip')[-1] == {'id': 3, 'remove': True}

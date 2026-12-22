@@ -1,3 +1,14 @@
+## 拾贴 ClipFerry v0.11.0（Windows x64）
+
+- **粘贴为 TXT 文件**　在 Windows 右键一条文本记录，选择「粘贴为 TXT 文件」，即可粘贴到当前应用的文件上传位置。TXT 保存在本机临时文件缓存，最多保留 24 小时。
+- **合并多个文本**　多选至少两条纯文本后，可按选择顺序用换行、空格、逗号或自定义分隔符合并复制。批量菜单也可将所选文本导出为 TXT 文件。
+
+Windows 安装版支持应用内升级，便携版请退出后替换程序文件。校验值见 `SHA256SUMS`。Android 用户可继续使用 [v0.6.3](https://github.com/BevalZ/clipkeep/releases/tag/v0.6.3)。
+
+[查看操作指南](https://github.com/BevalZ/clipkeep/blob/v0.11.0/README.md)
+
+---
+
 ## 拾贴 ClipFerry v0.10.0（Windows x64）
 
 本次完善备注与标签、文本模板和备份导入流程。数据库 schema 沿用 v0.9.0 的 schema 6，旧版 `.ckbak` 仍可导入。

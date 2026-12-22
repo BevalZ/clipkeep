@@ -1172,6 +1172,46 @@ async fn paste_clip(
 }
 
 #[tauri::command]
+async fn paste_text_file(app: AppHandle, id: i64) -> CmdResult<()> {
+    #[cfg(windows)]
+    {
+        let action = focus::claim()?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let result = (|| {
+                if !focus::current(action) {
+                    return Err(focus::CANCELLED.into());
+                }
+                let core = app.state::<Core>();
+                let (kind, text) = db::get(&*core.conn()?, id)
+                    .map_err(to_err)?
+                    .ok_or("条目不存在")?;
+                if kind != db::KIND_TEXT {
+                    return Err("只能将文本记录粘贴为 TXT 文件".into());
+                }
+                let name = format!(
+                    "clipferry_{}_{}.txt",
+                    chrono_stamp(),
+                    db::now_ms().rem_euclid(1000)
+                );
+                clipboard::write_file_drop(text.as_bytes(), &name)?;
+                db::touch(&*core.conn()?, id, !core.settings().keep_on_blur).map_err(to_err)?;
+                changed(&app);
+                return_to_input(&app, action, true, panel_pinned(&app), 0)
+            })();
+            focus::finish(action);
+            result
+        })
+        .await
+        .map_err(to_err)?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id);
+        Err("粘贴为文件目前仅支持 Windows".into())
+    }
+}
+
+#[tauri::command]
 async fn copy_clip(app: AppHandle, id: i64) -> CmdResult<()> {
     transfer_clip(app, id, false, None, false).await
 }
@@ -2852,6 +2892,7 @@ pub fn run() {
             get_clip_image_path,
             write_clipboard_text,
             merge_clips,
+            paste_text_file,
             update_clip_text,
             get_capture_paused,
             set_capture_pause,
