@@ -151,7 +151,10 @@ fn is_portable() -> bool {
         return true;
     }
     std::env::current_exe()
-        .map(|exe| !exe.with_file_name("uninstall.exe").exists())
+        .map(|exe| {
+            exe.with_file_name("portable.flag").is_file()
+                || !exe.with_file_name("uninstall.exe").exists()
+        })
         .unwrap_or(true)
 }
 

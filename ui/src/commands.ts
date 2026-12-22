@@ -83,6 +83,29 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     group: "type",
   },
   {
+    cmd: "/app:chrome",
+    insertText: "/app:",
+    aliases: ["/app"],
+    label: "来源应用",
+    description: "按程序名筛选，如 /app:chrome",
+    example: "/app:chrome /link",
+    icon: "folder-open",
+    group: "type",
+    template: true,
+  },
+  {
+    cmd: "/freq", aliases: [], label: "常用", description: "使用次数从多到少",
+    example: "/freq /link", icon: "star", group: "type",
+  },
+  {
+    cmd: "/old", aliases: [], label: "最早", description: "最早更新的记录在前",
+    example: "/old", icon: "calendar", group: "type",
+  },
+  {
+    cmd: "/large", aliases: [], label: "最大", description: "按大小从大到小排列",
+    example: "/large /img", icon: "file-text", group: "type",
+  },
+  {
     cmd: "/size>1mb",
     aliases: ["/size"],
     label: "大小",
@@ -339,6 +362,9 @@ function recognizeToken(token: string): { canonical: string; label: string; icon
   const body = token.slice(1);
   if (body.includes("/")) return null;
   const lower = token.toLowerCase();
+  if (lower.startsWith("/app:") && lower.length > 5) {
+    return { canonical: lower, label: "来源 " + token.slice(5), icon: "folder-open" };
+  }
   const size = /^\/size([<>])(\d+)([kmg]i?b|b)?$/.exec(lower);
   if (size) {
     const unit = size[3]?.[0] ?? "b";
@@ -355,6 +381,10 @@ function recognizeToken(token: string): { canonical: string; label: string; icon
     return { canonical: lower, label: dateLabel, icon: "calendar" };
   }
   return null;
+}
+
+function hasFilter(active: ActiveFilterToken[]) {
+  return active.some((token) => !["/freq", "/old", "/large"].includes(token.canonical));
 }
 
 export function parseSearchState(query: string): SearchState {
@@ -443,7 +473,7 @@ export function parseSearchState(query: string): SearchState {
     }
   }
 
-  const clean = Boolean(cleanToken && active.length > 0);
+  const clean = Boolean(cleanToken && hasFilter(active));
   return { active, pending, keyword, escaped: false, clean, cleanToken: clean ? cleanToken : null };
 }
 
@@ -452,7 +482,7 @@ export function filterSuggestions(state: SearchState): SlashCommand[] {
   const needle = state.pending.text.toLowerCase();
   const activeSet = new Set(state.active.map((t) => t.canonical));
   const pool = SLASH_COMMANDS.filter((item) => item.template || !activeSet.has(item.cmd));
-  if (state.active.length > 0 && !state.clean) {
+  if (hasFilter(state.active) && !state.clean) {
     pool.push(CLEAN_COMMAND);
   }
   if (needle === "/") return pool;

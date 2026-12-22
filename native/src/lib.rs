@@ -37,9 +37,7 @@ use std::collections::HashMap;
 use std::io::{self, BufWriter, Write};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-#[cfg(any(windows, test))]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 #[cfg(windows)]
 use std::process::Output;
@@ -91,6 +89,8 @@ struct Core {
     settings_file: SettingsFile,
     position_dirty: AtomicBool,
     data_dir: PathBuf,
+    portable_data: bool,
+    next_expiry_check: AtomicI64,
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -109,14 +109,38 @@ impl Core {
     }
 
     fn max_bytes(&self) -> i64 {
-        self.settings().max_storage_bytes()
+        self.settings
+            .read()
+            .map(|s| s.max_storage_bytes())
+            .unwrap_or_default()
+    }
+
+    // Called under the DB lock at startup, on saves and when the policy changes.
+    fn expire_history(&self, conn: &Connection) -> CmdResult<Vec<String>> {
+        let now = db::now_ms();
+        if now < self.next_expiry_check.load(Ordering::Relaxed) {
+            return Ok(Vec::new());
+        }
+        let days = self.settings.read().map_err(to_err)?.retention_days;
+        let day = 86_400_000;
+        let files = if days > 0 {
+            db::expire(conn, now - i64::from(days) * day).map_err(to_err)?
+        } else {
+            Vec::new()
+        };
+        self.next_expiry_check.store(now + day, Ordering::Relaxed);
+        Ok(files)
     }
 
     /// Inserts under the lock and deletes any trimmed image files while still holding it, so a
     /// concurrent save of the same image can't re-add a row pointing at a file we then remove.
     fn upsert(&self, clip: NewClip) -> CmdResult<()> {
         let conn = self.conn()?;
-        let trimmed = db::upsert(&conn, &clip, self.max_bytes()).map_err(to_err)?;
+        let mut trimmed = db::upsert(&conn, &clip, self.max_bytes()).map_err(to_err)?;
+        match self.expire_history(&conn) {
+            Ok(files) => trimmed.extend(files),
+            Err(error) => eprintln!("清理过期记录失败：{error}"),
+        }
         for file in &trimmed {
             if !db::is_file_referenced(&conn, file).unwrap_or(true) {
                 self.images.remove(file);
@@ -125,7 +149,7 @@ impl Core {
         Ok(())
     }
 
-    fn save_text(&self, text: &str, source: Option<&str>) -> CmdResult<()> {
+    fn save_text(&self, text: &str, source: Option<&str>, app_name: Option<&str>) -> CmdResult<()> {
         let hash = db::text_hash(text);
         self.upsert(NewClip {
             kind: db::KIND_TEXT,
@@ -135,10 +159,16 @@ impl Core {
             height: None,
             size: text.len() as i64,
             source,
+            app_name,
         })
     }
 
-    fn save_image(&self, saved: &images::Saved, source: Option<&str>) -> CmdResult<()> {
+    fn save_image(
+        &self,
+        saved: &images::Saved,
+        source: Option<&str>,
+        app_name: Option<&str>,
+    ) -> CmdResult<()> {
         self.upsert(NewClip {
             kind: db::KIND_IMAGE,
             content: &saved.file,
@@ -147,6 +177,7 @@ impl Core {
             height: Some(saved.height),
             size: saved.bytes as i64,
             source,
+            app_name,
         })
     }
 
@@ -195,7 +226,7 @@ fn changed(app: &AppHandle) {
 }
 
 // One waiting capture bounds raw-image memory; saving remains ordered and separate from reads.
-fn start_capture_worker(app: AppHandle) -> std::sync::mpsc::SyncSender<Captured> {
+fn start_capture_worker(app: AppHandle) -> std::sync::mpsc::SyncSender<clipboard::Capture> {
     let (queue, captures) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         for captured in captures {
@@ -205,15 +236,33 @@ fn start_capture_worker(app: AppHandle) -> std::sync::mpsc::SyncSender<Captured>
     queue
 }
 
-fn on_local_copy(app: &AppHandle, captured: Captured) {
+fn on_local_copy(app: &AppHandle, captured: clipboard::Capture) {
     if clipboard::capture_paused() {
         return;
     }
     let core = app.state::<Core>();
-    let result = match captured {
-        Captured::Text(text) => core
-            .save_text(&text, None)
-            .map(|()| core.lan.queue_local(app, db::text_hash(&text))),
+    let app_name = captured.app_name.as_deref();
+    let Ok(settings) = core.settings.read() else {
+        return;
+    };
+    if app_name.is_some_and(|name| settings.ignores_app(name)) {
+        return;
+    }
+    let ignore_sensitive = settings.ignore_sensitive;
+    let block_sync = settings.block_sensitive_sync;
+    drop(settings);
+    let result = match captured.content {
+        Captured::Text(text) => {
+            let sensitive = (ignore_sensitive || block_sync) && search::sensitive(&text);
+            if sensitive && ignore_sensitive {
+                return;
+            }
+            core.save_text(&text, None, app_name).map(|()| {
+                if !(sensitive && block_sync) {
+                    core.lan.queue_local(app, db::text_hash(&text));
+                }
+            })
+        }
         Captured::Image(img) => {
             let _work = match images::IMAGE_WORK.lock() {
                 Ok(guard) => guard,
@@ -225,7 +274,7 @@ fn on_local_copy(app: &AppHandle, captured: Captured) {
             let hash = images::hash(&img);
             core.images
                 .write(&img, &hash)
-                .and_then(|saved| core.save_image(&saved, None))
+                .and_then(|saved| core.save_image(&saved, None, app_name))
                 .map(|()| core.lan.queue_local(app, hash))
         }
         #[cfg(windows)]
@@ -247,7 +296,7 @@ fn on_local_copy(app: &AppHandle, captured: Captured) {
                     let source = path.file_name().map(|name| name.to_string_lossy());
                     core.images
                         .write(&img, &hash)
-                        .and_then(|saved| core.save_image(&saved, source.as_deref()))
+                        .and_then(|saved| core.save_image(&saved, source.as_deref(), app_name))
                         .map(|()| core.lan.queue_local(app, hash))
                 });
                 match result {
@@ -297,7 +346,14 @@ async fn list_clips(
             limit.unwrap_or(1000),
         )
         .map_err(to_err)?;
+        let mask = core.settings.read().map_err(to_err)?.mask_sensitive;
         for clip in &mut clips {
+            if mask && clip.kind == db::KIND_TEXT && search::sensitive(&clip.preview) {
+                clip.preview = "敏感内容 · 按空格查看".into();
+                clip.color = None;
+                clip.truncated = false;
+                clip.masked = true;
+            }
             if let Some(file) = &clip.file {
                 clip.thumb = core
                     .images
@@ -426,7 +482,7 @@ fn get_capture_paused() -> i64 {
 #[tauri::command]
 fn set_capture_pause(app: AppHandle, minutes: i32) -> CmdResult<()> {
     let deadline = match minutes {
-        -1 | 0 => i64::from(minutes),
+        -2..=0 => i64::from(minutes),
         5 | 15 | 30 | 60 => db::now_ms() + i64::from(minutes) * 60_000,
         _ => return Err("暂停时长无效".into()),
     };
@@ -500,6 +556,12 @@ fn send_stored_clip(core: &Core, id: i64, address: &str, manual: bool) -> CmdRes
         .map_err(to_err)?
         .ok_or("条目不存在")?;
     if kind == db::KIND_TEXT {
+        if !manual
+            && core.settings.read().map_err(to_err)?.block_sensitive_sync
+            && search::sensitive(&text)
+        {
+            return Ok(());
+        }
         peer.send_text(&text)?;
     } else {
         let png = core
@@ -519,6 +581,28 @@ fn send_stored_clip(core: &Core, id: i64, address: &str, manual: bool) -> CmdRes
         eprintln!("无法保存最近发送设备：{error}");
     }
     Ok(())
+}
+
+#[tauri::command]
+async fn batch_update(
+    app: AppHandle,
+    ids: Vec<i64>,
+    action: db::BatchAction,
+    group_id: Option<i64>,
+) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        let files =
+            db::batch_update(&*core.conn()?, &ids, action, group_id).map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => "记录或分组已变化，请重新选择".to_owned(),
+                _ => to_err(e),
+            })?;
+        core.drop_files(&files);
+        changed(&app);
+        Ok(())
+    })
+    .await
+    .map_err(to_err)?
 }
 
 #[tauri::command]
@@ -730,7 +814,6 @@ fn put_on_clipboard(
 
 /// File name offered for a pasted picture: the original name of a copied image file, otherwise
 /// the time of the paste, so consecutive pastes into an upload form don't clash.
-#[cfg(any(windows, test))]
 fn paste_file_name(source: Option<&str>) -> String {
     const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
     let stem = source
@@ -1194,6 +1277,7 @@ struct SettingsView {
     settings: Settings,
     hotkeys: Vec<HotkeyOption>,
     data_dir: String,
+    portable_data: bool,
 }
 
 #[derive(Serialize)]
@@ -1213,6 +1297,7 @@ fn get_settings(core: State<Core>) -> SettingsView {
             .map(|&(id, _, _, label)| HotkeyOption { id, label })
             .collect(),
         data_dir: core.data_dir.to_string_lossy().into_owned(),
+        portable_data: core.portable_data,
     }
 }
 
@@ -1239,10 +1324,27 @@ fn get_storage_usage(core: State<Core>) -> CmdResult<StorageUsageView> {
 }
 
 #[tauri::command]
-fn update_settings(app: AppHandle, core: State<Core>, patch: SettingsPatch) -> CmdResult<Settings> {
+async fn update_settings(app: AppHandle, patch: SettingsPatch) -> CmdResult<Settings> {
+    tauri::async_runtime::spawn_blocking(move || apply_settings(&app, patch))
+        .await
+        .map_err(to_err)?
+}
+
+fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> {
+    let core = app.state::<Core>();
     let mut current = core.settings.write().map_err(to_err)?;
     let old = current.clone();
     let new = patch.apply(&old);
+    if new.retention_days > 3650 {
+        return Err("保留时间上限为 3650 天".into());
+    }
+    if new
+        .ignored_apps
+        .iter()
+        .any(|name| name.trim().is_empty() || name.contains(['/', '\\']) || name.len() > 1024)
+    {
+        return Err("请填写应用程序文件名，例如 KeePass.exe".into());
+    }
     if win::hotkey_label(&new.hotkey).is_none() {
         return Err("未知的快捷键".into());
     }
@@ -1257,13 +1359,102 @@ fn update_settings(app: AppHandle, core: State<Core>, patch: SettingsPatch) -> C
     drop(current);
     clipboard::set_capture_images(new.capture_images);
 
+    let _ = app.emit("settings-changed", ());
+    if new.retention_days != old.retention_days {
+        let files = {
+            let conn = core.conn()?;
+            core.next_expiry_check.store(0, Ordering::Relaxed);
+            core.expire_history(&conn)?
+        };
+        core.drop_files(&files);
+        changed(app);
+    }
     if new.max_storage_mb != old.max_storage_mb {
         let files = db::enforce_storage(&*core.conn()?, new.max_storage_bytes()).map_err(to_err)?;
         core.drop_files(&files);
-        changed(&app);
+        changed(app);
     }
-    let _ = app.emit("settings-changed", ());
     Ok(new)
+}
+
+#[tauri::command]
+async fn save_selection(
+    app: AppHandle,
+    window: WebviewWindow,
+    ids: Vec<i64>,
+    image: bool,
+) -> CmdResult<bool> {
+    let core = app.state::<Core>();
+    let (name, extension) = if image {
+        let [id] = ids.as_slice() else {
+            return Err("请选择一张图片".into());
+        };
+        let source = db::source(&*core.conn()?, *id).map_err(to_err)?;
+        (paste_file_name(source.as_deref()), "png")
+    } else {
+        (format!("clipferry-{}.txt", chrono_stamp()), "txt")
+    };
+    let Some(destination) = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter(extension, &[extension])
+        .set_file_name(&name)
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let mut path = destination.into_path().map_err(to_err)?;
+    if path.extension().is_none() {
+        path.set_extension(extension);
+        if path.exists() {
+            return Err("文件已存在，请选择其他名称".into());
+        }
+    }
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+    {
+        return Err(format!("请选择 .{extension} 文件"));
+    }
+    let parent = path
+        .parent()
+        .ok_or("保存目录无效")?
+        .canonicalize()
+        .map_err(to_err)?;
+    if parent.starts_with(core.data_dir.canonicalize().map_err(to_err)?) {
+        return Err("请保存到拾贴数据目录之外".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        if image {
+            let (kind, file) = db::get(&*core.conn()?, ids[0])
+                .map_err(to_err)?
+                .ok_or("图片已移除")?;
+            if kind != db::KIND_IMAGE {
+                return Err("请选择图片".into());
+            }
+            let original = core
+                .images
+                .original_file_path(&file)
+                .ok_or("原图文件不存在")?;
+            let mut input = std::fs::File::open(original).map_err(to_err)?;
+            atomic_file::save_stream(&path, |output| io::copy(&mut input, output).map(|_| ()))
+                .map_err(to_err)?;
+        } else {
+            atomic_file::save_stream(&path, |output| {
+                let mut writer = BufWriter::new(output);
+                let conn = core.conn().map_err(io::Error::other)?;
+                db::write_texts(&conn, &ids, "\n", &mut writer, usize::MAX)
+                    .map_err(io::Error::other)?;
+                writer.flush()
+            })
+            .map_err(to_err)?;
+        }
+        Ok(true)
+    })
+    .await
+    .map_err(to_err)?
 }
 
 #[tauri::command]
@@ -2141,6 +2332,29 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn storage_paths(exe: &Path, local: &Path) -> (PathBuf, PathBuf) {
+    if exe.with_file_name("portable.flag").is_file() {
+        // Pairings and automatic sends are machine-local, even when history travels.
+        (exe.with_file_name("data"), local.join("portable-lan"))
+    } else {
+        (local.to_owned(), local.to_owned())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn portable_flag_separates_history_and_pairings() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("clipkeep.exe");
+    let local = dir.path().join("appdata");
+    assert_eq!(storage_paths(&exe, &local), (local.clone(), local.clone()));
+    std::fs::write(dir.path().join("portable.flag"), []).unwrap();
+    assert_eq!(
+        storage_paths(&exe, &local),
+        (dir.path().join("data"), local.join("portable-lan"))
+    );
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -2161,8 +2375,19 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
 
-            let data_dir = app.path().app_data_dir()?;
+            let local = app.path().app_data_dir()?;
+            let (data_dir, lan_dir) = storage_paths(&std::env::current_exe()?, &local);
+            let portable_data = data_dir != local;
             std::fs::create_dir_all(&data_dir)?;
+            std::fs::create_dir_all(&lan_dir)?;
+            if portable_data {
+                if images::is_reparse_point(&data_dir) {
+                    return Err("便携数据目录不能是符号链接或重解析点".into());
+                }
+                for folder in ["images", "thumbs"] {
+                    app.asset_protocol_scope().allow_directory(data_dir.join(folder), true)?;
+                }
+            }
             let settings_file = SettingsFile::new(&data_dir);
             #[cfg(windows)]
             win::start_hotkey_diagnostics(&data_dir);
@@ -2179,7 +2404,7 @@ pub fn run() {
             clipboard::set_capture_images(settings.capture_images);
 
             #[cfg(windows)]
-            if !cfg!(debug_assertions) && handle.autolaunch().is_enabled().unwrap_or(false) {
+            if !portable_data && !cfg!(debug_assertions) && handle.autolaunch().is_enabled().unwrap_or(false) {
                 if let Err(e) = create_autostart_task() {
                     eprintln!("migrating autostart to elevated task failed: {e}");
                 } else if let Err(e) = handle.autolaunch().disable() {
@@ -2198,12 +2423,22 @@ pub fn run() {
             let core = Core {
                 db: Mutex::new(db),
                 images,
-                lan: lan::LanService::new(&data_dir),
+                lan: lan::LanService::new(&lan_dir),
+                portable_data,
+                next_expiry_check: AtomicI64::new(0),
                 settings: RwLock::new(settings.clone()),
                 settings_file,
                 position_dirty: AtomicBool::new(false),
                 data_dir,
             };
+            let expired = {
+                let conn = core.conn().map_err(io::Error::other)?;
+                core.expire_history(&conn)
+            };
+            match expired {
+                Ok(files) => core.drop_files(&files),
+                Err(error) => eprintln!("清理过期记录失败：{error}"),
+            }
             app.manage(core);
             if let Some(archive) = recovered {
                 handle.dialog().message(format!(
@@ -2213,7 +2448,7 @@ pub fn run() {
             handle.state::<Core>().lan.restore(&handle);
             #[cfg(windows)]
             {
-                if !cfg!(debug_assertions) {
+                if !portable_data && !cfg!(debug_assertions) {
                     std::thread::spawn(upgrade_autostart_task);
                     if let Ok(exe) = std::env::current_exe() {
                         let marker = exe.with_file_name(AUTOSTART_MARKER);
@@ -2244,8 +2479,16 @@ pub fn run() {
 
 
             let captures = start_capture_worker(handle.clone());
-            clipboard::start_monitor(move |captured| {
-                if captures.send(captured).is_err() { eprintln!("capture worker stopped"); }
+            let filter_handle = handle.clone();
+            let capture_handle = handle.clone();
+            clipboard::start_monitor(move |name| {
+                filter_handle.state::<Core>().settings.read().map_or(true, |s| s.ignores_app(name))
+            }, move |captured| {
+                if let Some(captured) = captured {
+                    if captures.send(captured).is_err() { eprintln!("capture worker stopped"); }
+                } else {
+                    let _ = capture_handle.emit("capture-paused-changed", clipboard::pause_until());
+                }
             });
 
             #[cfg(windows)]
@@ -2323,6 +2566,8 @@ pub fn run() {
             rotate_lan_code,
             copy_lan_code,
             send_clip_to_peer,
+            batch_update,
+            save_selection,
             toggle_favorite,
             toggle_pinned,
             move_clip,

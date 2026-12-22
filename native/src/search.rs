@@ -55,12 +55,23 @@ pub struct DateRange {
     pub end: Option<DateBound>,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Recent,
+    Frequent,
+    Oldest,
+    Largest,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ParsedQuery<'a> {
     pub kind: Option<KindFilter>,
     /// True when mutually exclusive kind filters are combined (e.g. `/img /text` or `/img /link`).
     pub impossible: bool,
     pub pinned_only: bool,
+    pub app: Option<&'a str>,
+    pub sort: Sort,
     pub favorite_only: bool,
     pub larger_than: Option<i64>,
     pub smaller_than: Option<i64>,
@@ -75,6 +86,7 @@ impl ParsedQuery<'_> {
     pub fn has_filter(&self) -> bool {
         self.kind.is_some()
             || self.pinned_only
+            || self.app.is_some()
             || self.favorite_only
             || self.larger_than.is_some()
             || self.smaller_than.is_some()
@@ -104,6 +116,8 @@ enum Command {
     Kind(KindFilter),
     Pinned,
     Favorite,
+    App,
+    Order(Sort),
     LargerThan(i64),
     SmallerThan(i64),
     Clean,
@@ -161,6 +175,17 @@ pub fn parse_query(raw: &str) -> ParsedQuery<'_> {
         };
         match cmd {
             Command::Kind(kind) => parsed.set_kind(kind),
+            Command::App => {
+                let name = &token[5..];
+                if parsed
+                    .app
+                    .is_some_and(|previous| !previous.eq_ignore_ascii_case(name))
+                {
+                    parsed.impossible = true;
+                }
+                parsed.app = Some(name);
+            }
+            Command::Order(order) => parsed.sort = order,
             Command::Pinned => parsed.pinned_only = true,
             Command::Favorite => parsed.favorite_only = true,
             Command::LargerThan(bytes) => parsed.larger_than = parsed.larger_than.max(Some(bytes)),
@@ -208,6 +233,10 @@ fn parse_command_token(token: &str) -> Option<Command> {
     match lower.as_str() {
         "img" | "image" => Some(Command::Kind(KindFilter::Image)),
         "text" | "txt" => Some(Command::Kind(KindFilter::Text)),
+        "freq" => Some(Command::Order(Sort::Frequent)),
+        "old" => Some(Command::Order(Sort::Oldest)),
+        "large" => Some(Command::Order(Sort::Largest)),
+        _ if lower.starts_with("app:") && lower.len() > 4 => Some(Command::App),
         "pin" => Some(Command::Pinned),
         "fav" | "star" => Some(Command::Favorite),
         "clean" => Some(Command::Clean),
@@ -491,6 +520,27 @@ fn is_jwt_at(bytes: &[u8], start: usize) -> bool {
 
 fn starts_with_ignore_ascii_case(bytes: &[u8], prefix: &[u8]) -> bool {
     bytes.len() >= prefix.len() && bytes[..prefix.len()].eq_ignore_ascii_case(prefix)
+}
+
+/// Heuristics for list previews and optional local capture restrictions.
+pub fn sensitive(text: &str) -> bool {
+    let text = text.trim();
+    if matches_key(text) || text.contains("验证码") || text.contains("动态密码") {
+        return true;
+    }
+    if (4..=8).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+    let mut digits = 0;
+    for byte in text.bytes().chain([0]) {
+        match byte {
+            b'0'..=b'9' => digits += 1,
+            b' ' | b'-' => continue,
+            _ if digits == 11 || (13..=19).contains(&digits) => return true,
+            _ => digits = 0,
+        }
+    }
+    false
 }
 
 fn matches_key(text: &str) -> bool {

@@ -622,6 +622,7 @@ mod tests {
                     height: Some(saved.height),
                     size: saved.bytes as i64,
                     source: None,
+                    app_name: None,
                 },
                 0,
             )

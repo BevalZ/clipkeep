@@ -15,7 +15,7 @@ export function useCapturePause() {
     ++revision;
     window.clearTimeout(timer);
     const remaining = deadline - Date.now();
-    paused.value = remaining > 0 || deadline === -1 ? deadline : 0;
+    paused.value = remaining > 0 || deadline === -1 || deadline === -2 ? deadline : 0;
     if (remaining > 0) timer = window.setTimeout(() => showPause(deadline), remaining);
   }
   onUnmounted(() => showPause(0));

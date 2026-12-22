@@ -8,7 +8,23 @@ function uniqueLines(text: string) {
   return Array.from(seen).join(newline) + (/[\r\n]$/.test(text) ? newline : "");
 }
 
+// Keep the original encoding, repeated business parameters, fragments and surrounding text.
+function stripTracking(text: string) {
+  return text.replace(/\bhttps?:\/\/[^\s<>"'`，。；！？、）》」』】]+/gi, (match) => {
+    const query = match.indexOf("?");
+    const hash = match.indexOf("#");
+    if (query < 0 || (hash >= 0 && hash < query)) return match;
+    let end = hash < 0 ? match.length : hash;
+    while (hash < 0 && end > query + 1 && ".,;:!?：)]}".includes(match[end - 1])) end--;
+    const params = match.slice(query + 1, end).split("&");
+    const kept = params.filter((part) => !/^(?:utm_[\w-]+|gclid|fbclid|msclkid|dclid|ttclid|mc_cid|mc_eid)(?:=|$)/i.test(part));
+    if (kept.length === params.length) return match;
+    return match.slice(0, query) + (kept.length ? "?" + kept.join("&") : "") + match.slice(end);
+  });
+}
+
 export const textActions = {
+  清除链接追踪参数: stripTracking,
   去首尾空白: (s: string) => s.trim(),
   合为一行: (s: string) => s.trim().replace(/\s+/g, (space) => /[\r\n]/.test(space) ? " " : space),
   去全部空白: (s: string) => s.replace(/\s+/g, ""),

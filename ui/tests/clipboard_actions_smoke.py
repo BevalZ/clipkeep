@@ -9,21 +9,31 @@ mockWindows('main');
 window.qa = {calls: [], emit, text: '甲\r\n乙\r\n甲', peers: [
   {address:'a', name:'手机'}, {address:'b', name:'电脑'}
 ]};
+qa.settings = {theme:'light', hotkeyEnabled:true, hotkey:'v', ignoredApps:[], retentionDays:0};
 mockIPC(async (cmd, args = {}) => {
   qa.calls.push({cmd, args});
   if (cmd === 'plugin:window|is_visible') return true;
   if (cmd === 'list_groups') return [];
   if (cmd === 'list_clips') return ['甲', '乙', '丙', '图片'].map((preview, i) => ({
-    preview, id:i+1, kind:i === 3 ? 'image' : 'text', size:2048, updatedAt:Date.now()
-  }));
-  if (cmd === 'get_settings') return {settings:{theme:'light', hotkeyEnabled:true, hotkey:'v'},
+    preview, id:i+1, kind:i === 3 ? 'image' : 'text', size:2048, updatedAt:Date.now(),
+    appName:'chrome.exe', useCount:7, masked:qa.settings.maskSensitive && i === 0
+  })).filter(row => !qa.deleted?.includes(row.id));
+  if (cmd === 'batch_update' && args.action === 'delete') {
+    qa.deleted = args.ids;
+    await emit('clips-changed');
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  if (cmd === 'save_selection') return true;
+  if (cmd === 'get_settings') return {settings:structuredClone(qa.settings),
     hotkeys:[{id:'v',label:'Win+V'}]};
+  if (cmd === 'update_settings') return structuredClone(Object.assign(qa.settings, args.patch));
   if (cmd === 'get_update_state') return {kind:'idle'};
   if (cmd === 'get_capture_paused') return 0;
   if (cmd === 'set_capture_pause') return emit('capture-paused-changed', args.minutes > 0 ? Date.now()+500 : args.minutes);
   if (cmd === 'get_clip_text') return qa.text;
   if (cmd === 'paste_clip' && qa.hold) return new Promise((resolve,reject) => {qa.reject = reject;});
-  if (cmd === 'get_lan_state') return {peers:qa.peers, lastSent:qa.lastSent};
+  if (cmd === 'get_lan_state') return {peers:qa.peers, lastSent:qa.lastSent, localCodes:[]};
+  if (cmd === 'send_clip_to_peer' && args.id === qa.failId) throw '设备离线';
   if (cmd === 'preview_clean_clips') return {count:1,imageCount:0,totalBytes:2048,protectedCount:0};
   return false;
 }, {shouldMockEvents:true});
@@ -108,6 +118,74 @@ with sync_playwright() as playwright:
     search.fill('/size>2mb clean')
     page.keyboard.press('Control+Enter')
     assert not calls('clean_clips')
+    search.fill('/freq clean')
+    expect(page.locator('.clean-banner')).to_have_count(0)
+    search.fill('/app:chrome /freq ')
+    expect(rows.first).to_contain_text('7 次')
+    expect(rows.first).to_contain_text('chrome.exe')
+    search.fill('')
+
+    page.evaluate('qa.text = "链接 https://a.test/?x=%20&UTM_source=a&x=2#p，https://b.test/?fbclid=z。"')
+    rows.first.click(button='right')
+    page.get_by_text('智能粘贴', exact=True).click()
+    page.get_by_text('清除链接追踪参数', exact=True).click()
+    assert calls('paste_clip')[-1]['replacement'] == '链接 https://a.test/?x=%20&x=2#p，https://b.test/。'
+    page.get_by_title('暂停记录', exact=True).click()
+    page.get_by_text('忽略下一次复制', exact=True).click()
+    expect(page.locator('.pause-banner')).to_contain_text('下一次复制')
+    assert calls('set_capture_pause')[-1] == {'minutes': -2}
+    page.evaluate('qa.emit("capture-paused-changed", 0)')
+    expect(page.locator('.pause-banner')).to_have_count(0)
+
+    rows.nth(3).click(button='right')
+    page.get_by_text('另存为 PNG', exact=True).click()
+    assert calls('save_selection')[-1] == {'ids': [4], 'image': True}
+
+    def batch_action(label):
+        batch.get_by_text('批量操作').click()
+        page.locator('.batch-menu').get_by_text(label, exact=True).click()
+
+    rows.nth(3).click(modifiers=['Control'])
+    batch_action('反选已加载记录')
+    expect(batch).to_contain_text('已选 3')
+    batch_action('导出为 TXT')
+    assert calls('save_selection')[-1] == {'ids': [1, 2, 3], 'image': False}
+    page.evaluate('qa.failId = 2')
+    batch_action('发送到设备')
+    phone = page.locator('.send-menu').get_by_text('手机', exact=True)
+    phone.click()
+    expect(page.get_by_role('alert')).to_contain_text('已发送 1 条')
+    expect(batch).to_contain_text('已选 2')
+    page.evaluate('qa.failId = null')
+    phone.click()
+    expect(batch).to_have_count(0)
+    assert [p['id'] for p in calls('send_clip_to_peer')[-4:]] == [1, 2, 2, 3]
+
+    rows.first.click(modifiers=['Control'])
+    page.keyboard.press('Control+a')
+    expect(batch).to_contain_text('已选 4')
+    batch_action('全部收藏')
+    assert calls('batch_update')[-1] == {'ids': [1, 2, 3, 4], 'action': 'favorite', 'groupId': None}
+    rows.nth(1).click(modifiers=['Control'])
+    rows.nth(2).click()
+    batch_action('批量删除')
+    assert len(calls('batch_update')) == 1
+    page.locator('.batch-menu').get_by_text('确认删除').click()
+    expect(page.get_by_role('status')).to_contain_text('已删除 2 条记录')
+    expect(rows).to_have_count(2)
+
+    page.get_by_title('设置', exact=True).click()
+    page.get_by_label('应用程序文件名').fill(r'C:\Apps\KeePass.exe')
+    page.locator('form').get_by_text('添加', exact=True).click()
+    expect(page.get_by_text('KeePass.exe', exact=True)).to_be_visible()
+    page.get_by_text('30', exact=True).click()
+    assert len(calls('update_settings')) == 1
+    page.get_by_text('保存并永久删除 30 天前的普通历史').click()
+    page.get_by_text('遮罩敏感内容', exact=True).click()
+    page.keyboard.press('Escape')
+    expect(page.locator('.item .masked')).to_have_count(1)
+    assert [c['patch'] for c in calls('update_settings')] == [
+        {'ignoredApps': ['KeePass.exe']}, {'retentionDays': 30}, {'maskSensitive': True}]
     assert not errors, errors
     browser.close()
-    print('PASS: merge, sequence retry, smart paste, timed pause, quick send, size preview')
+    print('PASS: clipboard actions, privacy, retention, export, batch management and send retry')

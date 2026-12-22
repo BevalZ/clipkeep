@@ -25,6 +25,11 @@ pub struct Settings {
     pub window_y: Option<i32>,
     /// Auto-trim loose history over this many MB (0 = unlimited). Favorites/pinned/grouped excluded.
     pub max_storage_mb: u64,
+    pub retention_days: u16,
+    pub ignored_apps: Vec<String>,
+    pub mask_sensitive: bool,
+    pub ignore_sensitive: bool,
+    pub block_sensitive_sync: bool,
     pub theme: Theme,
     pub check_update_on_start: bool,
     pub paste_image_as_file: bool,
@@ -41,6 +46,11 @@ pub struct SettingsPatch {
     remember_position: Option<bool>,
     keep_on_blur: Option<bool>,
     max_storage_mb: Option<u64>,
+    retention_days: Option<u16>,
+    ignored_apps: Option<Vec<String>>,
+    mask_sensitive: Option<bool>,
+    ignore_sensitive: Option<bool>,
+    block_sensitive_sync: Option<bool>,
     theme: Option<Theme>,
     check_update_on_start: Option<bool>,
     paste_image_as_file: Option<bool>,
@@ -56,6 +66,15 @@ impl SettingsPatch {
             remember_position: self.remember_position.unwrap_or(current.remember_position),
             keep_on_blur: self.keep_on_blur.unwrap_or(current.keep_on_blur),
             max_storage_mb: self.max_storage_mb.unwrap_or(current.max_storage_mb),
+            retention_days: self.retention_days.unwrap_or(current.retention_days),
+            ignored_apps: self
+                .ignored_apps
+                .unwrap_or_else(|| current.ignored_apps.clone()),
+            mask_sensitive: self.mask_sensitive.unwrap_or(current.mask_sensitive),
+            ignore_sensitive: self.ignore_sensitive.unwrap_or(current.ignore_sensitive),
+            block_sensitive_sync: self
+                .block_sensitive_sync
+                .unwrap_or(current.block_sensitive_sync),
             theme: self.theme.unwrap_or(current.theme),
             check_update_on_start: self
                 .check_update_on_start
@@ -85,6 +104,11 @@ impl Default for Settings {
             window_x: None,
             window_y: None,
             max_storage_mb: 500,
+            retention_days: 0,
+            ignored_apps: Vec::new(),
+            mask_sensitive: false,
+            ignore_sensitive: false,
+            block_sensitive_sync: false,
             theme: Theme::System,
             check_update_on_start: true,
             paste_image_as_file: false,
@@ -94,6 +118,12 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn ignores_app(&self, name: &str) -> bool {
+        self.ignored_apps
+            .iter()
+            .any(|app| app.trim().eq_ignore_ascii_case(name))
+    }
+
     pub fn max_storage_bytes(&self) -> i64 {
         self.max_storage_mb
             .saturating_mul(1024 * 1024)
@@ -164,6 +194,21 @@ impl SettingsFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_settings_and_privacy_rules() {
+        let legacy = Settings::merge_tolerant(&serde_json::json!({"keepOnBlur": true})).0;
+        assert!(!legacy.ignore_sensitive && !legacy.mask_sensitive && !legacy.block_sensitive_sync);
+        assert_eq!(legacy.retention_days, 0);
+        let patch: SettingsPatch = serde_json::from_value(serde_json::json!({
+            "ignoredApps": ["KeePass.exe"], "retentionDays": 7, "blockSensitiveSync": true
+        }))
+        .unwrap();
+        let current = patch.apply(&legacy);
+        assert!(current.keep_on_blur && current.ignores_app("KEEPASS.EXE"));
+        assert!(!current.ignores_app("OtherKeePass.exe"));
+        assert!(current.block_sensitive_sync && current.retention_days == 7);
+    }
 
     #[test]
     fn independent_patches_preserve_other_changes_and_window_position() {

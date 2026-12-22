@@ -41,6 +41,7 @@ jobs:
           PY
           python ui/tests/focus_ipc_smoke.py
           python ui/tests/upstream_smoke.py
+          python ui/tests/clipboard_actions_smoke.py
 
   windows:
     runs-on: windows-latest

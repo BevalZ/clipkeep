@@ -13,6 +13,9 @@ export interface Clip {
   pinned: boolean;
   updatedAt: number;
   source: string | null;
+  appName: string | null;
+  useCount: number;
+  masked?: boolean;
   groupId: number | null;
   thumb: string | null;
   color: string | null;
@@ -33,6 +36,11 @@ export interface Settings {
   windowX: number | null;
   windowY: number | null;
   maxStorageMb: number;
+  retentionDays: number;
+  ignoredApps: string[];
+  maskSensitive: boolean;
+  ignoreSensitive: boolean;
+  blockSensitiveSync: boolean;
   theme: Theme;
   checkUpdateOnStart: boolean;
   pasteImageAsFile: boolean;
@@ -59,6 +67,7 @@ export interface SettingsView {
   settings: Settings;
   hotkeys: { id: string; label: string }[];
   dataDir: string;
+  portableData: boolean;
 }
 
 export interface StorageUsage {
@@ -81,6 +90,7 @@ export interface LanState {
   peers: LanPeer[];
 }
 
+export type BatchAction = "favorite" | "unfavorite" | "pin" | "unpin" | "move" | "delete";
 export type Scope = "all" | "fav" | "group";
 
 export type SettingsPatch = Partial<Omit<Settings, "windowX" | "windowY">>;
@@ -93,8 +103,11 @@ function updateSettings(patch: SettingsPatch): Promise<Settings> {
 }
 
 export const api = {
-  listClips: (scope: Scope, groupId: number | null, query: string, offset = 0, limit = 1000) =>
-    invoke<Clip[]>("list_clips", { scope, groupId, query, offset, limit }),
+  listClips: async (scope: Scope, groupId: number | null, query: string, offset = 0, limit = 1000) => {
+    // A privacy change may still be saving when the user returns to the panel.
+    await settingsWrites;
+    return invoke<Clip[]>("list_clips", { scope, groupId, query, offset, limit });
+  },
   previewCleanClips: (scope: Scope, groupId: number | null, query: string) =>
     invoke<CleanSummary>("preview_clean_clips", { scope, groupId, query }),
   cleanClips: (scope: Scope, groupId: number | null, query: string) =>
@@ -114,6 +127,9 @@ export const api = {
   rotateLanCode: () => invoke<LanState>("rotate_lan_code"),
   copyLanCode: (address: string) => invoke<void>("copy_lan_code", { address }),
   sendClipToPeer: (id: number, address: string) => invoke<void>("send_clip_to_peer", { id, address }),
+  batchUpdate: (ids: number[], action: BatchAction, groupId: number | null) =>
+    invoke<void>("batch_update", { ids, action, groupId }),
+  saveSelection: (ids: number[], image: boolean) => invoke<boolean>("save_selection", { ids, image }),
   toggleFavorite: (id: number) => invoke<boolean>("toggle_favorite", { id }),
   togglePinned: (id: number) => invoke<boolean>("toggle_pinned", { id }),
   moveClip: (id: number, groupId: number | null) => invoke<void>("move_clip", { id, groupId }),

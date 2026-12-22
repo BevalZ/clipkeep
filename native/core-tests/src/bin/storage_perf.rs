@@ -83,6 +83,7 @@ fn main() {
         height: None,
         size: text.len() as i64,
         source: None,
+        app_name: None,
     };
     measure("save_duplicate_with_quota", 50, || {
         db::upsert(&conn, &clip, 500 * 1024 * 1024).unwrap();

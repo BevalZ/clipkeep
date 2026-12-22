@@ -16,7 +16,7 @@ const error = ref("");
 // animating from their defaults each time the menu opens.
 const loaded = ref(false);
 const { version, state: update, newer } = useUpdate();
-const status = computed(() => paused.value ? "已暂停" : "记录中");
+const status = computed(() => paused.value === -2 ? "跳过下次" : paused.value ? "已暂停" : "记录中");
 
 const updateLabel = computed(() => {
   const s = update.value;

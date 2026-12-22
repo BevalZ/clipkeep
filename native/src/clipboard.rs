@@ -19,7 +19,8 @@ use windows_sys::Win32::Foundation::GlobalFree;
 #[cfg(windows)]
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW,
-    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 #[cfg(windows)]
 use windows_sys::Win32::System::Memory::{
@@ -53,7 +54,9 @@ const CF_DIBV5: u32 = 17;
 const MAX_IMAGE_FILE_DROP: u32 = 128;
 
 static CAPTURE_IMAGES: AtomicBool = AtomicBool::new(true);
-// Zero records normally, -1 pauses until resumed, positive values are epoch milliseconds.
+// Zero records normally, -1 pauses until resumed, -2 skips one external copy,
+// and positive values are epoch milliseconds.
+pub const SKIP_NEXT: i64 = -2;
 static PAUSE_UNTIL: AtomicI64 = AtomicI64::new(0);
 
 pub fn set_pause_until(deadline: i64) {
@@ -71,7 +74,7 @@ pub fn pause_until() -> i64 {
 }
 
 pub fn capture_paused() -> bool {
-    pause_until() != 0
+    !matches!(pause_until(), 0 | SKIP_NEXT)
 }
 
 /// Writeback echo suppression guard.
@@ -160,23 +163,115 @@ pub fn set_capture_images(enabled: bool) {
     CAPTURE_IMAGES.store(enabled, Ordering::Relaxed);
 }
 
-struct Handler<F: FnMut(Captured)> {
-    on_change: F,
+#[cfg(windows)]
+fn owner_name() -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            DataExchange::GetClipboardOwner,
+            Threading::{
+                OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+            },
+        },
+        UI::WindowsAndMessaging::GetWindowThreadProcessId,
+    };
+    unsafe {
+        let owner = GetClipboardOwner();
+        let mut pid = 0;
+        if owner.is_null() || GetWindowThreadProcessId(owner, &mut pid) == 0 {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut path = [0u16; 1024];
+        let mut length = path.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length);
+        CloseHandle(process);
+        if ok == 0 {
+            return None;
+        }
+        let name = path[..length as usize]
+            .rsplit(|c| *c == b'\\' as u16)
+            .next()?;
+        Some(String::from_utf16_lossy(name))
+    }
 }
 
-impl<F: FnMut(Captured)> ClipboardHandler for Handler<F> {
-    fn on_clipboard_change(&mut self) -> CallbackResult {
-        if capture_paused() || is_excluded() || too_large() {
-            return CallbackResult::Next;
+pub struct Capture {
+    pub content: Captured,
+    pub app_name: Option<String>,
+}
+
+struct Handler<'a, F> {
+    on_change: F,
+    ignored: &'a dyn Fn(&str) -> bool,
+    #[cfg(windows)]
+    last_sequence: Option<u32>,
+}
+
+fn consume_skip() -> bool {
+    PAUSE_UNTIL
+        .compare_exchange(SKIP_NEXT, 0, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+}
+
+impl<F> Handler<'_, F> {
+    fn read_allowed(&self) -> Option<Capture> {
+        if capture_paused() || is_excluded() {
+            return None;
         }
-        if let Some(captured) = read() {
+        #[cfg(windows)]
+        let app_name = owner_name();
+        #[cfg(not(windows))]
+        let app_name: Option<String> = None;
+        if app_name.as_deref().is_some_and(self.ignored) || too_large() {
+            return None;
+        }
+        Some(Capture {
+            content: read()?,
+            app_name,
+        })
+    }
+
+    #[cfg(windows)]
+    fn read_stable(&mut self) -> Option<Capture> {
+        // Delayed rendering can advance the sequence while reading. Retry once with
+        // fresh ownership and exclusion checks, then leave rapid updates to the next event.
+        for _ in 0..2 {
+            let sequence = unsafe { GetClipboardSequenceNumber() };
+            if sequence != 0 && self.last_sequence == Some(sequence) {
+                return None;
+            }
+            let captured = self.read_allowed();
+            if sequence == unsafe { GetClipboardSequenceNumber() } {
+                if captured.is_some() {
+                    self.last_sequence = Some(sequence);
+                }
+                return captured;
+            }
+        }
+        None
+    }
+}
+
+impl<F: FnMut(Option<Capture>)> ClipboardHandler for Handler<'_, F> {
+    fn on_clipboard_change(&mut self) -> CallbackResult {
+        #[cfg(windows)]
+        let captured = self.read_stable();
+        #[cfg(not(windows))]
+        let captured = self.read_allowed();
+        if let Some(captured) = captured {
             // Check if this is our own writeback echo
-            let content_hash = captured.content_hash();
+            let content_hash = captured.content.content_hash();
             if writeback_guard().should_skip(&content_hash) {
                 return CallbackResult::Next;
             }
-            if !capture_paused() {
-                (self.on_change)(captured);
+            if consume_skip() {
+                (self.on_change)(None);
+            } else if !capture_paused() {
+                (self.on_change)(Some(captured));
             }
         }
         CallbackResult::Next
@@ -189,9 +284,17 @@ impl<F: FnMut(Captured)> ClipboardHandler for Handler<F> {
 
 /// Runs for the life of the app; if the listener ever fails it is restarted rather than leaving
 /// the app silently not recording.
-pub fn start_monitor(on_change: impl FnMut(Captured) + Send + 'static) {
+pub fn start_monitor(
+    ignored: impl Fn(&str) -> bool + Send + 'static,
+    on_change: impl FnMut(Option<Capture>) + Send + 'static,
+) {
     thread::spawn(move || {
-        let mut handler = Handler { on_change };
+        let mut handler = Handler {
+            on_change,
+            ignored: &ignored,
+            #[cfg(windows)]
+            last_sequence: None,
+        };
         let mut backoff = Duration::from_millis(500);
         loop {
             match Master::new(&mut handler) {
@@ -208,7 +311,7 @@ pub fn start_monitor(on_change: impl FnMut(Captured) + Send + 'static) {
     });
 }
 
-impl<F: FnMut(Captured)> ClipboardHandler for &mut Handler<F> {
+impl<F: FnMut(Option<Capture>)> ClipboardHandler for &mut Handler<'_, F> {
     fn on_clipboard_change(&mut self) -> CallbackResult {
         (**self).on_clipboard_change()
     }
@@ -776,7 +879,10 @@ mod tests {
         assert!(!capture_paused());
         set_pause_until(-1);
         assert!(capture_paused());
-        set_pause_until(0);
+        set_pause_until(SKIP_NEXT);
+        assert!(!capture_paused());
+        assert!(consume_skip());
+        assert!(!consume_skip());
         assert!(!capture_paused());
     }
 

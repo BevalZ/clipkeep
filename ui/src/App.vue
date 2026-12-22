@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, applyTheme, loadUi, saveUi, type CleanSummary, type Clip, type Group, type LanPeer, type Scope } from "./api";
+import { api, applyTheme, loadUi, saveUi, type BatchAction, type CleanSummary, type Clip, type Group, type LanPeer, type Scope } from "./api";
 import {
   applySuggestion,
   filterSuggestions,
@@ -128,6 +128,7 @@ const sendTarget = ref("");
 const sendError = ref("");
 const sendLoadError = ref(false);
 const { paused, showPause, refreshPause } = useCapturePause();
+const batchMenu = reactive({ open: false, confirming: false, x: 0, y: 0 });
 const pauseMenu = reactive({ open: false, x: 0, y: 0 });
 const smartMenu = ref(false);
 const windows = navigator.userAgent.includes("Windows");
@@ -143,7 +144,8 @@ const canMerge = computed(() => {
   const ids = new Set(picked.value);
   return !clips.value.some((c) => ids.has(c.id) && c.kind === "image");
 });
-const showSize = computed(() => searchState.value.active.some((t) => t.canonical.startsWith("/size")));
+const showSize = computed(() => searchState.value.active.some((t) => t.canonical.startsWith("/size") || t.canonical === "/large"));
+const showFrequency = computed(() => searchState.value.active.some((t) => t.canonical === "/freq"));
 const notice = ref("");
 let noticeTimer: number | undefined;
 const previewClip = ref<Clip | null>(null);
@@ -197,6 +199,7 @@ const loadingMore = ref(false);
 let loadSeq = 0;
 let loading = false;
 let pendingReload: boolean | null = null;
+let updatingSelection: number[] | null = null;
 async function reload(keepScroll = false) {
   if (!windowShown.value || page.value !== "list" || sequencing.value) return;
   const seq = ++loadSeq;
@@ -233,7 +236,7 @@ async function reload(keepScroll = false) {
       hasMore.value = false;
       clips.value = rows;
     }
-    if (picked.value.length) {
+    if (picked.value.length && picked.value !== updatingSelection) {
       const loaded = new Set(clips.value.map((c) => c.id));
       if (picked.value.some((id) => !loaded.has(id))) {
         clearSelection();
@@ -419,6 +422,7 @@ function smartPaste(transform: (text: string) => string) {
 }
 
 function clearSelection() {
+  if (picked.value.length) closeMenus();
   if (sequencing.value) {
     sequenceIndex.value = -1;
     void api.setPasteSequence(false).then(() => reload(true)).catch(reportFocusError);
@@ -430,7 +434,7 @@ function clearSelection() {
 }
 
 function chooseClip(c: Clip, e: MouseEvent) {
-  if (transferBusy.value || sequencing.value) return;
+  if (transferBusy.value || sequencing.value || sendBusy.value) return;
   if (!picked.value.length && !e.ctrlKey && !e.metaKey && !e.shiftKey) return paste(c);
   if (searchState.value.clean) return;
   const ids = new Set(picked.value);
@@ -449,6 +453,54 @@ function chooseClip(c: Clip, e: MouseEvent) {
   if (!ids.size) return clearSelection();
   picked.value = [...ids];
   anchor ??= picked.value[picked.value.length - 1];
+}
+
+function openBatchMenu(e: MouseEvent) {
+  const open = !batchMenu.open;
+  closeMenus();
+  if (!open) return;
+  batchMenu.open = true;
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  placeMenu(batchMenu, r.right - 188, r.bottom + 4, ".batch-menu");
+}
+
+function selectLoaded(invert = false) {
+  closeMenus();
+  const exclude = new Set(invert ? picked.value : []);
+  picked.value = clips.value.filter((c) => !exclude.has(c.id)).map((c) => c.id);
+  anchor = picked.value[0];
+  if (!picked.value.length) clearSelection();
+}
+
+function applyBatch(action: BatchAction, groupId: number | null = null) {
+  const ids = picked.value;
+  if (!ids.length || sendBusy.value || sequencing.value) return;
+  if (action === "delete" && !batchMenu.confirming) {
+    batchMenu.confirming = true;
+    fitMenu(batchMenu, ".batch-menu");
+    return;
+  }
+  closeMenus();
+  void runTransfer(async () => {
+    updatingSelection = ids;
+    try {
+      await api.batchUpdate(ids, action, groupId);
+    } finally {
+      if (updatingSelection === ids) updatingSelection = null;
+    }
+    if (picked.value !== ids) return;
+    clearSelection();
+    flash(`已${action === "delete" ? "删除" : "更新"} ${ids.length} 条记录`);
+  });
+}
+
+function saveSelection(image?: Clip) {
+  closeMenus();
+  const ids = image ? [image.id] : picked.value;
+  void runTransfer(async (generation) => {
+    const saved = await api.saveSelection(ids, Boolean(image));
+    if (saved && generation === transferGeneration && windowShown.value) flash(image ? "已保存 PNG 原图" : "已导出文本");
+  });
 }
 
 function mergePicked() {
@@ -741,15 +793,14 @@ async function loadSendPeers(generation: number, quick = false) {
   }
 }
 
-function openSendMenu(c: Clip, e?: MouseEvent, quick = false) {
+function openSendMenu(c: Clip | null, e?: MouseEvent, quick = false) {
   if (sendBusy.value) return;
-  const generation = ++menuGeneration;
-  moveMenu.open = false;
-  clipMenu.open = false;
+  closeMenus();
+  const generation = menuGeneration;
   const target = (e?.currentTarget as HTMLElement | undefined) ?? searchEl.value;
   if (!target) return;
   const r = target.getBoundingClientRect();
-  sendMenu.clipId = c.id;
+  sendMenu.clipId = c?.id ?? 0;
   lanPeers.value = [];
   sendLoading.value = true;
   sendError.value = "";
@@ -765,21 +816,38 @@ function openSendMenu(c: Clip, e?: MouseEvent, quick = false) {
 async function sendTo(peer: LanPeer) {
   if (sendBusy.value || sendLoading.value) return;
   const generation = menuGeneration;
-  const id = sendMenu.clipId;
+  const ids = sendMenu.clipId ? [sendMenu.clipId] : picked.value;
+  if (!ids.length) return;
+  let sent = 0;
   sendBusy.value = true;
   sendTarget.value = peer.name;
   sendError.value = "";
   fitMenu(sendMenu, ".send-menu");
   try {
-    await api.sendClipToPeer(id, peer.address);
-    if (generation === menuGeneration) closeMenus();
-    if (windowShown.value && page.value === "list") flash(`已发送到 ${peer.name}`);
+    for (const id of ids) {
+      if (generation !== menuGeneration) return;
+      if (ids.length > 1) sendTarget.value = `${peer.name}（${sent + 1}/${ids.length}）`;
+      await api.sendClipToPeer(id, peer.address);
+      sent++;
+    }
+    if (generation === menuGeneration) {
+      closeMenus();
+      flash(`已发送到 ${peer.name}`);
+    }
   } catch (e) {
     if (generation === menuGeneration) {
-      sendError.value = `发送失败：${e}`;
+      sendError.value = sent ? `已发送 ${sent} 条，剩余条目发送失败：${e}` : `发送失败：${e}`;
       fitMenu(sendMenu, ".send-menu");
     } else if (windowShown.value && page.value === "list") flash(`发送失败：${e}`);
   } finally {
+    // Closing the menu stops after the current send. Keep just the unsent items for retry.
+    if (sent && ids === picked.value) {
+      if (sent === ids.length) clearSelection();
+      else {
+        picked.value = ids.slice(sent);
+        anchor = picked.value[0];
+      }
+    }
     sendBusy.value = false;
     sendTarget.value = "";
   }
@@ -925,19 +993,18 @@ async function onDrop(i: number) {
   await api.reorderGroups(arr.map((g) => g.id));
 }
 
-function openMoveMenu(c: Clip, e: MouseEvent) {
-  sendMenu.open = false;
-  clipMenu.open = false;
+function openMoveMenu(c: Clip | null, e: MouseEvent) {
+  closeMenus();
   moveFilter.value = "";
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
   moveMenu.open = true;
-  moveMenu.clipId = c.id;
+  moveMenu.clipId = c?.id ?? 0;
   placeMenu(moveMenu, r.right - 224, r.bottom + 4, ".move-menu");
   nextTick(() => (document.querySelector(".move-menu .menu-search input, .move-menu .menu-row:not(:disabled)") as HTMLElement | null)?.focus());
 }
 
 function dismissMenuBeforeItemClick(e: MouseEvent) {
-  if (!pauseMenu.open && !paletteOpen.value && !clipMenu.open && !moveMenu.open && !sendMenu.open && !groupMenu.open && !groupEditor.open && !groupPicker.open) return;
+  if (!batchMenu.open && !pauseMenu.open && !paletteOpen.value && !clipMenu.open && !moveMenu.open && !sendMenu.open && !groupMenu.open && !groupEditor.open && !groupPicker.open) return;
   e.preventDefault();
   e.stopImmediatePropagation();
   closeMenus();
@@ -945,6 +1012,8 @@ function dismissMenuBeforeItemClick(e: MouseEvent) {
 
 function closeMenus() {
   menuGeneration++;
+  batchMenu.open = false;
+  batchMenu.confirming = false;
   pauseMenu.open = false;
   smartMenu.value = false;
   lanPeers.value = [];
@@ -1041,6 +1110,7 @@ function menuAction(action: "select" | "copy" | "preview" | "open-url" | "favori
   else remove(c);
 }
 async function moveTo(groupId: number | null) {
+  if (!moveMenu.clipId) return applyBatch("move", groupId);
   await api.moveClip(moveMenu.clipId, groupId);
   moveMenu.open = false;
 }
@@ -1101,7 +1171,7 @@ function onKey(e: KeyboardEvent) {
     }
     return;
   }
-  if (sendMenu.open || pauseMenu.open) {
+  if (batchMenu.open || sendMenu.open || pauseMenu.open) {
     if (e.key === "Escape") {
       closeMenus();
       e.preventDefault();
@@ -1194,7 +1264,11 @@ function onKey(e: KeyboardEvent) {
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   if (picked.value.length) {
-    if (e.key === "Escape") {
+    const editingSeparator = e.target instanceof HTMLInputElement && e.target !== searchEl.value;
+    if (ctrl && key === "a" && !editingSeparator && !sequencing.value && !transferBusy.value && !sendBusy.value) {
+      selectLoaded();
+      e.preventDefault();
+    } else if (e.key === "Escape") {
       clearSelection();
       e.preventDefault();
     }
@@ -1337,6 +1411,7 @@ function itemHint(c: Clip, index: number) {
   return [
     `记录于 ${new Date(c.updatedAt).toLocaleString("zh-CN")}`,
     c.kind === "image" ? `${c.width}×${c.height}` : "",
+    c.appName ? `来源应用 ${c.appName}` : "",
     c.source ? `来自 ${c.source}` : "",
     index < 9 ? `Ctrl+${index + 1} 快速粘贴` : "",
     "Space 预览",
@@ -1351,14 +1426,16 @@ function openSettings(about = false) {
   ++loadSeq;
   pendingReload = null;
   window.clearTimeout(searchTimer);
+  restoreScroll = listEl.value?.scrollTop ?? scrollTop.value;
+  clips.value = [];
+  hasMore.value = false;
   page.value = "settings";
 }
 function backToList() {
   focusAbout.value = false;
   page.value = "list";
   nextTick(() => {
-    if (listEl.value) listEl.value.scrollTop = scrollTop.value;
-    void reload(true);
+    void reload();
     searchEl.value?.focus();
   });
 }
@@ -1534,10 +1611,12 @@ onUnmounted(() => {
 
       <div v-if="pauseMenu.open" class="menu menu-surface pause-menu" :style="{ left: pauseMenu.x + 'px', top: pauseMenu.y + 'px' }" @click.stop>
         <button v-if="paused" class="menu-row" @click="setPause(0)"><ClipIcon name="play" />恢复记录</button>
+        <button v-if="paused !== -2" class="menu-row" @click="setPause(-2)">忽略下一次复制</button>
         <button v-for="minutes in [5, 15, 30, 60]" :key="minutes" class="menu-row" @click="setPause(minutes)">暂停 {{ minutes }} 分钟</button>
         <button class="menu-row" @click="setPause(-1)">暂停至手动恢复</button>
       </div>
-      <button v-if="paused" class="pause-banner" @click="setPause(0)">
+      <button v-if="paused === -2" class="pause-banner" @click="setPause(0)"><ClipIcon name="pause" />将忽略下一次复制 · 点击取消</button>
+      <button v-else-if="paused" class="pause-banner" @click="setPause(0)">
         <ClipIcon name="play" /> 记录已暂停<span v-if="paused > 0">至 {{ new Date(paused).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }}</span> · 点击继续
       </button>
       <div v-if="picked.length" class="batch" role="group" aria-label="多选操作">
@@ -1547,8 +1626,9 @@ onUnmounted(() => {
         </template>
         <template v-else>
           <span>已选 {{ picked.length }}</span>
-          <button :disabled="picked.length < 2 || transferBusy" title="反转选择顺序" @click="picked = picked.slice().reverse()">反序</button>
-          <button v-if="windows" :disabled="picked.length < 2 || transferBusy" @click="pasteNext(true)">顺序粘贴</button>
+          <button :disabled="transferBusy || sendBusy" :aria-expanded="batchMenu.open" @click.stop="openBatchMenu">批量操作</button>
+          <button :disabled="picked.length < 2 || transferBusy || sendBusy" title="反转选择顺序" @click="picked = picked.slice().reverse()">反序</button>
+          <button v-if="windows" :disabled="picked.length < 2 || transferBusy || sendBusy" @click="pasteNext(true)">顺序粘贴</button>
         </template>
         <button class="icon-btn sm" title="取消多选 (Esc)" @click="clearSelection"><ClipIcon name="close" /></button>
         <div v-if="!sequencing && canMerge" class="merge">
@@ -1557,7 +1637,7 @@ onUnmounted(() => {
             <option value="">无分隔</option><option value="custom">自定义</option>
           </select>
           <input v-if="separator === 'custom'" v-model="customSeparator" maxlength="64" placeholder="分隔符" />
-          <button :disabled="transferBusy" @click="mergePicked">合并复制</button>
+          <button :disabled="transferBusy || sendBusy" @click="mergePicked">合并复制</button>
         </div>
       </div>
       <div v-if="searchState.clean && !paletteOpen" class="clean-banner" :class="{ empty: cleanSummary && cleanSummary.count === 0 }" role="region" aria-label="批量清理确认">
@@ -1608,6 +1688,7 @@ onUnmounted(() => {
               <span class="image-name" :title="c.source || '剪贴板图片'"><template v-if="activeKeyword"><template v-for="(seg, si) in splitHighlight(c.source || '剪贴板图片', activeKeyword)" :key="si"><mark v-if="seg.hit" class="hl">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></template><template v-else>{{ c.source || '剪贴板图片' }}</template></span>
               <span v-if="c.width && c.height" class="image-dimensions">{{ c.width }} × {{ c.height }}</span>
             </div>
+            <div v-else-if="c.masked" class="text masked"><ClipIcon name="eye" />{{ c.preview }}</div>
             <div v-else-if="c.color" class="hex-preview"><span class="hex-swatch"><span :style="{ background: c.color }"></span></span><code>{{ c.preview }}</code></div>
             <div v-else class="text"><template v-if="activeKeyword"><template v-for="(seg, si) in splitHighlight(c.preview, activeKeyword)" :key="si"><mark v-if="seg.hit" class="hl">{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></template><template v-else>{{ c.preview }}</template><span v-if="c.truncated" class="more">…</span></div>
             <div class="item-footer">
@@ -1615,9 +1696,11 @@ onUnmounted(() => {
                 <strong v-if="picked.includes(c.id)" class="pick-number">{{ picked.indexOf(c.id) + 1 }}</strong>
                 <span v-else-if="!picked.length && i < 9" class="shortcut-badge" aria-hidden="true">{{ i + 1 }}</span>
                 <span v-if="showSize">{{ formatBytes(c.size) }}</span>
+                <span v-if="showFrequency">{{ c.useCount }} 次</span>
                 <span class="meta-time">{{ timeAgo(c.updatedAt) }}</span>
                 <span class="meta-dot" aria-hidden="true">·</span>
-                <span class="meta-type"><ClipIcon :name="c.kind === 'image' ? 'image' : 'file-text'" class="tiny" />{{ c.kind === 'image' ? '图片' : '文本' }}</span>
+                <span v-if="c.appName" class="app-name" :title="c.appName">{{ c.appName }}</span>
+                <span v-else class="meta-type"><ClipIcon :name="c.kind === 'image' ? 'image' : 'file-text'" class="tiny" />{{ c.kind === 'image' ? '图片' : '文本' }}</span>
                 <span v-if="c.pinned" class="meta-flag pin-flag"><ClipIcon name="pin" class="tiny" />置顶</span>
                 <span v-if="scope !== 'group' && groupName(c.groupId)" class="meta-flag group-flag" :title="groupName(c.groupId) ?? ''"><ClipIcon name="folder" class="tiny" /><span class="group-label">{{ groupName(c.groupId) }}</span></span>
               </div>
@@ -1669,6 +1752,30 @@ onUnmounted(() => {
       <button class="menu-row group-picker-add" @click.stop="openNewGroup($event)"><ClipIcon name="folder-plus" /><span class="menu-text">新建分组</span></button>
     </div>
 
+    <div v-if="batchMenu.open && picked.length" class="menu menu-surface batch-menu" :style="{ left: batchMenu.x + 'px', top: batchMenu.y + 'px' }" @click.stop>
+      <div v-if="batchMenu.confirming" class="group-confirm">
+        <p>永久删除所选 {{ picked.length }} 条记录？包括选中的收藏、置顶和分组记录。</p>
+        <div class="group-confirm-actions">
+          <button class="group-cancel" @click="closeMenus">取消</button>
+          <button class="group-delete-confirm" @click="applyBatch('delete')">确认删除</button>
+        </div>
+      </div>
+      <template v-else>
+        <button class="menu-row" @click="selectLoaded()">全选已加载的 {{ clips.length }} 条<span class="menu-shortcut">Ctrl+A</span></button>
+        <button class="menu-row" @click="selectLoaded(true)">反选已加载记录</button>
+        <div class="menu-divider"></div>
+        <button class="menu-row" @click="applyBatch('favorite')"><ClipIcon name="star" />全部收藏</button>
+        <button class="menu-row" @click="applyBatch('unfavorite')"><ClipIcon name="star" />取消收藏</button>
+        <button class="menu-row" @click="applyBatch('pin')"><ClipIcon name="pin" />全部置顶</button>
+        <button class="menu-row" @click="applyBatch('unpin')"><ClipIcon name="pin" />取消置顶</button>
+        <button class="menu-row" @click="openMoveMenu(null, $event)"><ClipIcon name="folder" />移动到分组<ClipIcon name="chevron" class="menu-chevron" /></button>
+        <button class="menu-row" @click="openSendMenu(null, $event)"><ClipIcon name="send" />发送到设备<ClipIcon name="chevron" class="menu-chevron" /></button>
+        <button v-if="canMerge" class="menu-row" @click="saveSelection()"><ClipIcon name="download" />导出为 TXT</button>
+        <div class="menu-divider"></div>
+        <button class="menu-row danger" @click="applyBatch('delete')"><ClipIcon name="trash" />批量删除</button>
+      </template>
+    </div>
+
     <div v-if="clipMenu.open && menuClip" class="menu menu-surface clip-menu" :style="{ left: clipMenu.x + 'px', top: clipMenu.y + 'px' }" @click.stop>
       <template v-if="smartMenu">
         <button class="menu-row" @click="switchSmartMenu(false)"><ClipIcon name="back" />智能粘贴</button>
@@ -1677,6 +1784,7 @@ onUnmounted(() => {
       </template>
       <template v-else>
         <button class="menu-row" @click="menuAction('copy')"><ClipIcon name="copy" /><span class="menu-text">仅复制</span><span class="menu-shortcut">Shift+Enter</span></button>
+        <button v-if="menuClip.kind === 'image'" class="menu-row" @click="saveSelection(menuClip)"><ClipIcon name="download" />另存为 PNG</button>
         <button v-if="menuClip.kind === 'text'" class="menu-row" @click="switchSmartMenu(true)"><ClipIcon name="clipboard" />智能粘贴<ClipIcon name="chevron" class="menu-chevron" /></button>
         <button v-if="!searchState.clean" class="menu-row" @click="menuAction('select')"><ClipIcon name="check" />多选<span class="menu-shortcut">Ctrl+点击</span></button>
         <button class="menu-row" @click="menuAction('preview')"><ClipIcon name="eye" /><span class="menu-text">{{ menuClip.kind === 'image' ? '查看大图' : '查看 / 编辑' }}</span><span class="menu-shortcut">Space</span></button>
@@ -1710,6 +1818,7 @@ onUnmounted(() => {
         <button v-for="peer in lanPeers" :key="peer.address" class="menu-row" :disabled="sendBusy" :title="`${peer.name} · ${peer.address}`" :aria-label="`发送到 ${peer.name}（${peer.address}）`" @click="sendTo(peer)"><ClipIcon name="send" /><span class="menu-text">{{ peer.name }}</span></button>
         <div v-if="!lanPeers.length && !sendLoadError" class="send-menu-message">还没有接收设备</div>
         <div v-if="sendBusy" class="send-menu-message" role="status">正在发送到 {{ sendTarget }}…</div>
+        <button v-if="sendBusy && !sendMenu.clipId && picked.length > 1" class="menu-row" @click="closeMenus">停止后续发送</button>
         <div v-if="sendError" class="send-menu-message send-menu-error" role="alert">{{ sendError }}</div>
         <template v-if="!lanPeers.length">
           <div class="menu-divider"></div>
@@ -1750,6 +1859,7 @@ onUnmounted(() => {
           <ClipIcon :name="previewClip.kind === 'image' ? 'image' : editing ? 'edit' : 'file-text'" />
           <span class="preview-title-text">{{ previewClip.kind === 'image' ? (previewClip.source || '剪贴板图片') : editing ? '编辑文本' : '文本全文' }}</span>
         </div>
+        <button v-if="previewClip.kind === 'image'" class="icon-btn" title="另存为 PNG" :disabled="previewBusy || transferBusy" @click="saveSelection(previewClip)"><ClipIcon name="download" /></button>
         <span class="preview-size">
           <template v-if="previewClip.kind === 'image'">
             {{ previewClip.width && previewClip.height ? `${previewClip.width}×${previewClip.height}` : '' }}{{ previewClip.size ? ` · ${formatBytes(previewClip.size)}` : '' }}
@@ -2390,6 +2500,8 @@ onUnmounted(() => {
   gap: 2px;
   flex-shrink: 0;
 }
+/* Give source names the unused button space until the row is active. */
+.item:not(:hover):not(:focus-within) .ops { position: absolute; right: 10px; pointer-events: none; }
 .ops .icon-btn { opacity: 0; pointer-events: none; }
 .item:hover .ops .icon-btn,
 .item:focus-within .ops .icon-btn {
@@ -2434,6 +2546,9 @@ onUnmounted(() => {
 }
 .pause-menu { width: 158px; }
 .clip-menu { width: 212px; }
+.app-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.masked { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.batch-menu .menu-row,
 .clip-menu .menu-row { min-height: 26px; padding: 3px 7px; }
 .clip-menu .menu-divider { margin: 2px 6px; }
 .move-menu { width: 224px; }

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const PREVIEW_CHARS: usize = 400;
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 const LIST_LIMIT: i64 = 1000;
 
 /// Favorites, pinned, and grouped items are kept forever and don't count toward the size budget;
@@ -34,6 +34,10 @@ pub struct Clip {
     pub pinned: bool,
     pub updated_at: i64,
     pub source: Option<String>,
+    pub app_name: Option<String>,
+    pub use_count: i64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub masked: bool,
     pub group_id: Option<i64>,
     #[serde(skip)]
     pub file: Option<String>,
@@ -63,6 +67,7 @@ pub struct NewClip<'a> {
     pub height: Option<u32>,
     pub size: i64,
     pub source: Option<&'a str>,
+    pub app_name: Option<&'a str>,
 }
 
 /// A full row for export/import; content is the text or the image file name.
@@ -150,6 +155,7 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
             1 => migrate_v2(&tx)?,
             2 => migrate_v3(&tx)?,
             3 => migrate_v4(&tx)?,
+            4 => tx.execute_batch("ALTER TABLE clips ADD COLUMN app_name TEXT")?,
             _ => unreachable!(),
         }
         version += 1;
@@ -334,12 +340,16 @@ pub fn upsert(conn: &Connection, clip: &NewClip, max_bytes: i64) -> rusqlite::Re
     write_atomic(conn, || {
         repair_content_keys(conn)?;
         conn.prepare_cached(
-            "INSERT INTO clips (kind, content, preview, hash, width, height, size, source, created_at, updated_at, content_key)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10)
-             ON CONFLICT(hash) DO UPDATE SET updated_at = excluded.updated_at, use_count = use_count + 1",
+            "INSERT INTO clips (kind, content, preview, hash, width, height, size, source, created_at, updated_at, content_key, app_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)
+             ON CONFLICT(hash) DO UPDATE SET updated_at = excluded.updated_at, use_count = use_count + 1,
+                app_name = excluded.app_name,
+                source = CASE WHEN clips.kind = 'image' AND clips.source IS NOT NULL
+                                  AND (excluded.source IS NULL OR excluded.source = '局域网')
+                              THEN clips.source ELSE excluded.source END",
         )?.execute(
             params![clip.kind, clip.content, preview_of(clip.kind, clip.content), clip.hash,
-                clip.width, clip.height, clip.size, clip.source, now_ms(), &content_key(clip.content)[..]],
+                clip.width, clip.height, clip.size, clip.source, now_ms(), &content_key(clip.content)[..], clip.app_name],
         )?;
         let id = conn.query_row("SELECT id FROM clips WHERE hash=?1", [clip.hash], |r| {
             r.get(0)
@@ -534,6 +544,9 @@ fn map_clip_row(r: &rusqlite::Row) -> rusqlite::Result<Clip> {
         updated_at: r.get(9)?,
         source: r.get(10)?,
         group_id: r.get(11)?,
+        app_name: r.get(12)?,
+        use_count: r.get(13)?,
+        masked: false,
         thumb: None,
     })
 }
@@ -632,6 +645,10 @@ fn build_query_filters(
     if parsed.pinned_only {
         filters.push("pinned = 1".into());
     }
+    if let Some(name) = parsed.app {
+        filters.push("app_name LIKE ? ESCAPE '\\'".into());
+        args.push(format!("%{}%", escape_like(name)).into());
+    }
     if let Some(bytes) = parsed.larger_than {
         filters.push("size > ?".into());
         args.push(bytes.into());
@@ -699,13 +716,25 @@ pub(crate) fn list_at_page(
         format!("WHERE {}", filters.join(" AND "))
     };
 
+    use crate::search::Sort;
+    let order = match parsed.sort {
+        Sort::Recent => ORDER,
+        Sort::Frequent => "ORDER BY use_count DESC, updated_at DESC, id DESC",
+        Sort::Largest => "ORDER BY size DESC, updated_at DESC, id DESC",
+        Sort::Oldest => "ORDER BY updated_at ASC, id ASC",
+    };
+    let index = if parsed.sort == Sort::Recent {
+        format!("INDEXED BY {order_index}")
+    } else {
+        String::new()
+    };
     if parsed.content_filters.is_empty() {
         // A leading-wildcard search cannot use a text index. Walk in display order so the new
         // content-key index does not turn a common kind='text' filter into random body reads + sort.
         let sql = format!(
             "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
-                    size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id
-             FROM clips INDEXED BY {order_index} {where_clause} {ORDER} LIMIT ? OFFSET ?"
+                    size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count
+             FROM clips {index} {where_clause} {order} LIMIT ? OFFSET ?"
         );
         args.push((page_limit as i64).into());
         args.push((offset as i64).into());
@@ -720,17 +749,27 @@ pub(crate) fn list_at_page(
     }
 
     // Stream ordered candidates and evaluate deterministic Rust matchers without cloning rejected bodies.
+    // For a custom order, sort just row IDs and keys. OFFSET prevents SQLite from
+    // flattening the subquery and putting entire clipboard bodies in the sorter.
+    let candidates = if parsed.sort == Sort::Recent {
+        format!("clips {index} {where_clause} {order}")
+    } else {
+        format!(
+            "(SELECT id AS clip_id FROM clips {where_clause} {order} LIMIT -1 OFFSET 0)
+                 CROSS JOIN clips ON clips.id = clip_id"
+        )
+    };
     let sql = format!(
         "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
-                size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, content
-         FROM clips INDEXED BY {order_index} {where_clause} {ORDER}"
+                size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, content
+         FROM {candidates}"
     );
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
     let mut result = Vec::with_capacity(page_limit.min(128));
     let mut skipped = 0usize;
     while let Some(row) = rows.next()? {
-        let content = row.get_ref(12)?.as_str()?;
+        let content = row.get_ref(14)?.as_str()?;
         if parsed
             .content_filters
             .iter()
@@ -936,7 +975,6 @@ pub(crate) fn clean_matching_at(
     })
 }
 
-#[cfg(windows)]
 pub fn source(conn: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
     conn.query_row("SELECT source FROM clips WHERE id=?1", [id], |r| r.get(0))
 }
@@ -951,13 +989,31 @@ pub fn get(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, Strin
 }
 
 pub fn merge_text(conn: &Connection, ids: &[i64], separator: &str) -> Result<String, String> {
+    let mut merged = Vec::new();
+    write_texts(
+        conn,
+        ids,
+        separator,
+        &mut merged,
+        crate::lan_wire::MAX_TEXT_BYTES,
+    )?;
+    String::from_utf8(merged).map_err(|e| e.to_string())
+}
+
+pub fn write_texts(
+    conn: &Connection,
+    ids: &[i64],
+    separator: &str,
+    mut output: impl std::io::Write,
+    max_bytes: usize,
+) -> Result<(), String> {
     if !(2..=LIST_LIMIT as usize).contains(&ids.len()) {
         return Err("请选择 2 至 1000 条文本".into());
     }
     let mut stmt = conn
         .prepare_cached("SELECT content FROM clips WHERE id=?1 AND kind='text'")
         .map_err(|e| e.to_string())?;
-    let mut merged = String::new();
+    let mut remaining = max_bytes;
     for (index, id) in ids.iter().enumerate() {
         let mut rows = stmt.query([id]).map_err(|e| e.to_string())?;
         let row = rows
@@ -973,13 +1029,15 @@ pub fn merge_text(conn: &Connection, ids: &[i64], separator: &str) -> Result<Str
         if text.contains('\0') || prefix.contains('\0') {
             return Err("合并文本不能含空字符".into());
         }
-        if merged.len() + prefix.len() + text.len() > crate::lan_wire::MAX_TEXT_BYTES {
-            return Err("合并文本不能超过 2 MiB".into());
-        }
-        merged.push_str(prefix);
-        merged.push_str(text);
+        remaining = remaining
+            .checked_sub(prefix.len() + text.len())
+            .ok_or("合并文本不能超过 2 MiB")?;
+        output
+            .write_all(prefix.as_bytes())
+            .and_then(|()| output.write_all(text.as_bytes()))
+            .map_err(|e| e.to_string())?;
     }
-    Ok(merged)
+    Ok(())
 }
 
 /// Edits a text row in place, preserving its ID, favorite, pin and group.
@@ -1074,6 +1132,83 @@ pub fn set_group(conn: &Connection, id: i64, group_id: Option<i64>) -> rusqlite:
 
 pub fn delete(conn: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
     delete_where(conn, "id = ?1", [id])
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BatchAction {
+    Favorite,
+    Unfavorite,
+    Pin,
+    Unpin,
+    Move,
+    Delete,
+}
+
+pub fn batch_update(
+    conn: &Connection,
+    ids: &[i64],
+    action: BatchAction,
+    group_id: Option<i64>,
+) -> rusqlite::Result<Vec<String>> {
+    if ids.is_empty() || ids.len() > LIST_LIMIT as usize {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    write_atomic(conn, || {
+        let (sql, value) = match action {
+            BatchAction::Favorite => (
+                "UPDATE clips SET favorite=1, fav_at=?2 WHERE id=?1",
+                Some(now_ms()),
+            ),
+            BatchAction::Unfavorite => ("UPDATE clips SET favorite=0, fav_at=?2 WHERE id=?1", None),
+            BatchAction::Pin => (
+                "UPDATE clips SET pinned=1, pinned_at=?2 WHERE id=?1",
+                Some(now_ms()),
+            ),
+            BatchAction::Unpin => ("UPDATE clips SET pinned=0, pinned_at=?2 WHERE id=?1", None),
+            BatchAction::Move => {
+                if let Some(group) = group_id {
+                    conn.query_row(
+                        "SELECT 1 FROM clipboard_groups WHERE id=?1",
+                        [group],
+                        |_| Ok(()),
+                    )?;
+                }
+                ("UPDATE clips SET group_id=?2 WHERE id=?1", group_id)
+            }
+            BatchAction::Delete => {
+                let mut files = Vec::new();
+                let mut delete = conn.prepare(
+                    "DELETE FROM clips WHERE id=?1 RETURNING CASE WHEN kind='image' THEN content END",
+                )?;
+                for id in ids {
+                    if let Some(file) =
+                        delete.query_row([id], |row| row.get::<_, Option<String>>(0))?
+                    {
+                        files.push(file);
+                    }
+                }
+                return Ok(files);
+            }
+        };
+        let mut stmt = conn.prepare(sql)?;
+        for id in ids {
+            if stmt.execute(params![id, value])? != 1 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+        }
+        Ok(Vec::new())
+    })
+}
+
+pub fn expire(conn: &Connection, cutoff: i64) -> rusqlite::Result<Vec<String>> {
+    write_atomic(conn, || {
+        delete_where(
+            conn,
+            &format!("updated_at < ?1 AND NOT {KEEP_FOREVER}"),
+            [cutoff],
+        )
+    })
 }
 
 /// Clears loose history; the flags extend it to pinned/grouped, or wipe everything.
@@ -1310,7 +1445,8 @@ mod tests {
                     width: None,
                     height: None,
                     size: 300,
-                    source: None
+                    source: None,
+                    app_name: None,
                 },
                 100
             )
@@ -1408,6 +1544,7 @@ mod tests {
             height: None,
             size: text.len() as i64,
             source: Some("局域网"),
+            app_name: None,
         };
         assert!(
             upsert(&conn, &clip, 1024 * 1024)
@@ -1476,6 +1613,7 @@ mod tests {
             height: None,
             size,
             source: None,
+            app_name: None,
         };
         upsert(conn, &clip, 0).unwrap();
         conn.query_row("SELECT id FROM clips WHERE hash = ?1", [&hash], |r| {
@@ -1642,6 +1780,7 @@ mod tests {
                 height: Some(1),
                 size: 50,
                 source: None,
+                app_name: None,
             },
             0,
         )
@@ -1700,6 +1839,7 @@ mod tests {
                 height: Some(1),
                 size: 50,
                 source: None,
+                app_name: None,
             },
             0,
         )
@@ -1733,6 +1873,7 @@ mod tests {
             height: Some(1),
             size: 50,
             source: None,
+            app_name: None,
         };
         upsert(&conn, &clip, 0).unwrap();
         add(&conn, "newer", 10);
@@ -1975,6 +2116,7 @@ mod tests {
                 height: Some(80),
                 size: 500,
                 source: Some("微信截图_2026.png"),
+                app_name: None,
             };
             upsert(&conn, &clip, 0).unwrap();
             conn.query_row("SELECT id FROM clips WHERE hash = 'img-shot1'", [], |r| {
@@ -1991,6 +2133,7 @@ mod tests {
                 height: Some(120),
                 size: 800,
                 source: Some("diagram.png"),
+                app_name: None,
             };
             upsert(&conn, &clip, 0).unwrap();
             conn.query_row("SELECT id FROM clips WHERE hash = 'img-shot2'", [], |r| {
@@ -2160,6 +2303,150 @@ mod tests {
         assert_eq!(page_ids("/link", 0, 2), links[0..2]);
         assert_eq!(page_ids("/link", 2, 2), links[2..4]);
         assert!(page_ids("/link", 4, 2).is_empty());
+        assert_eq!(page_ids("/old /link", 1, 2), [links[2], links[1]]);
+    }
+
+    #[test]
+    fn v4_upgrade_and_repeat_copy_keep_the_record_and_refresh_its_owner() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let tx = conn.transaction().unwrap();
+        migrate_v1(&tx).unwrap();
+        migrate_v2(&tx).unwrap();
+        migrate_v3(&tx).unwrap();
+        migrate_v4(&tx).unwrap();
+        tx.pragma_update(None, "user_version", 4).unwrap();
+        let hash = text_hash("test");
+        tx.execute(
+            "INSERT INTO clips(kind,content,hash,size,created_at,updated_at,favorite,source)
+            VALUES('text','test',?1,4,1,2,1,'局域网')",
+            [&hash],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        migrate(&mut conn).unwrap();
+        let old = list(&conn, Scope::Favorites, "").unwrap().remove(0);
+        assert!(old.app_name.is_none());
+        for name in ["Editor.exe", "Browser.exe"] {
+            upsert(
+                &conn,
+                &NewClip {
+                    kind: KIND_TEXT,
+                    content: "test",
+                    hash: &hash,
+                    size: 4,
+                    width: None,
+                    height: None,
+                    source: None,
+                    app_name: Some(name),
+                },
+                0,
+            )
+            .unwrap();
+        }
+        let rows = list(&conn, Scope::Favorites, "/app:browser").unwrap();
+        assert_eq!(rows[0].id, old.id);
+        assert_eq!(rows[0].use_count, old.use_count + 2);
+        assert_eq!(rows[0].source, None);
+        assert!(list(&conn, Scope::All, "/app:editor").unwrap().is_empty());
+    }
+
+    #[test]
+    fn batch_and_retention_preserve_protected_rows_and_rollback_stale_ids() {
+        let conn = mem();
+        let group = create_group(&conn, "test").unwrap().id;
+        let ids: Vec<_> = (1..=5).map(|i| add(&conn, &i.to_string(), i)).collect();
+        assert!(batch_update(&conn, &[ids[0], -1], BatchAction::Delete, None).is_err());
+        assert!(get(&conn, ids[0]).unwrap().is_some());
+        batch_update(&conn, &ids[..2], BatchAction::Favorite, None).unwrap();
+        batch_update(&conn, &ids[1..2], BatchAction::Unfavorite, None).unwrap();
+        batch_update(&conn, &ids[1..2], BatchAction::Pin, None).unwrap();
+        batch_update(&conn, &ids[2..3], BatchAction::Move, Some(group)).unwrap();
+        assert!(batch_update(&conn, &ids, BatchAction::Move, Some(-1)).is_err());
+        conn.execute("UPDATE clips SET updated_at=10", []).unwrap();
+        expire(&conn, 10).unwrap();
+        assert_eq!(list(&conn, Scope::All, "").unwrap().len(), 5);
+        expire(&conn, 11).unwrap();
+        assert_eq!(list(&conn, Scope::All, "").unwrap().len(), 3);
+        assert_eq!(list(&conn, Scope::Group(group), "").unwrap()[0].id, ids[2]);
+        assert_totals(&conn);
+    }
+
+    #[test]
+    fn image_sources_survive_repeated_copies_and_batch_removal_is_atomic() {
+        let conn = mem();
+        let mut image = NewClip {
+            kind: KIND_IMAGE,
+            content: "test.png",
+            hash: "test",
+            width: Some(1),
+            height: Some(1),
+            size: 100,
+            source: Some("photo.jpg"),
+            app_name: Some("explorer.exe"),
+        };
+        upsert(&conn, &image, 0).unwrap();
+        image.source = None;
+        image.app_name = Some("editor.exe");
+        upsert(&conn, &image, 0).unwrap();
+        let id = list(&conn, Scope::All, "/app:editor /img photo").unwrap()[0].id;
+        assert!(batch_update(&conn, &[id, -1], BatchAction::Delete, None).is_err());
+        assert!(is_file_referenced(&conn, "test.png").unwrap());
+        let text = add(&conn, "text", 4);
+        let files = batch_update(&conn, &[id, text], BatchAction::Delete, None).unwrap();
+        assert_eq!(files, ["test.png"]);
+        assert!(!is_file_referenced(&conn, "test.png").unwrap());
+        assert_totals(&conn);
+    }
+
+    #[test]
+    fn sensitive_previews_recognize_codes_cards_and_keys() {
+        for text in [
+            "登录验证码：132468",
+            "012345",
+            "+86 13812345678",
+            "6222 1234 5678 8888",
+            "sk-abcdefghijk",
+        ] {
+            assert!(crate::search::sensitive(text), "{text}");
+        }
+        assert!(!crate::search::sensitive("明天 14:00 会议"));
+    }
+
+    #[test]
+    fn app_filter_and_sort_are_independent_of_cleanup() {
+        let conn = mem();
+        let one = add(&conn, "first", 5);
+        let two = add(&conn, "second", 6);
+        conn.execute(
+            "UPDATE clips SET updated_at=id, app_name='My_App.exe' WHERE id=?1",
+            [one],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE clips SET updated_at=id, app_name='MyXApp.exe' WHERE id=?1",
+            [two],
+        )
+        .unwrap();
+        touch(&conn, one, false).unwrap();
+        for (query, expected) in [
+            ("/freq", one),
+            ("/old", one),
+            ("/large", two),
+            ("/app:my_app", one),
+        ] {
+            assert_eq!(list(&conn, Scope::All, query).unwrap()[0].id, expected);
+        }
+        assert!(!crate::search::parse_query("/freq clean").clean);
+        let q = "/app:my_app /freq clean";
+        assert_eq!(preview_clean(&conn, Scope::All, q).unwrap().count, 1);
+        assert_eq!(
+            clean_matching(&conn, Scope::All, q)
+                .unwrap()
+                .0
+                .deleted_count,
+            1
+        );
+        assert!(get(&conn, two).unwrap().is_some());
     }
 
     #[test]
@@ -2174,6 +2461,16 @@ mod tests {
         assert!(merge_text(&conn, &[first, -1], "").is_err());
         let oversized = "a".repeat(crate::lan_wire::MAX_TEXT_BYTES - 5);
         assert!(merge_text(&conn, &[first, second], &oversized).is_err());
+        let mut exported = Vec::new();
+        write_texts(
+            &conn,
+            &[first, second],
+            &oversized,
+            &mut exported,
+            usize::MAX,
+        )
+        .unwrap();
+        assert_eq!(exported.len(), crate::lan_wire::MAX_TEXT_BYTES + 1);
         conn.execute("UPDATE clips SET kind='image' WHERE id=?1", [second])
             .unwrap();
         assert!(merge_text(&conn, &[first, second], "").is_err());
@@ -2231,6 +2528,7 @@ mod tests {
                     height: Some(100),
                     size,
                     source: Some(source),
+                    app_name: None,
                 },
                 0,
             )

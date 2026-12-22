@@ -683,7 +683,7 @@ fn receive_one(stream: &mut TcpStream, key: &[u8; 32], app: &AppHandle) -> Resul
             if text.contains(CODE_PREFIX) {
                 return Err("配对码不能进入历史".into());
             }
-            core.save_text(&text, Some("局域网"))?;
+            core.save_text(&text, Some("局域网"), None)?;
             if copy_received && let Err(e) = crate::clipboard::write_text(&text) {
                 eprintln!("Received text saved; clipboard write failed: {e}");
             }
@@ -703,7 +703,7 @@ fn receive_one(stream: &mut TcpStream, key: &[u8; 32], app: &AppHandle) -> Resul
             }
             let img = crate::images::decode_png(&png)?;
             let saved = core.images.write(&img, &crate::images::hash(&img))?;
-            core.save_image(&saved, Some("局域网"))?;
+            core.save_image(&saved, Some("局域网"), None)?;
             if copy_received && let Err(e) = crate::clipboard::write_image(&img) {
                 eprintln!("Received image saved; clipboard write failed: {e}");
             }
@@ -974,6 +974,7 @@ mod tests {
                     height: None,
                     size: text.len() as i64,
                     source: Some("局域网"),
+                    app_name: None,
                 };
                 crate::db::upsert(&conn, &clip, 0).map_err(|e| e.to_string())?;
                 Ok(())

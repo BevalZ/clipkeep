@@ -22,6 +22,9 @@ const peerCode = ref("");
 const lanBusy = ref(false);
 const error = ref("");
 const notice = ref("");
+const windows = navigator.userAgent.includes("Windows");
+const appDraft = ref("");
+const daysDraft = ref(0);
 const storageDraft = ref(500);
 const storageUsage = ref<StorageUsage | null>(null);
 const storageError = ref("");
@@ -142,6 +145,7 @@ async function load(request?: number) {
   if (disposed || (request !== undefined && request !== settingsRequest)) return;
   view.value = v;
   storageDraft.value = v.settings.maxStorageMb;
+  daysDraft.value = v.settings.retentionDays ?? 0;
 }
 
 async function save(patch: SettingsPatch) {
@@ -164,6 +168,17 @@ async function save(patch: SettingsPatch) {
       error.value += `；重新读取设置失败：${String(reloadError)}`;
     }
   }
+}
+
+function addIgnoredApp() {
+  const name = appDraft.value.trim().split(/[\\/]/).pop()?.trim();
+  if (!name || !s.value) return;
+  const exe = /\.exe$/i.test(name) ? name : name + ".exe";
+  const apps = s.value.ignoredApps ?? [];
+  if (!apps.some((app) => app.toLowerCase() === exe.toLowerCase())) {
+    void save({ ignoredApps: [...apps, exe] });
+  }
+  appDraft.value = "";
 }
 
 function saveStorage() {
@@ -382,6 +397,33 @@ onUnmounted(() => {
         </label>
       </div>
 
+      <h3><ClipIcon name="eye" />隐私</h3>
+      <div class="card">
+        <label class="row">
+          <div class="label"><div class="name">遮罩敏感内容</div><div class="desc">按列表预览的前 400 个字符识别验证码、手机号、卡号和密钥。预览可查看原文，数据库和备份仍保存原文。</div></div>
+          <input class="switch" type="checkbox" :checked="s.maskSensitive" @change="save({ maskSensitive: !s.maskSensitive })" />
+        </label>
+        <label class="row">
+          <div class="label"><div class="name">敏感文本禁止自动发送</div><div class="desc">根据本机复制的全文判断，可能误判或漏判。</div></div>
+          <input class="switch" type="checkbox" :checked="s.blockSensitiveSync" @change="save({ blockSensitiveSync: !s.blockSensitiveSync })" />
+        </label>
+        <label class="row">
+          <div class="label"><div class="name">忽略敏感文本</div><div class="desc">跳过本机复制的疑似敏感文本，同时跳过自动发送。</div></div>
+          <input class="switch" type="checkbox" :checked="s.ignoreSensitive" @change="save({ ignoreSensitive: !s.ignoreSensitive })" />
+        </label>
+        <form v-if="windows" class="row lan-form" @submit.prevent="addIgnoredApp">
+          <div class="label"><div class="name">忽略以下应用</div><div class="desc">跳过来自这些程序的复制记录和自动发送。按 Windows 剪贴板所有者的文件名匹配。</div></div>
+          <div class="ignored-entry">
+            <input v-model="appDraft" class="lan-input" placeholder="例如 KeePass.exe" aria-label="应用程序文件名" />
+            <button type="submit" class="btn" :disabled="!appDraft.trim()">添加</button>
+          </div>
+          <div v-for="app in s.ignoredApps" :key="app" class="ignored-entry">
+            <span class="sel">{{ app }}</span>
+            <button class="btn" type="button" @click="save({ ignoredApps: s.ignoredApps.filter((name) => name !== app) })">移除</button>
+          </div>
+        </form>
+      </div>
+
       <h3><ClipIcon name="storage" />存储</h3>
       <div class="card">
         <div class="row storage-overview">
@@ -427,6 +469,17 @@ onUnmounted(() => {
             <input v-model.number="storageDraft" type="number" min="0" step="50" @change="saveStorage" />
             <span>MB</span>
           </div>
+        </div>
+        <div class="row lan-form">
+          <div class="label"><div class="name">普通历史保留天数</div><div class="desc">按最近更新时间清理。0 表示不限天数，收藏、置顶和分组受保护。</div></div>
+          <div class="num">
+            <input v-model.number="daysDraft" type="number" aria-label="保留天数" min="0" max="3650" step="1" /> 天
+            <button v-for="n in [0, 7, 30, 90]" :key="n" class="btn" @click="daysDraft = n">{{ n || '不限' }}</button>
+          </div>
+          <template v-if="daysDraft !== (s.retentionDays ?? 0)">
+            <span v-if="!Number.isInteger(daysDraft) || daysDraft < 0 || daysDraft > 3650" class="desc">请输入 0 到 3650 之间的整数。</span>
+            <button v-else class="btn" :class="{ danger: daysDraft > 0 }" @click="save({ retentionDays: daysDraft })">{{ daysDraft ? `保存并永久删除 ${daysDraft} 天前的普通历史` : '关闭按天清理' }}</button>
+          </template>
         </div>
       </div>
 
@@ -511,7 +564,7 @@ onUnmounted(() => {
           <button class="btn" :disabled="busy" @click="run(api.importData)"><ClipIcon name="upload" class="tiny" />导入</button>
         </div>
         <div class="row">
-          <div class="label"><div class="name">数据目录</div><div class="desc sel">{{ view.dataDir }}</div></div>
+          <div class="label"><div class="name">{{ view.portableData ? '便携数据目录' : '数据目录' }}</div><div v-if="view.portableData" class="desc">设备配对和自动发送设置保存在当前电脑。</div><div class="desc sel">{{ view.dataDir }}</div></div>
         </div>
       </div>
 
@@ -828,6 +881,10 @@ select,
   color: var(--text);
 }
 .lan-input:focus { border-color: var(--accent); }
+.ignored-entry { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.ignored-entry .lan-input { min-width: 0; }
+.ignored-entry .btn { flex: none; }
+.ignored-entry .sel { overflow-wrap: anywhere; }
 .lan-add { align-self: flex-end; }
 select:focus,
 .num input:focus {
@@ -838,6 +895,7 @@ select:disabled {
 }
 .num {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   color: var(--muted);
