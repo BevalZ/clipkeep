@@ -483,6 +483,11 @@ function transfer(c: Clip | undefined, paste: boolean, transform?: (text: string
   });
 }
 
+function ocrAndPasteImage(clip: Clip) {
+  closeMenus();
+  void runTransfer(() => api.ocrAndPasteImage(clip.id));
+}
+
 function pasteTextFile(clip: Clip) {
   closeMenus();
   void runTransfer(() => api.pasteTextFile(clip.id));
@@ -2084,6 +2089,7 @@ onUnmounted(() => {
         <button class="menu-row" @click="editDetails(menuClip)"><ClipIcon name="edit" />{{ menuClip.kind === 'text' ? '备注与模板' : '编辑备注' }}</button>
         <button v-if="windows && menuClip.kind === 'text'" class="menu-row" @click="pasteTextFile(menuClip)"><ClipIcon name="file-text" />粘贴为 TXT 文件</button>
         <button v-if="windows && menuClip.appName" class="menu-row" :title="menuClip.appName" @click="ignoreSource(menuClip.appName)"><ClipIcon name="pause" /><span class="menu-text">忽略来自 {{ menuClip.appName }} 的复制</span></button>
+        <button v-if="windows && menuClip.kind === 'image'" class="menu-row" @click="ocrAndPasteImage(menuClip)"><ClipIcon name="file-text" />识别并粘贴为文字</button>
         <button v-if="menuClip.kind === 'image'" class="menu-row" @click="saveSelection(menuClip)"><ClipIcon name="download" />另存为 PNG</button>
         <button v-if="menuClip.kind === 'text'" class="menu-row" @click="switchSmartMenu(true)"><ClipIcon name="clipboard" />智能粘贴<ClipIcon name="chevron" class="menu-chevron" /></button>
         <button v-if="!searchState.clean" class="menu-row" @click="menuAction('select')"><ClipIcon name="check" />多选<span class="menu-shortcut">Ctrl+点击</span></button>

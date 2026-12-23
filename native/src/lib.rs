@@ -1211,6 +1211,103 @@ async fn paste_text_file(app: AppHandle, id: i64) -> CmdResult<()> {
     }
 }
 
+#[cfg(not(windows))]
+#[tauri::command]
+async fn ocr_and_paste_image(_app: AppHandle, _id: i64) -> CmdResult<()> {
+    Err("图片 OCR 目前仅支持 Windows".into())
+}
+
+#[tauri::command]
+#[cfg(windows)]
+async fn ocr_and_paste_image(app: AppHandle, id: i64) -> CmdResult<()> {
+    let pinned = panel_pinned(&app);
+    let action = focus::claim()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = (|| {
+            if !focus::current(action) {
+                return Err(focus::CANCELLED.into());
+            }
+            let core = app.state::<Core>();
+            let (kind, content) = db::get(&*core.conn()?, id)
+                .map_err(to_err)?
+                .ok_or("条目不存在")?;
+            if kind != db::KIND_IMAGE {
+                return Err("只能识别图片记录".into());
+            }
+            let image = core.images.load(&content)?;
+            let text = recognize_image_text(&image)?;
+            if text.trim().is_empty() {
+                return Err("没有识别到文字".into());
+            }
+            if !focus::current(action) {
+                return Err(focus::CANCELLED.into());
+            }
+            clipboard::write_text(&text).map_err(to_err)?;
+            db::touch(&*core.conn()?, id, !core.settings().keep_on_blur).map_err(to_err)?;
+            changed(&app);
+            return_to_input(&app, action, true, pinned, 0)
+        })();
+        focus::finish(action);
+        result
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[cfg(windows)]
+fn recognize_image_text(image: &images::Rgba) -> CmdResult<String> {
+    use windows::Graphics::Imaging::BitmapDecoder;
+    use windows_sys::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() }
+        }
+    }
+    let initialized = unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
+    if initialized < 0 {
+        return Err("无法初始化 Windows OCR 组件".into());
+    }
+    let _apartment = Apartment;
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(
+        image::RgbaImage::from_raw(image.width, image.height, image.pixels.clone())
+            .ok_or("图片数据无效")?,
+    )
+    .write_to(&mut png, image::ImageFormat::Png)
+    .map_err(to_err)?;
+    let stream = InMemoryRandomAccessStream::new().map_err(to_err)?;
+    let writer = DataWriter::CreateDataWriter(&stream).map_err(to_err)?;
+    writer.WriteBytes(png.get_ref()).map_err(to_err)?;
+    writer
+        .StoreAsync()
+        .map_err(to_err)?
+        .join()
+        .map_err(to_err)?;
+    writer.DetachStream().map_err(to_err)?;
+    stream.Seek(0).map_err(to_err)?;
+    let decoder = BitmapDecoder::CreateAsync(&stream)
+        .map_err(to_err)?
+        .join()
+        .map_err(to_err)?;
+    let bitmap = decoder
+        .GetSoftwareBitmapAsync()
+        .map_err(to_err)?
+        .join()
+        .map_err(to_err)?;
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+        .map_err(|_| "Windows 未安装当前识别语言的 OCR 组件")?;
+    engine
+        .RecognizeAsync(&bitmap)
+        .map_err(to_err)?
+        .join()
+        .and_then(|result| result.Text())
+        .map(|text| text.to_string())
+        .map_err(to_err)
+}
+
 #[tauri::command]
 async fn copy_clip(app: AppHandle, id: i64) -> CmdResult<()> {
     transfer_clip(app, id, false, None, false).await
@@ -2893,6 +2990,7 @@ pub fn run() {
             write_clipboard_text,
             merge_clips,
             paste_text_file,
+            ocr_and_paste_image,
             update_clip_text,
             get_capture_paused,
             set_capture_pause,

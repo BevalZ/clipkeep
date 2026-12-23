@@ -1,3 +1,13 @@
+## 拾贴 ClipFerry v0.12.0（Windows x64）
+
+- **图片 OCR**　在 Windows 图片记录上右键选择「识别并粘贴为文字」，调用 Windows 自带 OCR 按用户语言设置识别，然后粘贴到原输入框。识别结果只用于本次粘贴，不修改图片历史。需要系统已安装对应语言的 OCR 组件。
+
+Windows 安装版支持应用内升级，便携版请退出后替换程序文件。校验值见 SHA256SUMS。Android 用户可继续使用 [v0.6.3](https://github.com/BevalZ/clipkeep/releases/tag/v0.6.3)。
+
+[查看操作指南](https://github.com/BevalZ/clipkeep/blob/v0.12.0/README.md)
+
+---
+
 ## 拾贴 ClipFerry v0.11.0（Windows x64）
 
 - **粘贴为 TXT 文件**　在 Windows 右键一条文本记录，选择「粘贴为 TXT 文件」，即可粘贴到当前应用的文件上传位置。TXT 保存在本机临时文件缓存，最多保留 24 小时。
