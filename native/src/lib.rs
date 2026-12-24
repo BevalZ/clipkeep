@@ -1299,13 +1299,177 @@ fn recognize_image_text(image: &images::Rgba) -> CmdResult<String> {
         .map_err(to_err)?;
     let engine = OcrEngine::TryCreateFromUserProfileLanguages()
         .map_err(|_| "Windows 未安装当前识别语言的 OCR 组件")?;
-    engine
+    let result = engine
         .RecognizeAsync(&bitmap)
         .map_err(to_err)?
         .join()
-        .and_then(|result| result.Text())
-        .map(|text| text.to_string())
-        .map_err(to_err)
+        .map_err(to_err)?;
+    let lines = result.Lines().map_err(to_err)?;
+    let mut layout = Vec::with_capacity(lines.Size().map_err(to_err)? as usize);
+    for index in 0..lines.Size().map_err(to_err)? {
+        let line = lines.GetAt(index).map_err(to_err)?;
+        let words = line.Words().map_err(to_err)?;
+        let mut left = f32::MAX;
+        let mut top = f32::MAX;
+        let mut right = 0.0f32;
+        let mut bottom = 0.0f32;
+        for word_index in 0..words.Size().map_err(to_err)? {
+            let bounds = words
+                .GetAt(word_index)
+                .map_err(to_err)?
+                .BoundingRect()
+                .map_err(to_err)?;
+            left = left.min(bounds.X);
+            top = top.min(bounds.Y);
+            right = right.max(bounds.X + bounds.Width);
+            bottom = bottom.max(bounds.Y + bounds.Height);
+        }
+        if left < f32::MAX {
+            layout.push(OcrLayoutLine {
+                text: line.Text().map_err(to_err)?.to_string(),
+                left,
+                right,
+                top,
+                bottom,
+            });
+        }
+    }
+    Ok(format_ocr_layout(layout))
+}
+
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone)]
+struct OcrLayoutLine {
+    text: String,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+}
+
+#[cfg(any(windows, test))]
+fn format_ocr_layout(mut lines: Vec<OcrLayoutLine>) -> String {
+    if lines.len() < 4 {
+        lines.sort_by(|a, b| a.top.total_cmp(&b.top).then(a.left.total_cmp(&b.left)));
+        return lines
+            .into_iter()
+            .map(|line| line.text)
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    let median_height = {
+        let mut heights = lines
+            .iter()
+            .map(|line| line.bottom - line.top)
+            .collect::<Vec<_>>();
+        heights.sort_by(f32::total_cmp);
+        heights[heights.len() / 2].max(1.0)
+    };
+    let mut edges = lines
+        .iter()
+        .flat_map(|line| [line.left, line.right])
+        .collect::<Vec<_>>();
+    edges.sort_by(f32::total_cmp);
+    edges.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+    let mut gutter: Option<(f32, f32)> = None;
+    for pair in edges.windows(2) {
+        let gap = pair[1] - pair[0];
+        if gap < median_height * 1.6 {
+            continue;
+        }
+        let split = (pair[0] + pair[1]) / 2.0;
+        let left = lines
+            .iter()
+            .filter(|line| line.right <= split)
+            .collect::<Vec<_>>();
+        let right = lines
+            .iter()
+            .filter(|line| line.left >= split)
+            .collect::<Vec<_>>();
+        if left.len() < 2 || right.len() < 2 {
+            continue;
+        }
+        if left.len() + right.len() != lines.len() {
+            continue;
+        }
+        let top_left = left.iter().map(|line| line.top).fold(f32::MAX, f32::min);
+        let bottom_left = left.iter().map(|line| line.bottom).fold(0.0, f32::max);
+        let top_right = right.iter().map(|line| line.top).fold(f32::MAX, f32::min);
+        let bottom_right = right.iter().map(|line| line.bottom).fold(0.0, f32::max);
+        let overlap = (bottom_left.min(bottom_right) - top_left.max(top_right)).max(0.0);
+        let shorter = (bottom_left - top_left)
+            .min(bottom_right - top_right)
+            .max(1.0);
+        if overlap / shorter < 0.45 {
+            continue;
+        }
+        if gutter.is_none_or(|(best_gap, _)| gap > best_gap) {
+            gutter = Some((gap, split));
+        }
+    }
+    if let Some((_, split)) = gutter {
+        let (left, right): (Vec<_>, Vec<_>) =
+            lines.into_iter().partition(|line| line.right <= split);
+        let left_text = format_ocr_layout(left);
+        let right_text = format_ocr_layout(right);
+        format!("{left_text}\n\n{right_text}")
+    } else {
+        lines.sort_by(|a, b| a.top.total_cmp(&b.top).then(a.left.total_cmp(&b.left)));
+        lines
+            .into_iter()
+            .map(|line| line.text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+#[cfg(test)]
+mod ocr_layout_tests {
+    use super::{OcrLayoutLine, format_ocr_layout};
+
+    fn line(text: &str, left: f32, right: f32, top: f32) -> OcrLayoutLine {
+        OcrLayoutLine {
+            text: text.into(),
+            left,
+            right,
+            top,
+            bottom: top + 10.0,
+        }
+    }
+
+    #[test]
+    fn reads_two_columns_top_to_bottom_then_left_to_right() {
+        let result = format_ocr_layout(vec![
+            line("左上", 10.0, 90.0, 10.0),
+            line("右上", 210.0, 290.0, 10.0),
+            line("左下", 10.0, 90.0, 30.0),
+            line("右下", 210.0, 290.0, 30.0),
+        ]);
+        assert_eq!(result, "左上\n左下\n\n右上\n右下");
+    }
+
+    #[test]
+    fn keeps_full_width_text_in_top_to_bottom_order() {
+        let result = format_ocr_layout(vec![
+            line("第二行", 10.0, 290.0, 30.0),
+            line("第一行", 10.0, 290.0, 10.0),
+            line("第三行", 10.0, 290.0, 50.0),
+        ]);
+        assert_eq!(result, "第一行\n第二行\n第三行");
+    }
+
+    #[test]
+    fn formats_three_columns_in_reading_order() {
+        let result = format_ocr_layout(vec![
+            line("一甲", 10.0, 70.0, 10.0),
+            line("二甲", 110.0, 170.0, 10.0),
+            line("三甲", 210.0, 270.0, 10.0),
+            line("一乙", 10.0, 70.0, 30.0),
+            line("二乙", 110.0, 170.0, 30.0),
+            line("三乙", 210.0, 270.0, 30.0),
+        ]);
+        assert_eq!(result, "一甲\n一乙\n\n二甲\n二乙\n\n三甲\n三乙");
+    }
 }
 
 #[tauri::command]
