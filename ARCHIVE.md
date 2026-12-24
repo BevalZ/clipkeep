@@ -4,6 +4,40 @@
 
 本仓库基于 [Fomovet/clipkeep](https://github.com/Fomovet/clipkeep) 二次开发，保留 [MIT 许可证](LICENSE) 和原作者声明。现由 [BevalZ/clipkeep](https://github.com/BevalZ/clipkeep) 维护。应用名为拾贴 ClipFerry，构建文件和更新脚本沿用 `clipkeep`。[上游对比](UPSTREAM_COMPARISON.md) · [移植记录](UPSTREAM_INTEGRATION.md)
 
+## 给接手 Agent 的指南
+
+**当前状态：已归档，等待用户提出新需求。** 桌面端为 Windows x64 v0.13.0，Android 为 v0.6.3。恢复工作时先查最新分支和标签。本文记录的是归档时的状态，后续提交以实际检出的代码为准。
+
+### 交接记录
+
+- **产品基线**　[8abf353](https://github.com/BevalZ/clipkeep/commit/8abf353c87d1a45a3af4023f0ec9bb24f5b7cef7) 对应 Windows v0.13.0。最后一次功能修改为图片 OCR 恢复换行与多栏阅读顺序。Android 的发布记录见 [v0.6.3](https://github.com/BevalZ/clipkeep/releases/tag/v0.6.3)。
+- **已验证范围**　[首次归档提交 682cdee](https://github.com/BevalZ/clipkeep/commit/682cdeea0891c12e257ad4f0b819a3b4d6097281) 的存储、浏览器、Android、Windows 四项 [CI](https://github.com/BevalZ/clipkeep/actions/runs/51592903268) 均通过。[Release 打包验证](https://github.com/BevalZ/clipkeep/actions/runs/51592902487) 生成 Windows 安装版与便携版。已下载 [v0.13.0 正式版](https://github.com/BevalZ/clipkeep/releases/tag/v0.13.0) 的两个 EXE 并通过 SHA256SUMS 校验。
+- **验证边界**　OCR 排版测试使用模拟坐标，覆盖单栏、两栏和三栏。真实 Windows 截图的复杂排版仍待实机验证。当前算法按整行外框寻找栏间空白，跨栏标题或被识别为同一行的左右两栏可能打乱顺序。若用户反馈此问题，先用对应截图复现，再给 `ocr_layout_tests` 补回归样例。
+- **本地环境**　归档时清理了项目内的 Rust、npm、Gradle 构建缓存与测试输出。重新构建需要按下文恢复依赖。源码 ZIP 含本指南及文末清单中的文件。Git 历史从远程克隆获取，机器上的临时工具目录可随时失效。
+
+### 接手顺序
+
+1. **确认任务和工作区。** 先读用户最新要求、当前目录及目标子目录适用的 `AGENTS.md`，再读本指南。仅询问现状或建议时直接答复。在 Git 克隆中执行下方命令，核对本地修改、分支、远程和近期提交。保留用户已有的改动，按本次任务范围提交。
+
+   ```sh
+   git status --short --branch
+   git log -5 --oneline
+   git remote -v
+   git ls-remote origin refs/heads/main refs/tags/v0.13.0
+   ```
+
+2. **沿用现有实现。** 从下方功能表定位入口，先查现有行为和调用方。桌面操作从 `App.vue`、`api.ts` 跟到 `lib.rs`，Android 从 `MainActivity.java` 跟到对应模块。优先复用现有依赖，控制常驻内存和包体积。保留上游来源、许可证、应用标识、历史数据兼容性与跨端协议兼容性。
+3. **按影响范围验证。** 前端先运行 `npm --prefix ui ci`，再执行 `npm --prefix ui run build`。修改 Rust 时按下方步骤做格式检查、测试和 Clippy。涉及窗口焦点、粘贴、OCR 时记录 Windows 真机验证情况。涉及存储时用隔离的临时数据验证升级和备份恢复。跨端变更同时核对 Rust 和 Java 的协议测试。执行 `git diff --check` 并复查差异。
+4. **交付。** 用户当次安排优先。项目默认在功能开发或修复完成后更新相关平台版本、发布说明及受影响的文档，提交并推送，通过 GitHub Actions 的 Release 工作流远程构建和正式发布。跟进至完成，核对标签指向、发布状态、下载文件和 SHA256SUMS，报告提交、版本、链接、验证结果及待实测项。仅归档或文档整理沿用现有产品版本。
+
+### 复用这份归档
+
+下次可直接把这段话交给 Agent，将最后一行替换成实际任务。
+
+> 先阅读仓库根目录的 ARCHIVE.md 和适用的 AGENTS.md，核对当前分支、工作区与最近提交。基于现有实现做最小必要改动，重视内存、包体积、用户数据和旧版兼容。按影响范围测试，遵循本次发布安排，交付时列明已经验证的内容和仍需实测的部分。
+>
+> 本次任务：［填写需求和期望结果］
+
 ## 下次从哪里继续
 
 - **继续维护**　克隆仓库后从 `main` 建分支。要复现此处的产品源码，使用 `git switch -c resume-013 v0.13.0`。要连本指南一起恢复，可用下方含本文件的归档提交或直接解压源码包。
