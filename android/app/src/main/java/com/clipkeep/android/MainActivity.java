@@ -231,8 +231,7 @@ public final class MainActivity extends Activity {
     }
     private void centerLocatedRow() {
         final int generation = loadGeneration;
-        // ListView can restore its previous stable ID during a data change.
-        // Wait for that layout, then use the actual wrapped card's bounds.
+        // Let ListView restore stable IDs and measure the wrapped card first.
         list.setSelection(locatedIndex);
         list.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             int attempts;
@@ -258,9 +257,17 @@ public final class MainActivity extends Activity {
                 int above = first == 0 ? Math.max(0, list.getChildAt(0).getTop() + delta) : 0;
                 int below = list.getLastVisiblePosition() == rows.size() - 1
                     ? Math.max(0, list.getHeight() - list.getChildAt(list.getChildCount() - 1).getBottom() - delta) : 0;
-                list.setPadding(0, above, 0, below);
-                list.setSelectionFromTop(locatedIndex, top - list.getListPaddingTop());
-                return false;
+                if (above != list.getPaddingTop() || below != list.getPaddingBottom()) {
+                    list.setPadding(0, above, 0, below);
+                    list.setSelectionFromTop(locatedIndex, top - list.getListPaddingTop());
+                    return false;
+                }
+                // Correct the visible children immediately. A second selection
+                // request can restore the row at the top when the dialog closes.
+                list.scrollListBy(-delta);
+                if (card.getTop() != top) return false;
+                list.getViewTreeObserver().removeOnPreDrawListener(this);
+                return true;
             }
         });
         list.requestLayout();

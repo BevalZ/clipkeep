@@ -53,7 +53,15 @@ public class PreviewLifecycleTest {
         app.store.clearHistory();
         long[] ids = new long[161];
         for (int i = 160; i >= 0; i--) {
-            ids[i] = app.store.save("record-" + i + "!" + (i == 80 ? "\n第二行\n第三行" : ""));
+            if (i == 79) {
+                android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888);
+                ByteArrayOutputStream png = new ByteArrayOutputStream();
+                image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, png);
+                image.recycle();
+                ids[i] = app.store.saveImage(png.toByteArray());
+            } else {
+                ids[i] = app.store.save("record-" + i + "!" + (i == 80 ? "\n第二行\n第三行" : ""));
+            }
         }
         Activity activity = instrumentation.startActivitySync(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
@@ -66,17 +74,17 @@ public class PreviewLifecycleTest {
             });
             ListView history = view[0];
             EditText search = (EditText) inputs.get(0);
-            for (int i : new int[]{80, 0, 160}) {
-                instrumentation.runOnMainSync(() -> search.setText("record-" + i + "!"));
+            for (int i : new int[]{80, 79, 0, 160, 1, 159}) {
+                instrumentation.runOnMainSync(() -> search.setText(i == 79 ? "图片" : "record-" + i + "!"));
                 await(() -> {
                     boolean[] ready = {false};
                     instrumentation.runOnMainSync(() -> ready[0] = history.getCount() == 1 && history.getItemIdAtPosition(0) == ids[i]);
                     return ready[0];
                 });
                 instrumentation.runOnMainSync(() -> history.getOnItemLongClickListener().onItemLongClick(history, history.getChildAt(0), 0, ids[i]));
-                if (i == 80) {
+                if (i == 80 || i == 79) {
                     click(instrumentation.getUiAutomation(), "预览");
-                    await(() -> visible(instrumentation.getUiAutomation(), "文本预览"));
+                    await(() -> visible(instrumentation.getUiAutomation(), i == 79 ? "图片预览" : "文本预览"));
                 }
                 click(instrumentation.getUiAutomation(), "定位到历史记录");
                 String[] details = {""};
@@ -93,8 +101,11 @@ public class PreviewLifecycleTest {
                             ViewGroup card = (ViewGroup) history.getChildAt(n);
                             String label = ((TextView) card.getChildAt(1)).getText().toString();
                             double delta = (card.getTop() + card.getBottom() - history.getHeight()) / 2.0;
-                            if (Math.abs(delta) <= 1 && label.startsWith("已定位")) details[0] = "";
-                            else details[0] += ", delta=" + delta + ", label=" + label;
+                            int position = history.getFirstVisiblePosition() + n;
+                            boolean above = i == 0 || (n > 0 && history.getItemIdAtPosition(position - 1) == ids[i - 1]);
+                            boolean below = i == 160 || (n + 1 < history.getChildCount() && history.getItemIdAtPosition(position + 1) == ids[i + 1]);
+                            if (Math.abs(delta) <= 1 && label.startsWith("已定位") && above && below) details[0] = "";
+                            else details[0] += ", delta=" + delta + ", label=" + label + ", neighbors=" + above + "/" + below;
                         }
                     });
                     if (details[0].isEmpty()) break;
