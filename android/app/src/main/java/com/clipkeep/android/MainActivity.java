@@ -231,26 +231,39 @@ public final class MainActivity extends Activity {
     }
     private void centerLocatedRow() {
         final int generation = loadGeneration;
-        list.post(() -> {
-            if (!started || generation != loadGeneration || locatedIndex < 0 || list.getHeight() == 0) return;
-            // Text cards wrap to one, two or three lines. Measure only the target
-            // and as many neighbors as will fit on screen, reusing a single view.
-            View card = adapter.getView(locatedIndex, null, list);
-            int width = View.MeasureSpec.makeMeasureSpec(list.getWidth(), View.MeasureSpec.EXACTLY);
-            card.measure(width, View.MeasureSpec.UNSPECIFIED);
-            int top = (list.getHeight() - card.getMeasuredHeight()) / 2;
-            int above = top, below = list.getHeight() - card.getMeasuredHeight() - top;
-            for (int i = locatedIndex - 1; i >= 0 && above > 0; i--) {
-                adapter.getView(i, card, list).measure(width, View.MeasureSpec.UNSPECIFIED);
-                above -= card.getMeasuredHeight() + list.getDividerHeight();
+        // ListView can restore its previous stable ID during a data change.
+        // Wait for that layout, then use the actual wrapped card's bounds.
+        list.setSelection(locatedIndex);
+        list.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            int attempts;
+            @Override public boolean onPreDraw() {
+                if (!started || generation != loadGeneration || locatedIndex < 0 || list.getHeight() == 0 || attempts++ >= 4) {
+                    list.getViewTreeObserver().removeOnPreDrawListener(this);
+                    return true;
+                }
+                int first = list.getFirstVisiblePosition();
+                View card = list.getChildAt(locatedIndex - first);
+                if (card == null) {
+                    list.setSelection(locatedIndex);
+                    return false;
+                }
+                int top = (list.getHeight() - card.getHeight()) / 2;
+                int delta = top - card.getTop();
+                if (delta == 0) {
+                    list.getViewTreeObserver().removeOnPreDrawListener(this);
+                    return true;
+                }
+                // If the first or last row would leave insufficient room, add
+                // just enough padding there to prevent ListView snapping back.
+                int above = first == 0 ? Math.max(0, list.getChildAt(0).getTop() + delta) : 0;
+                int below = list.getLastVisiblePosition() == rows.size() - 1
+                    ? Math.max(0, list.getHeight() - list.getChildAt(list.getChildCount() - 1).getBottom() - delta) : 0;
+                list.setPadding(0, above, 0, below);
+                list.setSelectionFromTop(locatedIndex, top - list.getListPaddingTop());
+                return false;
             }
-            for (int i = locatedIndex + 1; i < rows.size() && below > 0; i++) {
-                adapter.getView(i, card, list).measure(width, View.MeasureSpec.UNSPECIFIED);
-                below -= card.getMeasuredHeight() + list.getDividerHeight();
-            }
-            list.setPadding(0, Math.max(0, above), 0, Math.max(0, below));
-            list.setSelectionFromTop(locatedIndex, top - list.getPaddingTop());
         });
+        list.requestLayout();
     }
     private <T> void task(Callable<T> work, Consumer<T> complete) {
         if (busy) { toast("正在处理，请稍候"); return; }

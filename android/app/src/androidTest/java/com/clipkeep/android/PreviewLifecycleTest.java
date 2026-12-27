@@ -74,21 +74,33 @@ public class PreviewLifecycleTest {
                     return ready[0];
                 });
                 instrumentation.runOnMainSync(() -> history.getOnItemLongClickListener().onItemLongClick(history, history.getChildAt(0), 0, ids[i]));
-                if (i == 80) click(instrumentation.getUiAutomation(), "预览");
+                if (i == 80) {
+                    click(instrumentation.getUiAutomation(), "预览");
+                    await(() -> visible(instrumentation.getUiAutomation(), "文本预览"));
+                }
                 click(instrumentation.getUiAutomation(), "定位到历史记录");
-                await(() -> {
-                    boolean[] centered = {false};
+                String[] details = {""};
+                long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                do {
+                    instrumentation.waitForIdleSync();
                     instrumentation.runOnMainSync(() -> {
+                        details[0] = "target=" + i + ", search=" + search.getText() + ", count=" + history.getCount()
+                            + ", first=" + history.getFirstVisiblePosition() + ", height=" + history.getHeight()
+                            + ", padding=" + history.getListPaddingTop() + "/" + history.getListPaddingBottom();
                         if (search.length() > 0 || history.getCount() <= 1) return;
                         for (int n = 0; n < history.getChildCount(); n++) {
                             if (history.getItemIdAtPosition(history.getFirstVisiblePosition() + n) != ids[i]) continue;
                             ViewGroup card = (ViewGroup) history.getChildAt(n);
-                            centered[0] = Math.abs(card.getTop() + card.getBottom() - history.getHeight()) <= 2
-                                && ((TextView) card.getChildAt(1)).getText().toString().startsWith("已定位");
+                            String label = ((TextView) card.getChildAt(1)).getText().toString();
+                            double delta = (card.getTop() + card.getBottom() - history.getHeight()) / 2.0;
+                            if (Math.abs(delta) <= 1 && label.startsWith("已定位")) details[0] = "";
+                            else details[0] += ", delta=" + delta + ", label=" + label;
                         }
                     });
-                    return centered[0];
-                });
+                    if (details[0].isEmpty()) break;
+                    Thread.sleep(50);
+                } while (System.nanoTime() < until);
+                assertTrue(details[0], details[0].isEmpty());
             }
         } finally {
             instrumentation.runOnMainSync(activity::finish);
