@@ -412,29 +412,48 @@ async fn list_clips(
             limit.unwrap_or(1000),
         )
         .map_err(to_err)?;
-        let mask = core.settings.read().map_err(to_err)?.mask_sensitive;
-        for clip in &mut clips {
-            if mask && clip.note.as_deref().is_some_and(search::sensitive) {
-                clip.note = None;
-            }
-            if mask && clip.kind == db::KIND_TEXT && search::sensitive(&clip.preview) {
-                clip.note = None;
-                clip.preview = "敏感内容 · 按空格查看".into();
-                clip.color = None;
-                clip.truncated = false;
-                clip.masked = true;
-            }
-            if let Some(file) = &clip.file {
-                clip.thumb = core
-                    .images
-                    .thumb_path(file)
-                    .map(|path| path.to_string_lossy().into_owned());
-            }
-        }
+        prepare_clip_previews(&core, &mut clips)?;
         Ok(clips)
     })
     .await
     .map_err(to_err)?
+}
+
+#[tauri::command]
+async fn locate_clip(app: AppHandle, id: i64, limit: usize) -> CmdResult<Option<db::HistoryPage>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        let mut page = db::locate_clip(&*core.conn()?, id, limit).map_err(to_err)?;
+        if let Some(page) = &mut page {
+            prepare_clip_previews(&core, &mut page.rows)?;
+        }
+        Ok(page)
+    })
+    .await
+    .map_err(to_err)?
+}
+
+fn prepare_clip_previews(core: &Core, clips: &mut [db::Clip]) -> CmdResult<()> {
+    let mask = core.settings.read().map_err(to_err)?.mask_sensitive;
+    for clip in clips {
+        if mask && clip.note.as_deref().is_some_and(search::sensitive) {
+            clip.note = None;
+        }
+        if mask && clip.kind == db::KIND_TEXT && search::sensitive(&clip.preview) {
+            clip.note = None;
+            clip.preview = "敏感内容 · 按空格查看".into();
+            clip.color = None;
+            clip.truncated = false;
+            clip.masked = true;
+        }
+        if let Some(file) = &clip.file {
+            clip.thumb = core
+                .images
+                .thumb_path(file)
+                .map(|path| path.to_string_lossy().into_owned());
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -3147,6 +3166,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_clips,
+            locate_clip,
             preview_clean_clips,
             clean_clips,
             get_clip_text,

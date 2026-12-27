@@ -92,12 +92,33 @@ final class ClipStore extends SQLiteOpenHelper {
         }
         return removedImages;
     }
+    static final class Page {
+        final int offset;
+        final List<Row> rows;
+        Page(int offset, List<Row> rows) { this.offset = offset; this.rows = rows; }
+    }
+
+    // Keep the rank and page under the same lock as writes. Compare the indexed
+    // sort keys, including the ID tie-break, without loading preceding previews.
+    synchronized Page locate(long id) throws IOException {
+        int position;
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT (SELECT COUNT(*) FROM clips b WHERE (b.pinned,b.updated,b._id) > (a.pinned,a.updated,a._id))"
+                + " FROM clips a WHERE a._id=?", new String[]{Long.toString(id)})) {
+            if (!c.moveToFirst()) throw new IOException("这条记录已不存在");
+            position = c.getInt(0);
+        }
+        int offset = Math.max(0, position - PAGE_SIZE / 2);
+        return new Page(offset, list("", false, offset));
+    }
+
     synchronized List<Row> list(String query, boolean favorites, int offset) {
         String where = favorites ? "favorite=1" : "1=1";
         String[] args = null;
         if (!query.isEmpty()) {
-            where += " AND content LIKE ? ESCAPE '\\'";
-            args = new String[]{"%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"};
+            where += " AND (content LIKE ? ESCAPE '\\' OR (kind=1 AND preview LIKE ? ESCAPE '\\'))";
+            String pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            args = new String[]{pattern, pattern};
         }
         ArrayList<Row> rows = new ArrayList<>(PAGE_SIZE + 1);
         try (Cursor c = getReadableDatabase().rawQuery("SELECT _id,preview,updated,bytes,favorite,pinned,kind FROM clips WHERE " + where

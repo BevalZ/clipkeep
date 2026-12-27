@@ -32,6 +32,24 @@ public class StorageTest {
         store.save("literal % _ \\"); assertEquals(1, store.list("% _ \\", false, 0).size());
         try { store.save("cklan1://secret"); fail("pairing code stored"); } catch (IOException expected) { }
     }
+    @Test public void locateImageAcrossPagesWithEqualTimestamps() throws Exception {
+        for (int i = 0; i < 80; i++) store.save("older " + i);
+        long image = store.saveImage(png());
+        for (int i = 0; i < 80; i++) store.save("newer " + i);
+        store.getWritableDatabase().execSQL("UPDATE clips SET updated=123");
+        store.toggle(image, true);
+        assertEquals(image, store.list("图片", true, 0).get(0).id);
+        ClipStore.Page page = store.locate(image);
+        assertEquals(40, page.offset);
+        assertEquals(ClipStore.PAGE_SIZE + 1, page.rows.size());
+        assertEquals("newer 0", page.rows.get(39).preview);
+        assertEquals(image, page.rows.get(40).id);
+        assertEquals("older 79", page.rows.get(41).preview);
+        store.toggle(image, false);
+        assertEquals(image, store.locate(image).rows.get(0).id);
+        store.delete(image);
+        assertThrows(IOException.class, () -> store.locate(image));
+    }
     @Test public void testDuplicateRowsAreRemovedAndFlagsMerged() throws Exception {
         android.database.sqlite.SQLiteDatabase db = store.getWritableDatabase();
         android.content.ContentValues first = new android.content.ContentValues();

@@ -5,7 +5,7 @@
 <p align="center">按 Win+V 找回复制过的文字和图片，在 Windows 与 Android 之间加密互传。</p>
 <p align="center">
   <a href="https://github.com/BevalZ/clipkeep/releases/latest">下载 Windows 版</a> ·
-  <a href="https://github.com/BevalZ/clipkeep/releases/tag/v0.6.3">下载 Android 版</a> ·
+  <a href="https://github.com/BevalZ/clipkeep/releases/tag/v0.14.0">下载 Android 版</a> ·
   <a href="RELEASE_NOTES.md">更新说明</a> ·
   <a href="https://github.com/BevalZ/clipkeep/issues">反馈问题</a>
 </p>
@@ -31,6 +31,13 @@
 | Android 9 及以上 | `clipkeep-<版本>-android.apk` | 复制内容后点「粘贴保存」，或从其他应用分享给拾贴。点记录复制，长按可预览、收藏、置顶或发送。 |
 
 Windows 需要 WebView2 Runtime，启动时会请求管理员权限，以便向管理员窗口粘贴。当前 Windows 发布包未做 Authenticode 签名。Android 的 `.aab` 用于商店分发，手机安装请选择 APK。两端分别发布，部分版本只包含 Windows。校验文件 `SHA256SUMS` 随安装包提供。[全部版本](https://github.com/BevalZ/clipkeep/releases) · [Android 签名指纹](RELEASE_NOTES.md#安装包)
+
+## 从搜索结果查看前后复制的内容
+
+找到一条记录后，选择「定位到历史记录」。拾贴会清空搜索和筛选，回到全部历史，把这条记录放在列表正中并标出「已定位」。上下滚动就能查看相邻的文字和图片。列表沿用原来的置顶顺序，定位不会写入剪贴板或更新复制时间。
+
+- **Windows**　右键记录或点卡片上的定位图标。键盘选中记录后按 `Ctrl+J` 也可以。收藏、分组和预览里都能定位，包括排在前 1000 条以后的搜索命中项。
+- **Android**　长按记录或打开预览，点「定位到历史记录」。搜索「图片」可以找到图片记录。定位后会同时载入相邻记录，原本分属两页的内容也能一起查看。
 
 ## 在 Windows 上查找和整理记录
 
@@ -136,6 +143,7 @@ Windows 需要 WebView2 Runtime，启动时会请求管理员权限，以便向�
 | `Enter` / `Shift+Enter` | 粘贴到原输入位置 / 仅复制 |
 | `Ctrl+1` ～ `Ctrl+9` | 按卡片上的数字粘贴第 1～9 条 |
 | `Space` / `Ctrl+Space` | 预览全文或图片，在搜索框输入关键词时用 `Ctrl+Space` |
+| `Ctrl+J` | 在全部历史中居中显示当前选中或正在预览的记录 |
 | `Ctrl+O` | 用默认浏览器打开记录中的首个 HTTP 或 HTTPS 链接 |
 | `Ctrl+P` / `Ctrl+S` | 切换置顶 / 收藏 |
 | `Delete` / `Ctrl+D` | 删除选中记录。`Delete` 默认弹窗确认，`Ctrl+D` 直接删除 |

@@ -12,8 +12,8 @@ const LIST_LIMIT: i64 = 1000;
 /// Favorites, pinned, and grouped items are kept forever and don't count toward the size budget;
 /// only loose history is auto-trimmed.
 const KEEP_FOREVER: &str = "(favorite = 1 OR pinned = 1 OR group_id IS NOT NULL)";
-/// Pinned first, then newest first, in every view.
-const ORDER: &str = "ORDER BY pinned DESC, pinned_at DESC, updated_at DESC";
+/// Make the order indexes' implicit rowid tie-break explicit for pagination and lookup.
+const ORDER: &str = "ORDER BY pinned DESC, pinned_at DESC, updated_at DESC, id ASC";
 
 pub const KIND_TEXT: &str = "text";
 pub const KIND_IMAGE: &str = "image";
@@ -620,6 +620,37 @@ pub fn list_page(
     list_at_page(conn, scope, query, now_ms(), offset, limit)
 }
 
+#[derive(Serialize)]
+pub struct HistoryPage {
+    pub offset: usize,
+    pub rows: Vec<Clip>,
+}
+
+/// Rank visible IDs in exactly the same order as the unfiltered panel. Only the
+/// requested neighborhood needs previews, even for a match deep in the history.
+pub fn locate_clip(
+    conn: &Connection,
+    id: i64,
+    limit: usize,
+) -> rusqlite::Result<Option<HistoryPage>> {
+    let position = conn
+        .prepare_cached(&format!(
+            "SELECT position FROM (
+                SELECT id, row_number() OVER ({ORDER}) - 1 AS position
+                FROM clips INDEXED BY idx_clips_order WHERE delete_at IS NULL
+             ) WHERE id = ?1"
+        ))?
+        .query_row([id], |row| row.get::<_, i64>(0))
+        .optional()?;
+    let Some(position) = position else {
+        return Ok(None);
+    };
+    let limit = limit.clamp(1, LIST_LIMIT as usize);
+    let offset = (position as usize).saturating_sub(limit / 2);
+    let rows = list_page(conn, Scope::All, "", offset, limit)?;
+    Ok(Some(HistoryPage { offset, rows }))
+}
+
 #[cfg(test)]
 pub(crate) fn list_at(
     conn: &Connection,
@@ -804,7 +835,13 @@ pub(crate) fn list_at_page(
 ) -> rusqlite::Result<Vec<Clip>> {
     let parsed = crate::search::parse_query(query);
     let max_rows = LIST_LIMIT as usize;
-    let page_limit = limit.min(max_rows.saturating_sub(offset));
+    // A located history window can start beyond the first 1000 records. Keep
+    // both the response size and the existing search/filtered views bounded.
+    let page_limit = if matches!(scope, Scope::All) && query.is_empty() {
+        limit.min(max_rows)
+    } else {
+        limit.min(max_rows.saturating_sub(offset))
+    };
     if parsed.impossible || page_limit == 0 {
         return Ok(Vec::new());
     }
@@ -2510,6 +2547,46 @@ mod tests {
         assert_eq!(ids_at("/today /link"), vec![today]);
         assert_eq!(ids_at("/to2026-01"), vec![jan2026, y2025]);
         assert_eq!(ids_at("/2026-06to"), vec![today, yest]);
+    }
+
+    #[test]
+    fn locating_history_handles_ties_pins_images_and_hidden_deletions() {
+        let conn = mem();
+        conn.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1300)
+             INSERT INTO clips(id,kind,content,preview,hash,size,created_at,updated_at)
+             SELECT i,'text','item '||i,'same preview','hash-'||i,12,1,1 FROM n;
+             UPDATE clips SET kind='image', content='photo.png', source='photo.png', preview=NULL, favorite=1 WHERE id=1200;
+             UPDATE clips SET pinned=1, pinned_at=id WHERE id IN (1201,1300);
+             UPDATE clips SET delete_at=123 WHERE id=1199;",
+        )
+        .unwrap();
+        let image = list_page(&conn, Scope::Favorites, "/img photo", 0, 1).unwrap();
+        let page = locate_clip(&conn, image[0].id, 5).unwrap().unwrap();
+        assert_eq!(page.offset, 1198);
+        assert_eq!(
+            page.rows.iter().map(|c| c.id).collect::<Vec<_>>(),
+            [1197, 1198, 1200, 1202, 1203]
+        );
+        assert_eq!(page.rows[2].file.as_deref(), Some("photo.png"));
+        let next = list_page(&conn, Scope::All, "", page.offset + 5, 1).unwrap();
+        assert_eq!(next[0].id, 1204);
+        let first = locate_clip(&conn, 1300, 5).unwrap().unwrap();
+        assert_eq!(first.offset, 0);
+        assert_eq!([first.rows[0].id, first.rows[1].id], [1300, 1201]);
+        let last = locate_clip(&conn, 1299, 5).unwrap().unwrap();
+        assert_eq!(last.rows.len(), 3);
+        assert_eq!(last.rows[2].id, 1299);
+        assert!(locate_clip(&conn, 1199, 5).unwrap().is_none());
+        assert!(locate_clip(&conn, -1, 5).unwrap().is_none());
+        assert_eq!(
+            locate_clip(&conn, 1, usize::MAX)
+                .unwrap()
+                .unwrap()
+                .rows
+                .len(),
+            LIST_LIMIT as usize
+        );
     }
 
     #[test]

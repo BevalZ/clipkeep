@@ -10,6 +10,7 @@ import android.text.InputFilter;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.*;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import org.json.*;
 import java.io.*;
@@ -27,8 +28,9 @@ public final class MainActivity extends Activity {
     private EditText search;
     private TextView pageLabel, status;
     private Button previous, next, favorites;
-    private boolean onlyFavorites, started, busy, hasNext;
+    private boolean onlyFavorites, started, busy, hasNext, clearingSearch;
     private int offset, loadGeneration;
+    private int locatedIndex = -1;
     private Future<?> loadTask;
     private String lastClipboard = "";
     private final ClipboardManager.OnPrimaryClipChangedListener clipboardListener = this::captureAutomatic;
@@ -68,6 +70,11 @@ public final class MainActivity extends Activity {
         actions.addView(favorites, weight()); root.addView(actions);
         status = label("点击条目复制 · 长按查看更多操作", 12); root.addView(status);
         list = new ListView(this); list.setDividerHeight(dp(6)); list.setCacheColorHint(Color.TRANSPARENT);
+        list.setClipToPadding(false);
+        // The keyboard may finish closing after the database result arrives.
+        list.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (locatedIndex >= 0 && (b - t != oldB - oldT || r - l != oldR - oldL)) centerLocatedRow();
+        });
         adapter = new BaseAdapter() {
             @Override public int getCount() { return rows.size(); }
             @Override public Object getItem(int position) { return rows.get(position); }
@@ -77,14 +84,16 @@ public final class MainActivity extends Activity {
                 LinearLayout card;
                 if (recycled == null) {
                     card = column(); card.setPadding(dp(14), dp(10), dp(14), dp(10));
-                    card.setBackgroundColor(Color.WHITE);
                     TextView body = label("", 16); body.setMaxLines(3); body.setEllipsize(TextUtils.TruncateAt.END);
                     card.addView(body); card.addView(label("", 12));
                 } else card = (LinearLayout) recycled;
                 ClipStore.Row clip = rows.get(position);
+                boolean located = position == locatedIndex;
+                card.setBackgroundColor(located ? Color.rgb(209, 244, 241) : Color.WHITE);
                 ((TextView) card.getChildAt(0)).setText(clip.preview);
                 ((TextView) card.getChildAt(1)).setText(getString(R.string.clip_metadata,
-                    clip.pinned ? getString(R.string.pinned_prefix) : "", clip.favorite ? getString(R.string.favorite_prefix) : "",
+                    (located ? getString(R.string.located_prefix) : "") + (clip.pinned ? getString(R.string.pinned_prefix) : ""),
+                    clip.favorite ? getString(R.string.favorite_prefix) : "",
                     android.text.format.DateFormat.format("MM-dd HH:mm", clip.updated), size(clip.bytes)));
                 return card;
             }
@@ -100,8 +109,11 @@ public final class MainActivity extends Activity {
         list.setEmptyView(empty);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout pages = row();
-        previous = button("上一页", () -> { offset = Math.max(0, offset - ClipStore.PAGE_SIZE); reload(); });
-        next = button("下一页", () -> { if (hasNext) { offset += ClipStore.PAGE_SIZE; reload(); } });
+        previous = button("上一页", () -> {
+            int count = Math.min(offset, ClipStore.PAGE_SIZE);
+            if (count > 0) { offset -= count; loadPage(null, count); }
+        });
+        next = button("下一页", () -> { if (hasNext) { offset += rows.size(); reload(); } });
         pageLabel = label("第 1 页", 13); pageLabel.setGravity(Gravity.CENTER);
         pages.addView(previous); pages.addView(pageLabel, weight()); pages.addView(next); root.addView(pages);
         root.addView(button("清理普通历史", () -> show(new AlertDialog.Builder(this).setTitle("清理普通历史？")
@@ -113,6 +125,7 @@ public final class MainActivity extends Activity {
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (clearingSearch) return;
                 ++loadGeneration; handler.removeCallbacks(searchLater); handler.postDelayed(searchLater, 180);
             }
             public void afterTextChanged(Editable value) { }
@@ -139,7 +152,7 @@ public final class MainActivity extends Activity {
         if (sending != null) sending.cancel();
         previews.clear();
         if (dialog != null) { dialog.dismiss(); dialog = null; }
-        rows.clear(); adapter.notifyDataSetChanged();
+        locatedIndex = -1; rows.clear(); adapter.notifyDataSetChanged();
         super.onStop();
     }
     @Override public void onTrimMemory(int level) {
@@ -169,7 +182,12 @@ public final class MainActivity extends Activity {
             }
         }
     }
-    private void reload() {
+    private void reload() { loadPage(null, ClipStore.PAGE_SIZE); }
+    private void locate(long id) {
+        handler.removeCallbacks(searchLater);
+        loadPage(id, ClipStore.PAGE_SIZE);
+    }
+    private void loadPage(Long locateId, int count) {
         if (!started) return;
         final int generation = ++loadGeneration;
         String query = search.getText().toString(); boolean fav = onlyFavorites; int pageOffset = offset;
@@ -177,19 +195,62 @@ public final class MainActivity extends Activity {
         try {
             loadTask = app.worker.submit(() -> {
                 try {
-                    List<ClipStore.Row> result = app.store.list(query, fav, pageOffset);
+                    ClipStore.Page result = locateId == null
+                        ? new ClipStore.Page(pageOffset, app.store.list(query, fav, pageOffset)) : app.store.locate(locateId);
                     handler.post(() -> {
                         if (!started || generation != loadGeneration) return;
-                        if (result.isEmpty() && offset > 0) { offset = Math.max(0, offset - ClipStore.PAGE_SIZE); reload(); return; }
-                        hasNext = result.size() > ClipStore.PAGE_SIZE;
-                        rows.clear(); rows.addAll(result.subList(0, Math.min(result.size(), ClipStore.PAGE_SIZE)));
-                        adapter.notifyDataSetChanged(); list.setSelection(0);
+                        if (result.rows.isEmpty() && offset > 0) { offset = Math.max(0, offset - ClipStore.PAGE_SIZE); reload(); return; }
+                        int target = -1;
+                        if (locateId != null) {
+                            for (int i = 0; i < Math.min(count, result.rows.size()); i++) {
+                                if (result.rows.get(i).id == locateId) { target = i; break; }
+                            }
+                            if (target < 0) { toast("这条记录已不存在"); return; }
+                            clearingSearch = true;
+                            search.setText("");
+                            clearingSearch = false;
+                            onlyFavorites = false; favorites.setText("收藏");
+                            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(search.getWindowToken(), 0);
+                        }
+                        locatedIndex = target;
+                        offset = result.offset;
+                        hasNext = result.rows.size() > count;
+                        rows.clear(); rows.addAll(result.rows.subList(0, Math.min(result.rows.size(), count)));
+                        list.setPadding(0, 0, 0, 0);
+                        adapter.notifyDataSetChanged();
+                        if (locatedIndex >= 0) centerLocatedRow();
+                        else list.setSelection(0);
                         previous.setEnabled(offset > 0); next.setEnabled(hasNext);
-                        pageLabel.setText(getString(R.string.page_number, offset / ClipStore.PAGE_SIZE + 1));
+                        pageLabel.setText(offset % ClipStore.PAGE_SIZE == 0 && count == ClipStore.PAGE_SIZE
+                            ? getString(R.string.page_number, offset / ClipStore.PAGE_SIZE + 1)
+                            : getString(R.string.history_range, offset + 1, offset + rows.size()));
                     });
                 } catch (Exception error) { handler.post(() -> { if (started && generation == loadGeneration) toast(error.getMessage()); }); }
             });
         } catch (RejectedExecutionException error) { toast("正在处理，请稍后重试"); }
+    }
+    private void centerLocatedRow() {
+        final int generation = loadGeneration;
+        list.post(() -> {
+            if (!started || generation != loadGeneration || locatedIndex < 0 || list.getHeight() == 0) return;
+            // Text cards wrap to one, two or three lines. Measure only the target
+            // and as many neighbors as will fit on screen, reusing a single view.
+            View card = adapter.getView(locatedIndex, null, list);
+            int width = View.MeasureSpec.makeMeasureSpec(list.getWidth(), View.MeasureSpec.EXACTLY);
+            card.measure(width, View.MeasureSpec.UNSPECIFIED);
+            int top = (list.getHeight() - card.getMeasuredHeight()) / 2;
+            int above = top, below = list.getHeight() - card.getMeasuredHeight() - top;
+            for (int i = locatedIndex - 1; i >= 0 && above > 0; i--) {
+                adapter.getView(i, card, list).measure(width, View.MeasureSpec.UNSPECIFIED);
+                above -= card.getMeasuredHeight() + list.getDividerHeight();
+            }
+            for (int i = locatedIndex + 1; i < rows.size() && below > 0; i++) {
+                adapter.getView(i, card, list).measure(width, View.MeasureSpec.UNSPECIFIED);
+                below -= card.getMeasuredHeight() + list.getDividerHeight();
+            }
+            list.setPadding(0, Math.max(0, above), 0, Math.max(0, below));
+            list.setSelectionFromTop(locatedIndex, top - list.getPaddingTop());
+        });
     }
     private <T> void task(Callable<T> work, Consumer<T> complete) {
         if (busy) { toast("正在处理，请稍候"); return; }
@@ -276,7 +337,8 @@ public final class MainActivity extends Activity {
             if (!previews.isCurrent(generation)) return;
             if (bitmap == null) { toast("图片无法预览"); return; }
             ImageView preview = new ImageView(this); preview.setImageBitmap(bitmap); preview.setAdjustViewBounds(true);
-            show(new AlertDialog.Builder(this).setTitle("图片预览").setView(preview).setPositiveButton("关闭", null).create(),
+            show(new AlertDialog.Builder(this).setTitle("图片预览").setView(preview)
+                .setNeutralButton(R.string.locate, (d, w) -> locate(id)).setPositiveButton("关闭", null).create(),
                 () -> preview.setImageDrawable(null));
         });
     }
@@ -288,7 +350,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void clipActions(ClipStore.Row clip) {
-        String[] choices = {"复制", "预览", clip.favorite ? "取消收藏" : "收藏", clip.pinned ? "取消置顶" : "置顶", "发送到设备", "系统分享", "删除"};
+        String[] choices = {"复制", "预览", getString(R.string.locate), clip.favorite ? "取消收藏" : "收藏", clip.pinned ? "取消置顶" : "置顶", "发送到设备", "系统分享", "删除"};
         show(new AlertDialog.Builder(this).setTitle(clip.image ? "图片操作" : "文本操作").setItems(choices, (d, index) -> {
             if (index == 0) copy(clip.id);
             else if (index == 1 && clip.image) previewImage(clip.id);
@@ -296,12 +358,14 @@ public final class MainActivity extends Activity {
                 TextView preview = label(text.substring(0, Math.min(text.length(), 16000)) + (text.length() > 16000 ? "\n\n… 预览仅显示前 16000 字，复制与局域网发送使用全文。" : ""), 16);
                 preview.setTextIsSelectable(true); preview.setPadding(dp(20), dp(12), dp(20), dp(12));
                 ScrollView scroll = new ScrollView(this); scroll.addView(preview);
-                show(new AlertDialog.Builder(this).setTitle("文本预览").setView(scroll).setPositiveButton("关闭", null).create());
+                show(new AlertDialog.Builder(this).setTitle("文本预览").setView(scroll)
+                    .setNeutralButton(R.string.locate, (a, w) -> locate(clip.id)).setPositiveButton("关闭", null).create());
             });
-            else if (index == 2 || index == 3) task(() -> { app.store.toggle(clip.id, index == 2); return true; }, done -> reload());
-            else if (index == 4) sendDialog(clip.id);
-            else if (index == 5 && clip.image) shareImage(clip.id);
-            else if (index == 5) task(() -> app.store.text(clip.id), text -> {
+            else if (index == 2) locate(clip.id);
+            else if (index == 3 || index == 4) task(() -> { app.store.toggle(clip.id, index == 3); return true; }, done -> reload());
+            else if (index == 5) sendDialog(clip.id);
+            else if (index == 6 && clip.image) shareImage(clip.id);
+            else if (index == 6) task(() -> app.store.text(clip.id), text -> {
                 // Binder transactions are bounded; large texts use the LAN protocol instead.
                 if (text.length() > 64000) { toast("长文本请使用局域网发送"); return; }
                 startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "分享文本"));

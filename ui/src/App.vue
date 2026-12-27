@@ -103,12 +103,23 @@ const heights = { compact: 74, standard: 118, comfortable: 158 };
 const rowHeight = computed(() => heights[density.value]);
 const scrollTop = ref(0);
 const viewportHeight = ref(600);
+const historyOffset = ref(0);
+const fullHistory = computed(() => scope.value === "all" && !query.value);
+const locatedId = ref<number | null>(null);
+let pendingLocation: number | null = null;
+let centeredTop: number | null = null;
+// Add just enough room to center even the first or last card.
+const spaceAbove = ref(0);
+const spaceBelow = ref(0);
+const localTop = computed(() => scrollTop.value - spaceAbove.value);
 const OVERSCAN = 2;
-const startRow = computed(() => Math.max(0, Math.floor(scrollTop.value / rowHeight.value) - OVERSCAN));
-const endRow = computed(() => Math.min(clips.value.length, Math.ceil((scrollTop.value + viewportHeight.value) / rowHeight.value) + OVERSCAN));
+const startRow = computed(() => Math.max(0, Math.floor(localTop.value / rowHeight.value) - OVERSCAN));
+const endRow = computed(() => Math.min(clips.value.length, Math.ceil((localTop.value + viewportHeight.value) / rowHeight.value) + OVERSCAN));
 const visibleClips = computed(() => clips.value.slice(startRow.value, endRow.value).map((c, index) => ({ c, i: startRow.value + index })));
 const listResize = new ResizeObserver(([entry]) => {
-  if (entry) viewportHeight.value = entry.contentRect.height;
+  if (!entry) return;
+  viewportHeight.value = entry.target.clientHeight;
+  if (centeredTop !== null) centerLocation();
 });
 watch(listEl, (element, previous) => {
   if (previous) listResize.unobserve(previous);
@@ -180,7 +191,7 @@ const noteInput = ref<HTMLInputElement | null>(null);
 const detailsError = ref("");
 const detailsBusy = ref(false);
 const pinDrag = ref<number | null>(null);
-const canSortPins = computed(() => scope.value === "all" && !query.value && !picked.value.length);
+const canSortPins = computed(() => fullHistory.value && !historyOffset.value && !picked.value.length);
 const variables = ["{{date}}", "{{time}}", "{{datetime}}", "{{clipboard}}", "{{cursor}}"];
 
 let noticeTimer: number | undefined;
@@ -237,6 +248,89 @@ let loadSeq = 0;
 let loading = false;
 let pendingReload: boolean | null = null;
 let updatingSelection: number[] | null = null;
+
+function resetLocation() {
+  pendingLocation = null;
+  centeredTop = null;
+  locatedId.value = null;
+  spaceAbove.value = spaceBelow.value = 0;
+}
+
+function locateClip(clip: Clip) {
+  if (picked.value.length || editing.value || cleanBusy.value) return;
+  closeMenus();
+  if (previewClip.value) closePreview();
+  window.clearTimeout(searchTimer);
+  pendingLocation = clip.id;
+  void reload(true);
+}
+
+// Store a position relative to the entire history, independent of the current page.
+function historyScroll() {
+  return Math.max(0, (listEl.value?.scrollTop ?? scrollTop.value) - spaceAbove.value + historyOffset.value * rowHeight.value);
+}
+
+function setListScroll(top: number) {
+  const list = listEl.value;
+  if (!list) return;
+  list.scrollTop = top;
+  scrollTop.value = list.scrollTop;
+  showBackToTop.value = historyOffset.value > 0 || scrollTop.value > 0;
+}
+
+function centerLocation() {
+  const list = listEl.value;
+  const index = clips.value.findIndex((clip) => clip.id === locatedId.value);
+  if (!list || index < 0) return;
+  const seq = loadSeq;
+  const style = getComputedStyle(list);
+  const inset = parseFloat(style.paddingTop);
+  // The space between cards is included in the fixed slot height.
+  const center = inset + (index + 0.5) * rowHeight.value - 3;
+  const top = center - list.clientHeight / 2;
+  const height = inset + clips.value.length * rowHeight.value + parseFloat(style.paddingBottom);
+  spaceAbove.value = Math.max(0, -top);
+  spaceBelow.value = Math.max(0, center + list.clientHeight / 2 - height);
+  nextTick(() => {
+    if (seq !== loadSeq || locatedId.value === null) return;
+    setListScroll(top + spaceAbove.value);
+    centeredTop = scrollTop.value;
+    saveUi({ scrollTop: historyScroll() });
+  });
+}
+
+async function showLocation(id: number, seq: number) {
+  const limit = PAGE_SIZE * 2;
+  const result = await api.locateClip(id, limit + 1);
+  if (seq !== loadSeq) return;
+  pendingLocation = null;
+  const index = result?.rows.findIndex((row) => row.id === id) ?? -1;
+  if (!result || index < 0 || index >= limit) {
+    flash("这条记录已不存在");
+    return;
+  }
+
+  // Commit the new view only after finding the exact ID. The query and scope
+  // watchers must not replace this window with the first page of history.
+  restoring = true;
+  selectScope("all");
+  query.value = "";
+  cleanSummary.value = null;
+  restoreScroll = 0;
+  historyOffset.value = result.offset;
+  hasMore.value = result.rows.length > limit;
+  clips.value = result.rows.slice(0, limit);
+  rememberTags(clips.value);
+  selected.value = index;
+  locatedId.value = id;
+  centeredTop = null;
+  await nextTick();
+  restoring = false;
+  if (seq !== loadSeq) return;
+  centerLocation();
+  if (!preserveExplorerRename.value) searchEl.value?.focus({ preventScroll: true });
+}
+
 async function reload(keepScroll = false) {
   if (!windowShown.value || page.value !== "list" || sequencing.value) return;
   const seq = ++loadSeq;
@@ -244,34 +338,45 @@ async function reload(keepScroll = false) {
   loading = true;
   loadingMore.value = false;
   const prev = keepScroll ? (listEl.value?.scrollTop ?? 0) : 0;
+  const restoreRow = Math.floor(restoreScroll / rowHeight.value);
+  const offset = !fullHistory.value ? 0 : keepScroll ? historyOffset.value : Math.max(0, restoreRow - PAGE_SIZE);
+  const restoreTop = restoreScroll - offset * rowHeight.value;
   const desiredRows = keepScroll
     ? Math.max(PAGE_SIZE, clips.value.length)
     : restoreScroll > 0
-      ? Math.max(PAGE_SIZE, Math.ceil((restoreScroll + viewportHeight.value) / rowHeight.value) + 10)
+      ? Math.max(PAGE_SIZE, Math.ceil((restoreTop + viewportHeight.value) / rowHeight.value) + 10)
       : PAGE_SIZE;
   const pageLimit = Math.min(MAX_LIST_ROWS, desiredRows);
   const requestLimit = pageLimit < MAX_LIST_ROWS ? pageLimit + 1 : MAX_LIST_ROWS;
-  const wantsClean = searchState.value.clean && !paletteOpen.value;
-  if (wantsClean) {
-    cleanLoading.value = true;
-  } else {
-    cleanSummary.value = null;
-    cleanLoading.value = false;
-  }
   try {
-    const listPromise = api.listClips(scope.value, activeGroup.value, query.value, 0, requestLimit);
+    if (pendingLocation !== null) {
+      await showLocation(pendingLocation, seq);
+      return;
+    }
+    const wantsClean = searchState.value.clean && !paletteOpen.value;
+    cleanLoading.value = wantsClean;
+    if (!wantsClean) cleanSummary.value = null;
+    const listPromise = api.listClips(scope.value, activeGroup.value, query.value, offset, requestLimit);
     const cleanPromise = wantsClean
       ? api.previewCleanClips(scope.value, activeGroup.value, query.value)
       : Promise.resolve(null);
     const [rows, summary] = await Promise.all([listPromise, cleanPromise]);
     if (seq !== loadSeq) return;
+    if (offset && !rows.length) {
+      restoreScroll = 0;
+      pendingReload = false;
+      return;
+    }
+    historyOffset.value = offset;
+    if (!keepScroll) resetLocation();
     cleanSummary.value = summary;
-    if (pageLimit < MAX_LIST_ROWS && rows.length > pageLimit) {
-      hasMore.value = true;
-      clips.value = rows.slice(0, pageLimit);
-    } else {
-      hasMore.value = false;
-      clips.value = rows;
+    const selectedId = clips.value[selected.value]?.id;
+    hasMore.value = rows.length > pageLimit || (fullHistory.value && rows.length === MAX_LIST_ROWS);
+    clips.value = rows.length > pageLimit ? rows.slice(0, pageLimit) : rows;
+    if (locatedId.value !== null) {
+      if (!clips.value.some((clip) => clip.id === locatedId.value)) resetLocation();
+      const index = clips.value.findIndex((clip) => clip.id === selectedId);
+      if (index >= 0) selected.value = index;
     }
     rememberTags(clips.value);
     if (picked.value.length && picked.value !== updatingSelection) {
@@ -284,13 +389,15 @@ async function reload(keepScroll = false) {
     if (selected.value >= clips.value.length) selected.value = Math.max(0, clips.value.length - 1);
     nextTick(() => {
       if (!windowShown.value || seq !== loadSeq) return;
-      if (listEl.value) listEl.value.scrollTop = keepScroll ? prev : restoreScroll;
-      scrollTop.value = listEl.value?.scrollTop ?? 0;
-      showBackToTop.value = scrollTop.value > 0;
+      if (centeredTop !== null) centerLocation();
+      else setListScroll(keepScroll ? prev : restoreTop);
       restoreScroll = 0;
     });
   } catch (error) {
-    if (windowShown.value && seq === loadSeq) flash(`读取历史失败：${error}`);
+    if (windowShown.value && seq === loadSeq) {
+      pendingLocation = null;
+      flash(`读取历史失败：${error}`);
+    }
   } finally {
     loading = false;
     if (seq === loadSeq) cleanLoading.value = false;
@@ -302,37 +409,44 @@ async function reload(keepScroll = false) {
   }
 }
 
-async function loadMore() {
-  if (
-    !windowShown.value ||
-    page.value !== "list" ||
-    sequencing.value ||
-    loading ||
-    loadingMore.value ||
-    !hasMore.value ||
-    clips.value.length >= MAX_LIST_ROWS
-  ) {
-    return;
-  }
+// Deep matches start with a small window. Fetch in either direction and
+// compensate for rows added or evicted above the viewport. Never evict a
+// multi-selection, and never paginate a search past its normal result limit.
+async function loadMore(before = false) {
+  if (!windowShown.value || page.value !== "list" || sequencing.value || loading || loadingMore.value) return;
+  const start = historyOffset.value;
+  if (before ? !start || !fullHistory.value : !hasMore.value) return;
+  const canSlide = fullHistory.value && !picked.value.length && (start > 0 || locatedId.value !== null);
+  const capacity = canSlide ? PAGE_SIZE : MAX_LIST_ROWS - clips.value.length;
+  const limit = Math.min(capacity, before ? start : PAGE_SIZE, PAGE_SIZE);
+  if (limit <= 0) return;
+
   const seq = loadSeq;
-  const offset = clips.value.length;
-  const pageLimit = Math.min(PAGE_SIZE, MAX_LIST_ROWS - offset);
-  const requestLimit = offset + pageLimit < MAX_LIST_ROWS ? pageLimit + 1 : pageLimit;
+  const offset = before ? start - limit : start + clips.value.length;
   loadingMore.value = true;
   try {
-    const rows = await api.listClips(scope.value, activeGroup.value, query.value, offset, requestLimit);
+    const rows = await api.listClips(scope.value, activeGroup.value, query.value, offset, before ? limit : limit + 1);
     if (seq !== loadSeq || !windowShown.value) return;
-    const more = offset + pageLimit < MAX_LIST_ROWS && rows.length > pageLimit;
-    const pageRows = more ? rows.slice(0, pageLimit) : rows;
-    if (pageRows.length) {
-      const seen = new Set(clips.value.map((c) => c.id));
-      const appended = pageRows.filter((c) => !seen.has(c.id));
-      if (appended.length) {
-        clips.value = [...clips.value, ...appended];
-        rememberTags(appended);
-      }
+    const seen = new Set(clips.value.map((c) => c.id));
+    const pageRows = rows.slice(0, limit).filter((c) => !seen.has(c.id));
+    const overflow = Math.max(0, clips.value.length + pageRows.length - MAX_LIST_ROWS);
+    if (overflow && picked.value.length) return;
+    const shift = before ? pageRows.length : -overflow;
+    const top = (listEl.value?.scrollTop ?? 0) + shift * rowHeight.value;
+    if (before) {
+      clips.value = [...pageRows, ...clips.value].slice(0, MAX_LIST_ROWS);
+      if (overflow) hasMore.value = true;
+    } else {
+      clips.value = [...clips.value.slice(overflow), ...pageRows];
+      hasMore.value = rows.length > limit && pageRows.length > 0;
     }
-    hasMore.value = more && pageRows.length > 0;
+    rememberTags(pageRows);
+    if (shift) {
+      historyOffset.value -= shift;
+      selected.value = Math.min(clips.value.length - 1, Math.max(0, selected.value + shift));
+      await nextTick();
+      if (seq === loadSeq) setListScroll(top);
+    }
   } catch {
     // Keep already loaded rows usable if a background page fetch fails.
   } finally {
@@ -356,14 +470,18 @@ function selectScope(s: Scope, groupId: number | null = null) {
 }
 
 watch([scope, activeGroup], () => {
+  if (restoring) return;
+  resetLocation();
   clearSelection();
   cleanSummary.value = null;
   selected.value = 0;
-  if (!restoring) void reload();
+  void reload();
 });
 // Debounced so a full-text LIKE scan doesn't run on every keystroke.
 // Skip querying while the user is mid-typing a slash command with the palette open.
 watch(query, (next) => {
+  if (restoring) return;
+  resetLocation();
   clearSelection();
   ++loadSeq;
   pendingReload = null;
@@ -1333,11 +1451,12 @@ function move(delta: number) {
   selected.value = Math.min(clips.value.length - 1, Math.max(0, selected.value + delta));
   const list = listEl.value;
   if (!list) return;
-  const top = selected.value * rowHeight.value + 6;
+  const top = spaceAbove.value + selected.value * rowHeight.value + 6;
   if (top < list.scrollTop) list.scrollTop = top;
   else if (top + rowHeight.value > list.scrollTop + list.clientHeight - 56)
     list.scrollTop = top + rowHeight.value - list.clientHeight + 56;
   scrollTop.value = list.scrollTop;
+  if (selected.value < 10 && historyOffset.value) void loadMore(true);
   if (selected.value >= clips.value.length - 10) void loadMore();
 }
 
@@ -1372,7 +1491,10 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   if (previewClip.value) {
-    if (e.key === "Escape") {
+    if (!editing.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
+      if (!e.repeat) locateClip(previewClip.value);
+      e.preventDefault();
+    } else if (e.key === "Escape") {
       closePreview();
       e.preventDefault();
     } else if (!editing.value && e.key === "Delete" && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1545,7 +1667,9 @@ function onKey(e: KeyboardEvent) {
   }
   let handled = true;
   if (e.key === "Escape") query.value ? (query.value = "") : hideWindow();
-  else if (e.key === "ArrowDown") move(1);
+  else if (ctrl && key === "j" && current) {
+    if (!e.repeat) locateClip(current);
+  } else if (e.key === "ArrowDown") move(1);
   else if (e.key === "ArrowUp") move(-1);
   else if (e.key === "PageDown") move(8);
   else if (e.key === "PageUp") move(-8);
@@ -1569,24 +1693,36 @@ function onKey(e: KeyboardEvent) {
     (ctrl || !query.value || document.activeElement !== searchEl.value)
   ) {
     void openPreview(current);
-  } else if (ctrl && /^[1-9]$/.test(e.key)) paste(clips.value[Number(e.key) - 1]);
-  else handled = false;
+  } else if (ctrl && /^[1-9]$/.test(e.key)) {
+    const index = Number(e.key) - 1;
+    if (!historyOffset.value) paste(clips.value[index]);
+    else {
+      const seq = loadSeq;
+      void api.listClips("all", null, "", index, 1).then(([clip]) => {
+        if (clip && seq === loadSeq) paste(clip);
+      }).catch(reportFocusError);
+    }
+  } else handled = false;
   if (handled) e.preventDefault();
 }
 
 function onScroll() {
   const list = listEl.value;
   scrollTop.value = list?.scrollTop ?? 0;
-  showBackToTop.value = scrollTop.value > 0;
-  if (list && list.scrollHeight - (list.scrollTop + list.clientHeight) < 420) void loadMore();
+  if (centeredTop !== null && Math.abs(scrollTop.value - centeredTop) > 1) centeredTop = null;
+  showBackToTop.value = historyOffset.value > 0 || scrollTop.value > 0;
+  if (historyOffset.value && scrollTop.value < 420) void loadMore(true);
+  else if (list && list.scrollHeight - (list.scrollTop + list.clientHeight) < 420) void loadMore();
   window.clearTimeout(scrollTimer);
-  scrollTimer = window.setTimeout(() => saveUi({ scrollTop: listEl.value?.scrollTop ?? 0 }), 200);
+  scrollTimer = window.setTimeout(() => saveUi({ scrollTop: historyScroll() }), 200);
 }
 
 function backToTop() {
   if (!listEl.value) return;
-  listEl.value.scrollTop = 0;
-  scrollTop.value = 0;
+  resetLocation();
+  restoreScroll = 0;
+  if (historyOffset.value) void reload();
+  else setListScroll(0);
   selected.value = 0;
   showBackToTop.value = false;
   window.clearTimeout(scrollTimer);
@@ -1603,7 +1739,9 @@ function onHidden() {
   ++visibilityGeneration;
   ++groupGeneration;
   preserveExplorerRename.value = false;
-  if (windowShown.value && listEl.value) saveUi({ scrollTop: listEl.value.scrollTop });
+  if (windowShown.value && listEl.value) saveUi({ scrollTop: historyScroll() });
+  resetLocation();
+  historyOffset.value = 0;
   pendingReload = null;
   ++loadSeq; // A late IPC response must not repopulate a hidden window.
   window.clearTimeout(searchTimer);
@@ -1664,7 +1802,7 @@ function itemHint(c: Clip, index: number) {
     c.note ?? "",
     c.appName ? `来源应用 ${c.appName}` : "",
     c.source ? `来自 ${c.source}` : "",
-    index < 9 ? `Ctrl+${index + 1} 快速粘贴` : "",
+    !historyOffset.value && index < 9 ? `Ctrl+${index + 1} 快速粘贴` : "",
     "Space 预览",
     "Ctrl+点击多选 · Shift+点击连选",
   ].filter(Boolean).join(" · ");
@@ -1677,7 +1815,8 @@ function openSettings(about = false) {
   ++loadSeq;
   pendingReload = null;
   window.clearTimeout(searchTimer);
-  restoreScroll = listEl.value?.scrollTop ?? scrollTop.value;
+  restoreScroll = historyScroll();
+  resetLocation();
   clips.value = [];
   hasMore.value = false;
   page.value = "settings";
@@ -1957,12 +2096,12 @@ onUnmounted(() => {
       <div v-else-if="preserveExplorerRename" class="notice-banner" role="status">资源管理器正在重命名，点击记录粘贴；键盘仍由资源管理器接收</div>
 
       <ul ref="listEl" class="list" @scroll="onScroll">
-        <li v-if="startRow" aria-hidden="true" :style="{ height: `${startRow * rowHeight}px` }"></li>
+        <li v-if="startRow || spaceAbove" aria-hidden="true" :style="{ height: `${spaceAbove + startRow * rowHeight}px` }"></li>
         <li
           v-for="{ c, i } in visibleClips"
           :key="c.id"
           class="item"
-          :class="{ selected: picked.length ? picked.includes(c.id) : i === selected, pinned: c.pinned }"
+          :class="{ selected: picked.length ? picked.includes(c.id) : i === selected, pinned: c.pinned, located: !picked.length && c.id === locatedId }"
           :title="itemHint(c, i)"
           @mousemove="selected = i"
           @click.capture="dismissMenuBeforeItemClick"
@@ -1995,7 +2134,8 @@ onUnmounted(() => {
             <div class="item-footer">
               <div class="meta">
                 <strong v-if="picked.includes(c.id)" class="pick-number">{{ picked.indexOf(c.id) + 1 }}</strong>
-                <span v-else-if="!picked.length && i < 9" class="shortcut-badge" aria-hidden="true">{{ i + 1 }}</span>
+                <span v-else-if="!picked.length && !historyOffset && i < 9" class="shortcut-badge" aria-hidden="true">{{ i + 1 }}</span>
+                <span v-if="!picked.length && c.id === locatedId" class="meta-flag location-flag"><ClipIcon name="locate" class="tiny" />已定位</span>
                 <span v-if="showSize">{{ formatBytes(c.size) }}</span>
                 <span v-if="showFrequency">{{ c.useCount }} 次</span>
                 <span class="meta-time">{{ timeAgo(c.updatedAt) }}</span>
@@ -2006,6 +2146,7 @@ onUnmounted(() => {
                 <span v-if="scope !== 'group' && groupName(c.groupId)" class="meta-flag group-flag" :title="groupName(c.groupId) ?? ''"><ClipIcon name="folder" class="tiny" /><span class="group-label">{{ groupName(c.groupId) }}</span></span>
               </div>
               <div v-if="!picked.length" class="ops">
+                <button v-if="!fullHistory" class="icon-btn sm" title="定位到历史记录 (Ctrl+J)" aria-label="定位到历史记录" @click.stop="locateClip(c)"><ClipIcon name="locate" /></button>
                 <button class="icon-btn sm" :title="c.kind === 'image' ? '查看大图 (Space)' : '查看全文 / 编辑 (Space)'" @click.stop="openPreview(c)"><ClipIcon name="eye" /></button>
                 <button
                   class="icon-btn sm star-op"
@@ -2022,7 +2163,7 @@ onUnmounted(() => {
             </div>
           </div>
         </li>
-        <li v-if="endRow < clips.length" aria-hidden="true" :style="{ height: `${(clips.length - endRow) * rowHeight}px` }"></li>
+        <li v-if="endRow < clips.length || spaceBelow" aria-hidden="true" :style="{ height: `${spaceBelow + (clips.length - endRow) * rowHeight}px` }"></li>
         <li v-if="!clips.length" class="empty">
           <ClipIcon :name="scope === 'fav' ? 'star' : scope === 'group' ? 'folder' : 'clipboard'" class="empty-icon" />
           <p>{{ emptyText }}</p>
@@ -2085,6 +2226,7 @@ onUnmounted(() => {
       </template>
       <template v-else>
         <button class="menu-row" @click="menuAction('copy')"><ClipIcon name="copy" /><span class="menu-text">仅复制</span><span class="menu-shortcut">Shift+Enter</span></button>
+        <button class="menu-row" @click="locateClip(menuClip)"><ClipIcon name="locate" /><span class="menu-text">定位到历史记录</span><span class="menu-shortcut">Ctrl+J</span></button>
         <button class="menu-row" @click="requestDelete(menuClip, false, true); closeMenus()"><ClipIcon name="clipboard" />粘贴并删除</button>
         <button class="menu-row" @click="editDetails(menuClip)"><ClipIcon name="edit" />{{ menuClip.kind === 'text' ? '备注与模板' : '编辑备注' }}</button>
         <button v-if="windows && menuClip.kind === 'text'" class="menu-row" @click="pasteTextFile(menuClip)"><ClipIcon name="file-text" />粘贴为 TXT 文件</button>
@@ -2165,6 +2307,7 @@ onUnmounted(() => {
           <ClipIcon :name="previewClip.kind === 'image' ? 'image' : editing ? 'edit' : 'file-text'" />
           <span class="preview-title-text">{{ previewClip.kind === 'image' ? (previewClip.source || '剪贴板图片') : editing ? '编辑文本' : '文本全文' }}</span>
         </div>
+        <button v-if="!editing" class="icon-btn" title="定位到历史记录 (Ctrl+J)" aria-label="定位到历史记录" @click="locateClip(previewClip)"><ClipIcon name="locate" /></button>
         <button v-if="previewClip.kind === 'image'" class="icon-btn" title="另存为 PNG" :disabled="previewBusy || transferBusy" @click="saveSelection(previewClip)"><ClipIcon name="download" /></button>
         <span class="preview-size">
           <template v-if="previewClip.kind === 'image'">
@@ -2645,6 +2788,7 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   list-style: none;
   margin: 0;
   padding: 6px 9px 56px;
@@ -2715,6 +2859,8 @@ onUnmounted(() => {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent-soft);
 }
+.item.located { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.meta-flag.location-flag { color: var(--accent); background: var(--accent-soft); }
 .item::before {
   content: "";
   position: absolute;

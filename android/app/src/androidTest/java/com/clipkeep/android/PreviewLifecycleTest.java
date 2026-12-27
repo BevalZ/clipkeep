@@ -6,6 +6,8 @@ import android.os.ParcelFileDescriptor;
 import android.view.*;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ListView;
+import android.widget.EditText;
+import android.widget.TextView;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -44,6 +46,57 @@ public class PreviewLifecycleTest {
         }
         fail("Missing " + text);
     }
+    @Test public void locateAcrossPageBoundaryAndCenterVariableHeightCards() throws Exception {
+        Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        Context context = instrumentation.getTargetContext();
+        ClipkeepApp app = (ClipkeepApp)context.getApplicationContext();
+        app.store.clearHistory();
+        long[] ids = new long[161];
+        for (int i = 160; i >= 0; i--) {
+            ids[i] = app.store.save("record-" + i + "!" + (i == 80 ? "\n第二行\n第三行" : ""));
+        }
+        Activity activity = instrumentation.startActivitySync(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            ListView[] view = new ListView[1];
+            java.util.ArrayList<View> inputs = new java.util.ArrayList<>();
+            instrumentation.runOnMainSync(() -> {
+                View root = activity.getWindow().getDecorView();
+                view[0] = list(root);
+                root.findViewsWithText(inputs, "搜索剪贴板历史", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            });
+            ListView history = view[0];
+            EditText search = (EditText) inputs.get(0);
+            for (int i : new int[]{80, 0, 160}) {
+                instrumentation.runOnMainSync(() -> search.setText("record-" + i + "!"));
+                await(() -> {
+                    boolean[] ready = {false};
+                    instrumentation.runOnMainSync(() -> ready[0] = history.getCount() == 1 && history.getItemIdAtPosition(0) == ids[i]);
+                    return ready[0];
+                });
+                instrumentation.runOnMainSync(() -> history.getOnItemLongClickListener().onItemLongClick(history, history.getChildAt(0), 0, ids[i]));
+                if (i == 80) click(instrumentation.getUiAutomation(), "预览");
+                click(instrumentation.getUiAutomation(), "定位到历史记录");
+                await(() -> {
+                    boolean[] centered = {false};
+                    instrumentation.runOnMainSync(() -> {
+                        if (search.length() > 0 || history.getCount() <= 1) return;
+                        for (int n = 0; n < history.getChildCount(); n++) {
+                            if (history.getItemIdAtPosition(history.getFirstVisiblePosition() + n) != ids[i]) continue;
+                            ViewGroup card = (ViewGroup) history.getChildAt(n);
+                            centered[0] = Math.abs(card.getTop() + card.getBottom() - history.getHeight()) <= 2
+                                && ((TextView) card.getChildAt(1)).getText().toString().startsWith("已定位");
+                        }
+                    });
+                    return centered[0];
+                });
+            }
+        } finally {
+            instrumentation.runOnMainSync(activity::finish);
+            instrumentation.waitForIdleSync();
+            app.store.clearHistory();
+        }
+    }
+
     @Test public void queuedPreviewDoesNotReappearAfterBackgroundAndReturn() throws Exception {
         Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         Context context = instrumentation.getTargetContext();

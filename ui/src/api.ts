@@ -126,6 +126,10 @@ export const api = {
     await settingsWrites;
     return invoke<Clip[]>("list_clips", { scope, groupId, query, offset, limit });
   },
+  locateClip: async (id: number, limit: number) => {
+    await settingsWrites;
+    return invoke<{ offset: number; rows: Clip[] } | null>("locate_clip", { id, limit });
+  },
   previewCleanClips: (scope: Scope, groupId: number | null, query: string) =>
     invoke<CleanSummary>("preview_clean_clips", { scope, groupId, query }),
   cleanClips: (scope: Scope, groupId: number | null, query: string) =>
