@@ -45,6 +45,9 @@ jobs:
           $qaConfig.app.windows[0] | Add-Member additionalBrowserArgs '--remote-debugging-port=9224'
           $env:TAURI_CONFIG = $qaConfig | ConvertTo-Json -Depth 12 -Compress
           cargo build --manifest-path native/Cargo.toml --locked --bin clipkeep --example focus_probe
+          if ($LASTEXITCODE -ne 0) { throw 'Debug build failed' }
+          cargo test --manifest-path native/Cargo.toml --locked --lib clipboard::paste::tests
+          if ($LASTEXITCODE -ne 0) { throw 'Paste tests failed' }
       - name: Exercise real paste, clipboard replacement, OCR and focus on an isolated desktop
         run: |
           $dir = "$env:APPDATA/com.clipkeep.clipboard.focus-qa"

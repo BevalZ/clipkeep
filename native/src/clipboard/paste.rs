@@ -106,6 +106,9 @@ impl Writer {
     pub fn new(app: &tauri::AppHandle, action: focus::Action) -> Result<Self, String> {
         let window = crate::main_window(app).ok_or(focus::CANCELLED)?;
         let owner = window.hwnd().map_err(crate::to_err)?.0;
+        if owner.is_null() {
+            return Err(focus::CANCELLED.into());
+        }
         Ok(Self { owner, action })
     }
 
@@ -176,18 +179,37 @@ impl Writer {
         let bitmap = Format::new(CF_DIBV5, dib::V5_HEADER + img.pixels.len(), |out| {
             dib::encode_v5(img, out)
         })?;
-        let drop = file.and_then(|(bytes, name)| {
-            let path = crate::paste_files::write(&paste_dir(), bytes, name).ok()?;
+        let file_drop = file.and_then(|(bytes, name)| {
+            let path = crate::paste_files::write(&paste_dir(), bytes, name)
+                .inspect_err(|e| eprintln!("could not write the paste file: {e}"))
+                .ok()?;
             Format::file(&path).ok()
         });
         // PNG first for applications which use the first supported format.
-        self.write([png, bitmap], drop, Some(crate::images::hash(img)))
+        self.write([png, bitmap], file_drop, Some(crate::images::hash(img)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_drop_represents_one_unicode_path() {
+        use windows_sys::Win32::UI::Shell::DragQueryFileW;
+
+        let path = Path::new(r"C:\临时目录\测试 🚢.txt");
+        let file = Format::file(path).unwrap();
+        let mut buf = [0u16; 260];
+        // The handle belongs to the fixture. Never touch the real clipboard.
+        let count = unsafe { DragQueryFileW(file.handle, u32::MAX, std::ptr::null_mut(), 0) };
+        assert_eq!(count, 1);
+        let len = unsafe { DragQueryFileW(file.handle, 0, buf.as_mut_ptr(), buf.len() as u32) };
+        assert_eq!(
+            String::from_utf16(&buf[..len as usize]).unwrap(),
+            path.to_str().unwrap()
+        );
+    }
 
     #[test]
     fn requires_both_original_owner_and_nonzero_write_sequence() {

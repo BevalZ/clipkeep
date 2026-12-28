@@ -27,6 +27,7 @@ def run(probe_path):
     sequence = user.GetClipboardSequenceNumber
     sequence.restype = c.c_uint
     user.GetForegroundWindow.restype = user.GetClipboardOwner.restype = c.c_void_p
+    user.GetClipboardData.restype = c.c_void_p
     png = user.RegisterClipboardFormatW("PNG")
     assert png
     with sync_playwright() as p:
@@ -47,10 +48,29 @@ def run(probe_path):
         def matches(text):
             return page.evaluate("text => api.listClips('all', null, text, 0, 20)", text)
 
-        def exercise(name, index, method, args, *, text=None, formats=(), replace=None, timeout=False):
+        def verify_file(owner, expected):
+            wait_for("open test clipboard", lambda: user.OpenClipboard(None))
+            try:
+                assert user.GetClipboardOwner() == owner
+                handle = c.c_void_p(user.GetClipboardData(15))
+                query = c.windll.shell32.DragQueryFileW
+                assert handle and query(handle, 0xffffffff, None, 0) == 1
+                path = c.create_unicode_buffer(32768)
+                assert query(handle, 0, path, len(path))
+            finally:
+                user.CloseClipboard()
+            offered = Path(path.value).resolve()
+            assert offered.parents[1].name == "clipkeep-bevalz-paste"
+            assert offered.parent.name.startswith("paste-")
+            assert offered.suffix == (".png" if expected.startswith(b"\x89PNG") else ".txt")
+            assert offered.read_bytes() == expected
+
+        def exercise(name, index, method, args, *, text=None, formats=(), replace=None,
+                     timeout=False, file=None, caret=None):
             target.call("focus", index=index)
             before = target.call("text")
             count = target.call("paste-count")
+            assert target.call("selection", index=index) == [1, 1]
             time.sleep(.15)
             assert target.call("hotkey")
             expect(page.locator(".search input")).to_be_focused()
@@ -87,10 +107,15 @@ def run(probe_path):
                 wait_for("missing Ctrl+V", lambda: target.call("paste-count") == count + 1)
                 if text is not None:
                     wait_text(target, index, "左" + text + "右")
+                if caret is not None:
+                    wait_for("template caret", lambda: target.call("selection", index=index) == [caret, caret])
+                if file is not None:
+                    verify_file(owner, file)
             else:
                 assert "剪贴板已变化" in result and "手动粘贴" not in result, (name, result)
                 time.sleep(.15)  # Let the target process any incorrectly queued input.
                 assert target.call("paste-count") == count
+                assert target.call("selection", index=index) == [1, 1]
                 assert target.call("text") == before
             assert sequence() == held, "Unexpected second clipboard write"
             assert target.call("text")[1-index] == before[1-index]
@@ -104,20 +129,28 @@ def run(probe_path):
             image = wait_for("image not captured", lambda: next(
                 (row["id"] for row in page.evaluate(image_query) if row["id"] not in old
                  and (row["width"], row["height"]) == (768, 192)), None))
+            source = Path(page.evaluate("id => api.getClipImagePath(id)", image)).read_bytes()
             other = "External" + marker[-6:]
             exercise("text", 0, "pasteClip", [clip], text=marker, formats=[13])
             exercise("text", 1, "pasteClip", [clip], replace=other)
             exercise("same text copied again", 0, "pasteClip", [clip], replace=marker)
             exercise("modifier timeout", 1, "pasteClip", [clip], replace=other, timeout=True)
             exercise("transformed text", 0, "pasteClip", [clip, marker.upper()], replace=other)
+            prefix = "Template" + marker[-6:]
+            keys.call("clipboard", text=prefix + "{{cursor}}end")
+            template = wait_for("template not captured", lambda: matches(prefix))[0]["id"]
+            page.evaluate("id => api.setDetails(id, '', true)", template)
             for replace in (other, None):
+                exercise("template cursor", 0, "pasteClip", [template], text=prefix + "end",
+                         replace=replace, caret=1 + len(prefix))
                 exercise("OCR", 1, "transferOcrText", [image], text="Draft" + marker,
                          formats=[13], replace=replace)
-                exercise("TXT", 0, "pasteTextFile", [clip], formats=[15], replace=replace)
+                exercise("TXT", 0, "pasteTextFile", [clip], formats=[15], replace=replace, file=marker.encode())
                 for with_file in (False, True):
                     page.evaluate("flag => api.updateSettings({pasteImageAsFile:flag})", with_file)
                     exercise("PNG + DIBV5" + (" + file" if with_file else ""), 1, "pasteClip", [image],
-                             formats=[png, 17] + ([15] if with_file else []), replace=replace)
+                             formats=[png, 17] + ([15] if with_file else []), replace=replace,
+                             file=source if with_file else None)
             assert not matches("Draft" + marker), "OCR draft leaked into history"
             exercise("paste and delete", 1, "pasteAndDelete", [clip], replace=other)
             assert matches(marker)[0]["id"] == clip, "Cancelled paste removed its source"

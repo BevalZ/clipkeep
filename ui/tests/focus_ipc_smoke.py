@@ -64,7 +64,7 @@ with sync_playwright() as p:
     # Never instruct the user to paste the other application's clipboard contents.
     item.click()
     event('window-hidden')
-    page.evaluate('qaPending.pop().reject("剪贴板已变化，已取消自动粘贴，请重新选择")')
+    page.evaluate('qaPending[2].reject("剪贴板已变化，已取消自动粘贴，请重新选择")')
     event('window-shown')
     expect(page.get_by_role('status')).to_have_text('剪贴板已变化，已取消自动粘贴，请重新选择')
 
@@ -75,17 +75,17 @@ with sync_playwright() as p:
     event('window-shown')
     item.click()
     assert count('paste_clip')==5
-    page.evaluate('qaPending[2].reject("旧会话失败")')
+    page.evaluate('qaPending[3].reject("旧会话失败")')
     page.keyboard.press('Enter')
     assert count('paste_clip')==5
     expect(page.get_by_role('status')).to_have_text('正在准备内容…')
-    page.evaluate('qaPending[3].resolve()')
+    page.evaluate('qaPending[4].resolve()')
     expect(page.get_by_text('正在准备内容…',exact=True)).to_have_count(0)
 
     page.keyboard.press('Shift+Enter')
     assert count('copy_clip')==1
     event('window-hidden')
-    page.evaluate('qaPending[4].resolve()')
+    page.evaluate('qaPending[5].resolve()')
     event('window-shown')
 
     # Existing Escape behavior: clear search first, dismiss second; menus back out first.

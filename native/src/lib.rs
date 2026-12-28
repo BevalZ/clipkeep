@@ -1074,7 +1074,6 @@ fn put_on_clipboard(
     let content = transfer.content.as_str();
     let guard = if transfer.kind == db::KIND_IMAGE {
         let _work = images::IMAGE_WORK.lock().map_err(to_err)?;
-        let img = core.images.load(content)?;
         let file = if core.settings().paste_image_as_file {
             let source = db::source(&*core.conn()?, id).ok().flatten();
             core.images
@@ -1084,11 +1083,12 @@ fn put_on_clipboard(
         } else {
             None
         };
-        writer.image(
-            &img,
-            file.as_ref()
-                .map(|(png, name)| (png.as_slice(), name.as_str())),
-        )?
+        // The named file, PNG and bitmap must represent the same snapshot.
+        if let Some((png, name)) = file {
+            writer.image(&images::decode_png(&png)?, Some((&png, &name)))?
+        } else {
+            writer.image(&core.images.load(content)?, None)?
+        }
     } else {
         writer.text(content)?
     };

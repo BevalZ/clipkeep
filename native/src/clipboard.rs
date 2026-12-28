@@ -15,8 +15,6 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 #[cfg(windows)]
-pub mod paste;
-#[cfg(windows)]
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW,
     GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
@@ -26,6 +24,9 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 #[cfg(windows)]
 use windows_sys::Win32::UI::Shell::DragQueryFileW;
+
+#[cfg(windows)]
+pub mod paste;
 
 pub const MAX_TEXT_BYTES: usize = crate::lan_wire::MAX_TEXT_BYTES;
 
@@ -635,7 +636,7 @@ fn read_with_retry(retry_delays: &[Duration]) -> Option<Captured> {
                 return None;
             }
             match read_image_file_drop() {
-                // Our own paste of a picture also offers it as a file (see write_image).
+                // Our own paste of a picture can also offer it as a file (see paste::Writer).
                 ImageFileDrop::Paths(paths) if paths.iter().all(|p| is_paste_file(p)) => {
                     return None;
                 }

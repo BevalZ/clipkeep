@@ -304,6 +304,16 @@ mod windows_probe {
                     .collect::<Vec<_>>()
             )),
             "paste-count" => Ok(json!(state.paste_count)),
+            "selection" => {
+                let index = value["index"].as_u64().unwrap_or(0) as usize;
+                let field = *state.fields.get(index).ok_or("missing field")? as HWND;
+                let mut start = 0u32;
+                let mut end = 0u32;
+                unsafe {
+                    SendMessageW(field, 0x00B0, (&raw mut start) as WPARAM, (&raw mut end) as LPARAM); // EM_GETSEL
+                }
+                Ok(json!([start, end]))
+            }
             "busy" => Ok(json!(focus::claim().is_err())),
             "stale" => {
                 focus::begin_session();
