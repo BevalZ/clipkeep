@@ -169,6 +169,11 @@ const batchMenu = reactive({ open: false, confirming: false, x: 0, y: 0 });
 const pauseMenu = reactive({ open: false, x: 0, y: 0 });
 const smartMenu = ref(false);
 const windows = navigator.userAgent.includes("Windows");
+const searchGeneration = ref(0);
+watch(searchEl, input => {
+  // Keep just a fresh empty field ready in the hidden Windows WebView.
+  if (windows && windowPhase.value === "hidden") input?.focus({ preventScroll: true });
+}, { flush: "post" });
 const hotkey = ref("");
 const picked = shallowRef<number[]>([]);
 let anchor: number | undefined;
@@ -2102,6 +2107,7 @@ function onHidden() {
   page.value = "list"; // Unmount settings listeners while the window is hidden.
   scrollTop.value = 0;
   windowPhase.value = "hidden";
+  ++searchGeneration.value;
   groups.value = [];
   query.value = "";
   showBackToTop.value = false;
@@ -2268,7 +2274,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="windowPhase !== 'hidden'" class="shell" :class="[density, { preparing: !windowShown }]" :style="{ '--row-height': rowHeight + 'px' }">
+  <div v-if="windows || windowPhase !== 'hidden'" class="shell" :class="[density, { preparing: !windowShown }]" :style="{ '--row-height': rowHeight + 'px' }">
     <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" />
 
     <template v-else>
@@ -2308,6 +2314,7 @@ onUnmounted(() => {
           <ClipIcon v-else-if="windowShown" name="search" />
           <input
             ref="searchEl"
+            :key="searchGeneration"
             :disabled="preserveExplorerRename"
             v-model="query"
             placeholder="搜索内容或备注，输入 / 筛选…" title='空格组合关键词，-排除，双引号匹配短语，=精确匹配'

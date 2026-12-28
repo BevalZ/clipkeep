@@ -264,7 +264,13 @@ def rapid_search(page, delays=(0,0,5,5,15,15,30,30,60,60,120,120,240,240,0,0,0,0
         document.addEventListener('paste', () => window.pastes++);
     }''')
     page.wait_for_function("document.hasFocus()")
-    browser=user32.GetForegroundWindow()
+    def browser_active():
+        h=user32.GetForegroundWindow()
+        cls=c.create_unicode_buffer(120)
+        if not h or foreground(): return False
+        user32.GetClassNameW(h,cls,120)
+        return h if cls.value.startswith('Chrome_WidgetWin') else False
+    browser=wait('actual browser foreground',browser_active)
     assert browser and not foreground()
     seq=user32.GetClipboardSequenceNumber()
     def toggle():
@@ -365,20 +371,21 @@ def formats():
         assert text_rows()==source
         assert image()==[orig] and png.read_bytes()==stored
         assert rows('PRAGMA integrity_check')==[('ok',)]
-    with sync_playwright() as p:
-        browser=p.chromium.launch(channel='msedge' if channel=='msedge' else None,
-                                  headless=False,args=['--no-first-run','--disable-background-networking'])
-        try:
-            ctx=browser.new_context(offline=True)
-            page=ctx.new_page()
-            assert ('Edg/' in page.evaluate('navigator.userAgent'))==(channel=='msedge')
-            page.set_default_timeout(8000)
-            for i in range(6):
-                print('Cold restart',i+1,channel,file_mode)
-                with launch():
-                    losses+=rapid_search(page,(0,),i)
-        finally:
-            browser.close()
+    for i in range(6):
+        print('Cold restart',i+1,channel,file_mode)
+        with launch(), sync_playwright() as p:
+            # Start a fresh browser after the hidden app just as in the first
+            # activation. WebView2 creation itself can change foreground.
+            browser=p.chromium.launch(channel='msedge' if channel=='msedge' else None,
+                                      headless=False,args=['--no-first-run','--disable-background-networking'])
+            try:
+                ctx=browser.new_context(offline=True)
+                page=ctx.new_page()
+                assert ('Edg/' in page.evaluate('navigator.userAgent'))==(channel=='msedge')
+                page.set_default_timeout(8000)
+                losses+=rapid_search(page,(0,),i)
+            finally:
+                browser.close()
     assert text_rows()==source and image()==[orig] and png.read_bytes()==stored
     assert rows('PRAGMA integrity_check')==[('ok',)]
     print('PASS: original stored PNG unchanged, database integrity OK')

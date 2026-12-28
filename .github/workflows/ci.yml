@@ -134,7 +134,7 @@ jobs:
             python -u native/tests/focus_app_regression.py --probe native/target/debug/examples/focus_probe.exe
             if ($LASTEXITCODE -ne 0) { throw 'Native focus integration failed' }
           } finally {
-            if ($app -and !$app.HasExited) { $app.Kill() }
+            if ($app -and !$app.HasExited) { $app.Kill(); $app.WaitForExit() }
             if (!$vite.HasExited) { $vite.Kill() }
             if (Test-Path "$dir/hotkey-diagnostics.log") {Get-Content "$dir/hotkey-diagnostics.log" -Tail 30}
           }
