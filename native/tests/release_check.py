@@ -22,6 +22,7 @@ log = db.with_name('hotkey-diagnostics.log')
 uia = GetModule('UIAutomationCore.dll')
 client = CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
 user32 = c.windll.user32
+user32.SetProcessDPIAware()
 user32.GetForegroundWindow.restype = c.c_void_p
 user32.GetClipboardSequenceNumber.restype = c.c_uint
 saved = '车票 Ferryticket128'
@@ -64,7 +65,7 @@ def unchanged(original, expected):
     clip_id,size,path = original
     assert body() == ([(clip_id,expected)] if expected else []), body()
     assert image() == [(clip_id,size+len(expected.encode()),path)], image()
-    assert not rows("SELECT id FROM clips WHERE kind='text' AND (content LIKE '%Ferryticket%' OR content LIKE '%Receipt302%' OR content LIKE '%128.00%')")
+    assert not rows("SELECT id FROM clips WHERE kind='text' AND (content LIKE '%Ferryticket%' OR content LIKE '%Receipt302%' OR content LIKE '%128.00%' OR content LIKE '%Paste check%' OR content LIKE '%Unsaved text%')")
     assert rows('PRAGMA integrity_check') == [('ok',)]
 
 def foreground():
@@ -122,17 +123,11 @@ def fill(content):
     print('Checking input', content)
     wait('entered '+content,lambda: (item:=find(50004,focused=True)) and value(item)==content)
 
-def invoke(name):
-    def enabled():
-        el = find(50000,name)
-        return el if el and el.CurrentIsEnabled else None
-    item = wait('available button '+name,enabled)
-    print('Invoking', name)
-    item.GetCurrentPattern(10000).QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
-    time.sleep(.25)
-
 def click(name):
-    item=wait('mouse target '+name,lambda:find(50000,name))
+    def enabled():
+        item=find(50000,name)
+        return item if item and item.CurrentIsEnabled and not item.CurrentIsOffscreen else None
+    item=wait('mouse target '+name,enabled)
     rect=item.CurrentBoundingRectangle
     x=(rect.left+rect.right)//2
     y=(rect.top+rect.bottom)//2
@@ -155,6 +150,7 @@ def wait_card():
     print('PASS: expected dimensions on the image history card')
 
 def search(text, match=True):
+    wait('search view before query',search_box)
     fill(text)
     time.sleep(.55)
     if match:
@@ -173,9 +169,21 @@ def show(index=0):
     time.sleep(.3)
     assert target.call('hotkey')
     wait('app in foreground', foreground)
-    wait('search ready',lambda: find(50004,focused=True))
+    wait('search ready',search_box)
     wait_card()
     return target.call('text')
+
+def search_box():
+    item = find(50004,focused=True)
+    return item and '空格组合关键词' in (item.CurrentName or '') and not find(50026,'OCR 文字预览') and not find(50026,'图片预览')
+
+def close_editor():
+    wait('editor focused before Esc',editor)
+    press(27)
+    wait('comparison view after Esc', lambda: find(50000,'继续编辑') and not find(50004,'OCR 识别结果'))
+    press(27)
+    wait('focused search field after second Esc',search_box)
+    print('PASS: Esc returned to image, then search')
 
 def editor():
     return find(50004,'OCR 识别结果',True)
@@ -231,6 +239,7 @@ def attempt(mode, index, text, before):
         print('BLOCKED: activation unavailable, both controls untouched, draft and clipboard retained',mode)
         return False
     assert after[1-index]==before[1-index]
+    assert target.call('status')=={'foreground':True,'field':index}
     print('PASS: paste to original caret',index,mode)
     return True
 
@@ -243,19 +252,18 @@ def run():
         before = show()
         print('Opening image via Space')
         press(32)
-        invoke('识别文字')
+        click('识别文字')
         wait('OCR editor visible', lambda:find(50004,'OCR 识别结果'),25)
         wait('English OCR captured amount',lambda: (el:=editor()) and '128' in value(el),25)
         fill(saved)
         unchanged(orig,'')
         print('PASS: Windows OCR, corrections stay out of storage until opt-in')
-        invoke('加入搜索')
+        click('加入搜索')
         wait('saved', lambda: body()==[(orig[0],saved)])
         unchanged(orig,saved)
         wait('editor refocused', editor)
         fill('Unsaved text')
-        press(27)
-        press(27)
+        close_editor()
         unchanged(orig,saved)
         assert user32.GetClipboardSequenceNumber()==seq and target.call('text')==before
         print('PASS: saved opt-in text, extra draft discarded, UTF-8 quota, clipboard and controls unchanged')
@@ -267,23 +275,22 @@ def run():
         search('/ocr missing0777',False)
         search('/ocr Ferryticket128')
         press(17,32)
-        invoke('查看文字')
+        click('查看文字')
         wait('reopened saved text',lambda: (el:=editor()) and value(el)==saved)
         fill(updated)
-        invoke('更新文字')
+        click('更新文字')
         wait('editor refocused after update', editor)
         wait('updated', lambda: body()==[(orig[0],updated)])
         unchanged(orig,updated)
-        press(27)
-        press(27)
-        wait('search refocused',lambda: find(50004,focused=True))
+        wait('updated status',lambda: find(name='已更新文字'))
+        close_editor()
         wait('old search result disappeared',lambda: not image_card())
         search('Ferryticket128',False)
         search('/ocr Receipt302')
         press(17,32)
-        invoke('查看文字')
+        click('查看文字')
         wait('reopened updated text',lambda: (el:=editor()) and value(el)==updated)
-        invoke('移出搜索')
+        click('移出搜索')
         wait('removed',lambda: not body())
         unchanged(orig,'')
         assert user32.GetClipboardSequenceNumber()==seq and target.call('text')==before
@@ -311,7 +318,11 @@ def run():
         assert not find(50000,'查看文字')
         print('PASS: removed text stays absent after restart, original image still available')
         press(27)
+        wait('search after original image',search_box)
         press(27)
+        wait('search clear',lambda: search_box() and not value(find(50004,focused=True)))
+        press(27)
+        wait('target restored after dismissal',lambda: target.call('status')['foreground'])
         target.call('focus',index=0)
         time.sleep(.55)
         for index,mode in [(0,'keyboard'),(1,'mouse'),(1,'keyboard'),(0,'mouse')]:
@@ -327,8 +338,7 @@ def run():
             ok=attempt(mode,index,text,before)
             results.append(('fresh preview',mode,ok))
             if not ok:
-                press(27)
-                press(27)
+                close_editor()
                 target.call('focus',index=index)
             time.sleep(.6)
             unchanged(orig,'')
