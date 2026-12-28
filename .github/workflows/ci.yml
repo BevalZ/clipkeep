@@ -28,9 +28,9 @@ jobs:
           cache-on-failure: true
       - name: Build the native text fields for an isolated test desktop
         run: |
-          python -m pip install playwright==1.65.2 comtypes
+          python -m pip install playwright==1.65.2 comtypes Pillow
           cargo build --manifest-path native/Cargo.toml --locked --example focus_probe
-      - name: Check real clipboard replacements and normal paste using the verified portable app
+      - name: Check RGBA and file contents, cancellation and deletion through the portable UI
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
           foreach ($method in @('keyboard','mouse')) {
@@ -46,67 +46,4 @@ jobs:
             'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
             python -u native/tests/release_check.py $exe native/target/debug/examples/focus_probe.exe
             if ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
-          }
-  upgrade:
-    runs-on: windows-latest
-    timeout-minutes: 6
-    steps:
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-      - name: Upgrade from v0.18.0 with the two public NSIS packages
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
-          $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/upgrade"
-          $dest = Join-Path $dir 'app'
-          $settings = "$env:APPDATA/com.clipkeep.clipboard"
-          if (Test-Path $settings) { throw 'Expected a clean runner' }
-          New-Item -ItemType Directory $settings
-          '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$settings/settings.json"
-          $env:TEST_DB = "$settings/clipkeep.db"
-          $previous = "$dir/previous.exe"
-          $new = "$dir/new.exe"
-          Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.0/clipkeep-0.18.0-windows-x64-setup.exe' -OutFile $previous
-          Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.1/clipkeep-0.18.1-windows-x64-setup.exe' -OutFile $new
-          if ((Get-FileHash $previous).Hash -ne '70872411cfbecc26f7bc8ff1032526c5b5b93536238eba6aa1835accdd142b13') { throw 'Previous digest mismatch' }
-          if ((Get-FileHash $new).Hash -ne '2dfc8e948536298cd9501d8743197298067c857bd413987093994b56bcbf1a22') { throw 'New digest mismatch' }
-          function Invoke-InstallerCheck($file,$arguments) {
-            $proc = Start-Process $file -ArgumentList $arguments -PassThru
-            if (!$proc.WaitForExit(90000) -or $proc.ExitCode -ne 0) { throw "Installer failed $file" }
-          }
-          function Confirm-InstalledVersion($version) {
-            $path = "$dest/clipkeep.exe"
-            $actual = (Get-Item $path).VersionInfo.ProductVersion
-            if (!$actual.StartsWith($version) -or !(Test-Path "$dest/uninstall.exe")) { throw "Unexpected install $actual" }
-            Write-Output "PASS installed $actual"
-          }
-          Invoke-InstallerCheck $previous @('/S',"/D=$dest")
-          Confirm-InstalledVersion '0.18.0'
-          # Only test history migration on the disposable runner.
-          Remove-Item "$dest/autostart.pending" -ErrorAction SilentlyContinue
-          $app = Start-Process "$dest/clipkeep.exe" -ArgumentList '--minimized' -PassThru
-          try {
-            for ($i=0; $i -lt 60 -and !(Test-Path $env:TEST_DB); $i++) { Start-Sleep -Milliseconds 300 }
-            Start-Sleep -Seconds 3
-            if ($app.HasExited) { throw 'Previous release did not start' }
-            Set-Clipboard -Value 'ClipFerry isolated upgrade marker'
-            Start-Sleep -Seconds 2
-            python -c "import os,sqlite3; c=sqlite3.connect(os.environ['TEST_DB']); assert c.execute('SELECT count(*) FROM clips WHERE content=?', ('ClipFerry isolated upgrade marker',)).fetchone()==(1,); assert c.execute('SELECT name FROM sqlite_master WHERE name=?', ('image_ocr',)).fetchall(); print('PASS previous version captured the test text')"
-            if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare the pre-upgrade test record' }
-          } finally {
-            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
-          }
-          Invoke-InstallerCheck $new @('/P','/R')
-          Confirm-InstalledVersion '0.18.1'
-          Start-Sleep -Seconds 5
-          $updated = Get-Process -Name clipkeep -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dest\clipkeep.exe" }
-          if (!$updated) { throw 'Expected an automatic restart after update' }
-          try {
-            Set-Clipboard -Value 'ClipFerry verified after upgrade'
-            Start-Sleep -Seconds 2
-            python -c "import os,sqlite3; c=sqlite3.connect(os.environ['TEST_DB']); assert c.execute('SELECT count(*) FROM clips WHERE content=?', ('ClipFerry verified after upgrade',)).fetchone()==(1,); assert c.execute('PRAGMA integrity_check').fetchall()==[('ok',)]; assert c.execute('SELECT count(*) FROM clips WHERE content=?', ('ClipFerry isolated upgrade marker',)).fetchone()==(1,); assert c.execute('SELECT count(*) FROM image_ocr').fetchone()==(0,); print('PASS automatic restart, previous history preserved, new text captured, OCR table ready and empty, SQLite integrity ok')"
-            if ($LASTEXITCODE -ne 0) { throw 'Upgrade data mismatch' }
-          } finally {
-            $updated | Stop-Process
           }

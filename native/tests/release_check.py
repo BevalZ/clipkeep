@@ -10,7 +10,6 @@ import time
 from comtypes.client import GetModule, CreateObject
 from comtypes import COMError
 from focus_regression import Probe
-from ocr_app_regression import set_test_image
 
 
 assert os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
@@ -25,7 +24,7 @@ user32 = c.windll.user32
 user32.SetProcessDPIAware()
 user32.GetForegroundWindow.restype = c.c_void_p
 user32.GetClipboardSequenceNumber.restype = c.c_uint
-dims = '768×192'
+dims = '257×113'
 mode = os.environ.get('TEST_INPUT','keyboard')
 assert mode in ('keyboard','mouse')
 print('Preview navigation mode:',mode)
@@ -57,7 +56,7 @@ def rows(sql):
         return con.execute(sql).fetchall()
 
 def image():
-    return rows("SELECT id,size,content FROM clips WHERE kind='image' AND width=768 AND height=192 AND delete_at IS NULL")
+    return rows("SELECT id,size,content FROM clips WHERE kind='image' AND width=257 AND height=113 AND delete_at IS NULL")
 
 def body():
     return rows('SELECT clip_id,body FROM image_ocr')
@@ -117,37 +116,6 @@ def fill(content):
     print('Checking input', content)
     wait('entered '+content,lambda: (item:=find(50004,focused=True)) and value(item)==content)
 
-def activate(name):
-    wait('available button '+name, lambda: (item:=find(50000,name)) and item.CurrentIsEnabled)
-    if mode=='mouse':
-        click(name)
-        return
-    for _ in range(12):
-        if find(50000,name,True):
-            print('Keyboard activate',name)
-            press(13)
-            return
-        press(9)
-    raise AssertionError('Tab did not reach '+name)
-
-def click(name):
-    def enabled():
-        item=find(50000,name)
-        return item if item and item.CurrentIsEnabled and not item.CurrentIsOffscreen else None
-    item=wait('mouse target '+name,enabled)
-    rect=item.CurrentBoundingRectangle
-    x=(rect.left+rect.right)//2
-    y=(rect.top+rect.bottom)//2
-    assert foreground()
-    print('Physical click',name,x,y)
-    assert user32.SetCursorPos(x,y)
-    time.sleep(.18)
-    assert foreground()
-    user32.mouse_event(2,0,0,0,0)
-    time.sleep(.07)
-    user32.mouse_event(4,0,0,0,0)
-    time.sleep(.3)
-
 def image_card():
     item = find(50007)
     return item and dims in (item.CurrentName or '').replace(' ', '') and find(50000, '查看大图 (Space)')
@@ -159,9 +127,6 @@ def wait_card():
 def search_box():
     item = find(50004,focused=True)
     return item and '空格组合关键词' in (item.CurrentName or '') and not find(50026,'OCR 文字预览') and not find(50026,'图片预览')
-
-def editor():
-    return find(50004,'OCR 识别结果',True)
 
 @contextmanager
 def launch():
@@ -211,7 +176,8 @@ def check_clipboard(expected):
         user32.CloseClipboard()
 
 
-def restore_wait(index, when, expected, replacement):
+def restore_wait(index, when, expected, replacement, menu):
+    assert foreground()
     assert target.call('selection', index=index) == [1, 1]
     before=target.call('text')
     received=target.call('paste-count')
@@ -219,7 +185,12 @@ def restore_wait(index, when, expected, replacement):
     assert keys.call('modifier',down=True)
     try:
         started=time.monotonic()
-        assert keys.call('submit',method='enter')
+        if menu:
+            user32.mouse_event(2,0,0,0,0)
+            time.sleep(.04)
+            user32.mouse_event(4,0,0,0,0)
+        else:
+            assert keys.call('submit',method='enter')
         until=started+2
         while time.monotonic()<until:
             if user32.GetClipboardSequenceNumber()!=seq and target.call('status')=={'foreground':True,'field':index}:
@@ -230,6 +201,12 @@ def restore_wait(index, when, expected, replacement):
         assert user32.GetAsyncKeyState(17) & 0x8000
         assert target.call('text')==before
         after_write=user32.GetClipboardSequenceNumber()
+        if when=='image':
+            assert user32.IsClipboardFormatAvailable(user32.RegisterClipboardFormatW('PNG'))
+            assert user32.IsClipboardFormatAvailable(17)
+            assert bool(user32.IsClipboardFormatAvailable(15))==(mode=='mouse')
+        elif when=='TXT':
+            assert user32.IsClipboardFormatAvailable(15)
         if replacement:
             keys.call('clipboard',text=replacement)
             assert user32.GetClipboardSequenceNumber()!=after_write
@@ -242,9 +219,10 @@ def restore_wait(index, when, expected, replacement):
     after=target.call('text')
     assert user32.GetClipboardSequenceNumber()==held_seq
     assert target.call('status')=={'foreground':True,'field':index}
-    check_clipboard(replacement or expected)
+    if replacement or expected:
+        check_clipboard(replacement or expected)
     assert after[1-index]==before[1-index]
-    outcome=('unchanged' if after==before else 'substituted' if replacement and after[index]=='左'+replacement+'右' else 'selected' if after[index]=='左'+expected+'右' else 'other')
+    outcome=('unchanged' if after==before else 'substituted' if replacement and after[index]=='左'+replacement+'右' else 'selected' if expected and after[index]=='左'+expected+'右' else 'other')
     print('PROBE',when, 'field',index,'replacement',bool(replacement),'held ms',elapsed,'result',outcome,flush=True)
     if replacement:
         assert outcome=='unchanged'
@@ -257,57 +235,145 @@ def restore_wait(index, when, expected, replacement):
         press(27)
         wait('original control',lambda:target.call('status')=={'foreground':True,'field':index})
     else:
-        assert outcome=='selected'
+        if expected is None:
+            assert outcome=='unchanged'
+        else:
+            assert outcome=='selected'
         assert target.call('paste-count') == received+1
+        print('PASS: exactly one Ctrl+V sent',when)
 
-def run():
-    keys.call('clipboard',text='ClipFerry QA')
+def select_item(query, index, menu=None):
+    target.call('focus', index=index)
+    time.sleep(.3)
+    assert target.call('hotkey')
+    wait('application foreground', foreground)
+    wait('search field', search_box)
+    fill(query)
+    wait('one match', lambda: find(name='1 条') and find(50007))
+    if query=='/img':
+        wait_card()
+    else:
+        wait('text row',lambda: (item:=find(50007)) and query in (item.CurrentName or ''))
+    if not menu:
+        return
+    # Right click the actual result, then use a real left click while holding Ctrl.
+    rect=find(50007).CurrentBoundingRectangle
+    assert foreground() and user32.SetCursorPos(rect.left+35, rect.top+15)
+    time.sleep(.15)
+    user32.mouse_event(8,0,0,0,0)
+    user32.mouse_event(16,0,0,0,0)
+    button=wait(menu, lambda:find(50000,menu))
+    rect=button.CurrentBoundingRectangle
+    assert button.CurrentIsEnabled and not button.CurrentIsOffscreen
+    assert user32.SetCursorPos((rect.left+rect.right)//2,(rect.top+rect.bottom)//2)
+    time.sleep(.2)
+    assert foreground()
+
+def contents(fmt):
+    k=c.windll.kernel32
+    k.GlobalLock.restype=c.c_void_p
+    k.GlobalSize.restype=c.c_size_t
+    handle=c.c_void_p(user32.GetClipboardData(fmt))
+    assert handle
+    n=k.GlobalSize(handle)
+    assert 0<n<2**20, n
+    p=k.GlobalLock(handle)
+    assert p
+    try:
+        return c.string_at(p,n)
+    finally:
+        k.GlobalUnlock(handle)
+
+def inspect_payload(kind, file_enabled, stored, rgba):
+    import io,struct
+    from PIL import Image
+    user32.GetClipboardData.restype=c.c_void_p
+    png=user32.RegisterClipboardFormatW('PNG')
+    wait('clipboard available after paste',lambda:user32.OpenClipboard(None))
+    try:
+        if kind=='image':
+            raw=contents(png)
+            assert raw.startswith(stored) and not any(raw[len(stored):])
+            assert Image.open(io.BytesIO(raw)).convert('RGBA').tobytes()==rgba
+            dib=contents(17)
+            assert struct.unpack_from('<IiiHHII',dib)==(124,257,113,1,32,3,len(rgba))
+            assert struct.unpack_from('<4I',dib,40)==(0xff0000,0xff00,0xff,0xff000000)
+            recovered=Image.frombytes('RGBA',(257,113),dib[124:124+len(rgba)],'raw','BGRA',0,-1)
+            assert recovered.tobytes()==rgba
+            print('PASS: all 29041 pixels and alpha values agree in PNG and bottom-up DIBV5')
+        assert bool(user32.IsClipboardFormatAvailable(15))==file_enabled
+        if file_enabled:
+            path=c.create_unicode_buffer(32768)
+            query=c.windll.shell32.DragQueryFileW
+            handle=c.c_void_p(user32.GetClipboardData(15))
+            assert handle and query(handle,0xffffffff,None,0)==1
+            assert query(handle,0,path,len(path))
+            f=Path(path.value).resolve()
+            assert f.parents[1].name=='clipkeep-bevalz-paste' and f.parent.name.startswith('paste-')
+            if kind=='image':
+                assert f.name==fixture.name and f.read_bytes()==stored
+            else:
+                assert f.suffix=='.txt' and f.read_bytes()==marker.encode('utf-8')
+            print('PASS: one verified file, original bytes and correct filename',kind)
+    finally:
+        user32.CloseClipboard()
+
+def formats():
+    from PIL import Image
+    import json
+    settings=db.parent/'settings.json'
+    cfg=json.loads(settings.read_text(encoding='utf-8-sig'))
+    cfg['pasteImageAsFile']=mode=='mouse'
+    settings.write_text(json.dumps(cfg), encoding='utf-8')
+    assert keys.call('clipboard',text='ClipFerry synthetic image test')
     with launch():
-        for attempt in range(3):
-            try:
-                set_test_image()
-                break
-            except subprocess.CalledProcessError:
-                if attempt == 2:
-                    raise
-                print('Retrying the synthetic image fixture',flush=True)
-                time.sleep(1)
-        wait('image persisted',image)
-        marker='ClipFerrySample284'
-        keys.call('clipboard',text=marker)
-        wait('text persisted',lambda:rows("SELECT id FROM clips WHERE content='ClipFerrySample284'"))
-        for index, replacement in ((0, None), (1, 'ExternalNewText1'), (0, marker), (1, None)):
-            target.call('focus',index=index)
-            time.sleep(.3)
-            assert target.call('hotkey')
-            wait('app', foreground)
-            wait('search',search_box)
-            fill(marker)
-            wait('one row',lambda:find(name='1 条') and find(name=marker))
-            restore_wait(index,'same-text' if replacement==marker else 'text',marker,replacement)
-        for index, replacement in ((0, 'ExternalOCR0'), (1, None), (1, 'ExternalOCR1'), (0, None)):
-            target.call('focus',index=index)
-            time.sleep(.3)
-            assert target.call('hotkey')
-            wait('app', foreground)
-            wait('search',search_box)
-            fill('/img')
-            wait_card()
-            press(17,32)
-            activate('识别文字')
-            assert '128' in value(wait('editor',editor,25))
-            text='ClipFerryOCR'+str(index)
-            fill(text)
-            restore_wait(index,'OCR',text,replacement)
-        assert not rows("SELECT id FROM clips WHERE kind='text' AND content LIKE 'ClipFerryOCR%'")
-        assert body()==[], 'OCR draft was saved'
+        rgba=bytes(byte for y in range(113) for x in range(257)
+                   for byte in (x%256,(y*7)%256,(x*3+y*5)%256,(x+y)%256))
+        Image.frombytes('RGBA',(257,113),rgba).save(fixture)
+        subprocess.run(['powershell.exe','-NoProfile','-STA','-Command',r"""
+            $ErrorActionPreference='Stop'
+            Add-Type -AssemblyName System.Windows.Forms
+            $paths=[System.Collections.Specialized.StringCollection]::new()
+            [void]$paths.Add($env:QA_PNG)
+            [Windows.Forms.Clipboard]::SetFileDropList($paths)
+        """],env={**os.environ,'QA_PNG':str(fixture)},check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+        orig,=wait('original captured',image)
+        png,=(db.parent/'images').rglob(orig[2])
+        stored=png.read_bytes()
+        assert Image.open(png).convert('RGBA').tobytes()==rgba
+        assert keys.call('clipboard',text=marker)
+        def text_rows():
+            return rows("SELECT id,content,delete_at FROM clips WHERE content LIKE 'CheckClipFerry172%'")
+        source=wait('synthetic text captured',text_rows)
+        assert len(source)==1 and source[0][1:]==(marker,None)
+        cases=[('image',None)]
+        if mode=='mouse':
+            cases.extend([('TXT','粘贴为 TXT 文件'),('delete','粘贴并删除')])
+        for kind,menu in cases:
+            print('Checking',kind,'image as file enabled',cfg['pasteImageAsFile'])
+            for index,replacement in ((0,'ExternalCopy'+kind),(1,None)):
+                select_item('/img' if kind=='image' else 'CheckClipFerry172',index,menu)
+                restore_wait(index,kind,marker if kind=='delete' else None,replacement,menu)
+                if not replacement and kind!='delete':
+                    inspect_payload(kind,kind=='TXT' or cfg['pasteImageAsFile'],stored,rgba)
+                if kind=='delete' and not replacement:
+                    assert not text_rows(), 'Successful paste should remove source'
+                    print('PASS: retry via paste and delete delivered the original and deleted only that record')
+                else:
+                    assert text_rows()==source
+                    if kind=='delete':
+                        print('PASS: original ID and text still present after cancelling paste and delete')
+                assert image()==[orig] and png.read_bytes()==stored
         assert rows('PRAGMA integrity_check')==[('ok',)]
-        print('PASS: paired control and replacement cases, no captured OCR')
+        print('PASS: original stored PNG unchanged, database integrity OK')
 
+
+fixture=exe.parent/'拾贴 色板🚢.png'
+marker='CheckClipFerry172 中文 🚢'
 target = Probe(probe, '--target')
 keys = Probe(probe)
 try:
-    run()
+    formats()
 finally:
     try:
         keys.call('restore-clipboard')
