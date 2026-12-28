@@ -132,7 +132,7 @@ def invoke(name):
 
 def image_card():
     item = find(50007)
-    return item and dims in item.CurrentName.replace(' ', '') and find(50000, '查看大图 (Space)')
+    return item and dims in (item.CurrentName or '').replace(' ', '') and find(50000, '查看大图 (Space)')
 
 def wait_card():
     wait('image card for '+dims, image_card)
@@ -142,12 +142,12 @@ def search(text, match=True):
     fill(text)
     time.sleep(.55)
     if match:
+        wait('exactly one result',lambda: find(name='1 条'))
         wait_card()
         assert body(), 'This result should contain saved OCR text'
     else:
-        wait('zero results', lambda: not find(50007) and (
-            find(name='0 条') or find(name='没有匹配的内容')
-            or find(name=f'没有匹配 /ocr「{text[5:]}」的内容')))
+        # The empty-state message itself is an accessible ListItem in WebView2.
+        wait('zero results', lambda: find(name='0 条') and not find(50000,'查看大图 (Space)'))
         assert not image_card()
     print('PASS: query', text, 'matched' if match else 'no matches')
 
