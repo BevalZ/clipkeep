@@ -55,7 +55,11 @@ mockIPC(async (cmd, args = {}) => {
   if (cmd === 'paste_clip' && qa.hold) return new Promise((resolve,reject) => {qa.reject = reject;});
   if (cmd === 'get_lan_state') return {peers:qa.peers, lastSent:qa.lastSent, localCodes:[]};
   if (cmd === 'send_clip_to_peer' && args.id === qa.failId) throw '设备离线';
-  if (cmd === 'preview_clean_clips') return {count:1,imageCount:0,totalBytes:2048,protectedCount:0};
+  if (cmd === 'preview_clean_clips') return {count:1,imageCount:0,totalBytes:2048,protectedCount:0,revision:qa.review ?? 'original'};
+  if (cmd === 'clean_clips') {
+    if (args.revision === 'original') { qa.review='revised'; return null; }
+    return {deletedCount:1,imageCount:0,freedBytes:2048,protectedCount:0};
+  }
   if (cmd === 'preview_import') return {count:12,imageCount:3,duplicateCount:4,groupCount:2};
   if (cmd === 'confirm_import') return '已导入 8 条记录';
   if (cmd === 'cancel_import') return;
@@ -142,6 +146,16 @@ with sync_playwright() as playwright:
     search.fill('/size>2mb clean')
     page.keyboard.press('Control+Enter')
     assert not calls('clean_clips')
+    search.fill('/text clean')
+    expect(page.locator('.clean-confirm')).to_be_enabled()
+    page.keyboard.press('Control+Enter')
+    expect(page.get_by_role('status')).to_contain_text('未删除')
+    expect(search).to_have_value('/text clean')
+    expect(page.locator('.clean-confirm')).to_be_enabled()
+    assert [c['revision'] for c in calls('clean_clips')] == ['original']
+    page.locator('.clean-confirm').click()
+    expect(page.get_by_role('status')).to_contain_text('已清理 1 条')
+    assert [c['revision'] for c in calls('clean_clips')] == ['original','revised']
     search.fill('/freq clean')
     expect(page.locator('.clean-banner')).to_have_count(0)
     search.fill('/app:chrome /freq ')

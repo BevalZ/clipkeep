@@ -462,7 +462,7 @@ async fn preview_clean_clips(
     scope: String,
     group_id: Option<i64>,
     query: String,
-) -> CmdResult<db::CleanSummary> {
+) -> CmdResult<db::CleanPreview> {
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
         db::preview_clean(&*core.conn()?, scope_of(&scope, group_id), query.trim()).map_err(to_err)
@@ -477,12 +477,16 @@ async fn clean_clips(
     scope: String,
     group_id: Option<i64>,
     query: String,
-) -> CmdResult<db::CleanOutcome> {
+    revision: String,
+) -> CmdResult<Option<db::CleanOutcome>> {
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
-        let (outcome, files) = {
+        let Some((outcome, files)) = ({
             let conn = core.conn()?;
-            db::clean_matching(&conn, scope_of(&scope, group_id), query.trim()).map_err(to_err)?
+            db::clean_matching(&conn, scope_of(&scope, group_id), query.trim(), &revision)
+                .map_err(to_err)?
+        }) else {
+            return Ok(None);
         };
         if !files.is_empty() {
             core.drop_files(&files);
@@ -490,7 +494,7 @@ async fn clean_clips(
         if outcome.deleted_count > 0 {
             changed(&app);
         }
-        Ok(outcome)
+        Ok(Some(outcome))
     })
     .await
     .map_err(to_err)?

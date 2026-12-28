@@ -72,6 +72,10 @@ export interface ImportPreview {
   groupCount: number;
 }
 
+export interface CleanPreview extends CleanSummary {
+  revision: string;
+}
+
 export interface CleanOutcome {
   deletedCount: number;
   imageCount: number;
@@ -131,9 +135,9 @@ export const api = {
     return invoke<{ offset: number; rows: Clip[] } | null>("locate_clip", { id, limit });
   },
   previewCleanClips: (scope: Scope, groupId: number | null, query: string) =>
-    invoke<CleanSummary>("preview_clean_clips", { scope, groupId, query }),
-  cleanClips: (scope: Scope, groupId: number | null, query: string) =>
-    invoke<CleanOutcome>("clean_clips", { scope, groupId, query }),
+    invoke<CleanPreview>("preview_clean_clips", { scope, groupId, query }),
+  cleanClips: (scope: Scope, groupId: number | null, query: string, revision: string) =>
+    invoke<CleanOutcome | null>("clean_clips", { scope, groupId, query, revision }),
   getClipText: (id: number) => invoke<string>("get_clip_text", { id }),
   getClipImagePath: (id: number) => invoke<string>("get_clip_image_path", { id }),
   writeClipboardText: (text: string) => invoke<void>("write_clipboard_text", { text }),

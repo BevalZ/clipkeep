@@ -22,6 +22,8 @@ mockIPC(async (cmd, args={}) => {
   if (cmd === 'get_clip_text') return '文本全文';
   if (cmd === 'list_clips') {
     const {query, scope, offset, limit} = args;
+    if (query === '延迟') return new Promise(resolve => { qa.finish = () => resolve([historyRows[500]]); });
+    if (query === '失败') throw '无法读取';
     const rows = query === '早期' ? [historyRows[1800], historyRows[1899]]
       : query === '末尾' ? [historyRows.at(-1)] : query === '开头' ? [historyRows[0]]
       : scope === 'group' ? [historyRows[320]]
@@ -155,6 +157,52 @@ with sync_playwright() as p:
     page.evaluate('async () => {await qa.emit("window-hidden"); qa.resume()}')
     expect(rows).to_have_count(0)
     assert not page.evaluate('qa.calls.some(c => ["paste_clip","copy_clip","delete_clip","clean_clips"].includes(c.cmd))')
+    # Each new query must invalidate old actions during debounce, IPC and failure.
+    page.mouse.move(1, 1)
+    page.evaluate('qa.hold=false; qa.calls=[]; qa.emit("window-shown")')
+    expect(rows.first).to_be_visible()
+    search.fill('早期')
+    expect(rows).to_have_count(2)
+    search.fill('延迟')
+    page.keyboard.press('Enter')
+    page.wait_for_function('!!qa.finish')
+    expect(rows).to_have_count(0)
+    for key in ['Control+d', 'Shift+Enter', 'Control+1', 'Control+j', 'Control+e', 'Enter']:
+        page.keyboard.press(key)
+    page.evaluate('qa.finish()')
+    expect(rows.first).to_contain_text('记录-500')
+    search.fill('失败')
+    expect(page.get_by_role('status')).to_contain_text('无法读取')
+    page.keyboard.press('Enter')
+    assert not page.evaluate('qa.calls.some(c => ["paste_clip", "copy_clip", "delete_clip", "locate_clip", "send_clip_to_peer"].includes(c.cmd))')
+
+    # Reopen the deep history window. Both highlight and keyboard target must
+    # follow the reviewed ID, including changes above it while hidden.
+    for density in ['standard', 'compact', 'comfortable']:
+        page.evaluate('d => {qa.density = d; return qa.emit("settings-changed")}', density)
+        search.fill('早期')
+        expect(rows).to_have_count(2)
+        page.keyboard.press('ArrowDown')
+        page.keyboard.press('Control+j')
+        centered('记录-1899')
+        page.evaluate('() => qa.emit("window-hidden")')
+        expect(rows).to_have_count(0)
+        page.evaluate('qa.historyRows.unshift({...qa.historyRows[0],id:9999,preview:"新记录"})')
+        page.evaluate('() => qa.emit("window-shown")')
+        centered('记录-1899')
+        expect(page.locator('.item.selected')).to_contain_text('记录-1899')
+        page.evaluate('qa.calls=[]')
+        page.keyboard.press('Enter')
+        assert page.evaluate('qa.calls.filter(c=>c.cmd==="paste_clip").map(c=>c.args.id)') == [5101]
+        page.evaluate('qa.historyRows.shift()')
+
+    page.evaluate('() => qa.emit("window-hidden")')
+    page.evaluate('qa.historyRows.splice(1899,1); qa.calls=[]')
+    page.evaluate('() => qa.emit("window-shown")')
+    expect(page.get_by_role('status')).to_contain_text('重新选择')
+    page.keyboard.press('Enter')
+    page.keyboard.press('Control+d')
+    assert not page.evaluate('qa.calls.some(c => ["paste_clip","delete_clip"].includes(c.cmd))')
     assert not errors, errors
     browser.close()
     print('PASS: history location, paging, density, boundaries, preview, stale responses')

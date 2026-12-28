@@ -102,6 +102,7 @@ pub struct ClipMeta {
     pub pinned_at: Option<i64>,
 }
 
+#[derive(Clone, Copy)]
 pub enum Scope {
     All,
     Favorites,
@@ -930,190 +931,156 @@ pub(crate) fn list_at_page(
     Ok(result)
 }
 
+#[derive(Debug, Serialize)]
+pub struct CleanPreview {
+    #[serde(flatten)]
+    pub summary: CleanSummary,
+    pub revision: String,
+}
+
 pub fn preview_clean(
     conn: &Connection,
     scope: Scope,
     query: &str,
-) -> rusqlite::Result<CleanSummary> {
-    preview_clean_at(conn, scope, query, now_ms())
+) -> rusqlite::Result<CleanPreview> {
+    review_clean(conn, scope, query, now_ms(), None)
 }
 
-pub(crate) fn preview_clean_at(
+/// The review covers all matches, including those beyond the UI's page limit.
+/// Only the confirmation pass needs file names and IDs for Rust-only filters.
+#[derive(Default)]
+struct CleanTargets {
+    ids: Vec<i64>,
+    files: Vec<String>,
+}
+
+fn review_clean(
     conn: &Connection,
     scope: Scope,
     query: &str,
     reference_ms: i64,
-) -> rusqlite::Result<CleanSummary> {
+    mut targets: Option<&mut CleanTargets>,
+) -> rusqlite::Result<CleanPreview> {
     let parsed = crate::search::parse_query(query);
+    let mut summary = CleanSummary::default();
     if !parsed.clean || parsed.impossible || !parsed.has_filter() {
-        return Ok(CleanSummary::default());
-    }
-    let (filters, args, _) = build_query_filters(conn, scope, &parsed, reference_ms)?;
-    let where_clause = if filters.is_empty() {
-        String::new()
-    } else {
-        format!("WHERE {}", filters.join(" AND "))
-    };
-    if parsed.content_filters.is_empty() {
-        let sql = format!(
-            "SELECT
-                COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} AND kind = 'image' THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} THEN size ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN {KEEP_FOREVER} THEN 1 ELSE 0 END), 0)
-             FROM clips {where_clause}"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let (count, image_count, total_bytes, protected_count): (i64, i64, i64, i64) = stmt
-            .query_row(rusqlite::params_from_iter(args), |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })?;
-        return Ok(CleanSummary {
-            count: count.max(0) as usize,
-            image_count: image_count.max(0) as usize,
-            total_bytes: total_bytes.max(0) as u64,
-            protected_count: protected_count.max(0) as usize,
+        return Ok(CleanPreview {
+            summary,
+            revision: String::new(),
         });
     }
-
+    let mut revision = Hasher::new();
+    match scope {
+        Scope::All => revision.update(b"all"),
+        Scope::Favorites => revision.update(b"fav"),
+        Scope::Group(id) => revision.update(b"grp").update(&id.to_le_bytes()),
+    };
+    revision
+        .update(&(query.len() as u64).to_le_bytes())
+        .update(query.as_bytes());
+    let (filters, args, _) = build_query_filters(conn, scope, &parsed, reference_ms)?;
+    let where_clause = filters.join(" AND ");
+    let check_content = !parsed.content_filters.is_empty();
+    // A plain SQL filter needs only the metadata, never a copy of a long text.
+    let body = if check_content {
+        "content"
+    } else {
+        "CASE WHEN kind='image' THEN content END"
+    };
     let sql = format!(
-        "SELECT kind, content, size, CASE WHEN {KEEP_FOREVER} THEN 1 ELSE 0 END
-         FROM clips {where_clause}"
+        "SELECT id, kind, size, updated_at, use_count, hash, {KEEP_FOREVER}, {body}, COALESCE(note,'')
+         FROM clips WHERE {where_clause} ORDER BY id"
     );
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
-    let mut summary = CleanSummary::default();
     while let Some(row) = rows.next()? {
-        let content = row.get_ref(1)?.as_str()?;
-        if !parsed
-            .content_filters
-            .iter()
-            .all(|&filter| crate::search::matches_content_filter(filter, content))
-        {
+        if check_content {
+            let content = row.get_ref(7)?.as_str()?;
+            if !parsed
+                .content_filters
+                .iter()
+                .all(|&filter| crate::search::matches_content_filter(filter, content))
+            {
+                continue;
+            }
+        }
+        let id: i64 = row.get(0)?;
+        let image = row.get_ref(1)?.as_str()? == KIND_IMAGE;
+        let size: i64 = row.get(2)?;
+        let kept: bool = row.get(6)?;
+        let hash = row.get_ref(5)?.as_bytes()?;
+        let note = row.get_ref(8)?.as_bytes()?;
+        // A replacement of equal size, a re-copy, or a protection change
+        // must invalidate the old confirmation even when totals still match.
+        revision
+            .update(&id.to_le_bytes())
+            .update(&[image as u8, kept as u8])
+            .update(&size.to_le_bytes())
+            .update(&row.get::<_, i64>(3)?.to_le_bytes())
+            .update(&row.get::<_, i64>(4)?.to_le_bytes())
+            .update(&(hash.len() as u64).to_le_bytes())
+            .update(hash)
+            .update(&(note.len() as u64).to_le_bytes())
+            .update(note);
+        if kept {
+            summary.protected_count += 1;
             continue;
         }
-        let kept: i64 = row.get(3)?;
-        if kept != 0 {
-            summary.protected_count += 1;
-        } else {
-            summary.count += 1;
-            if row.get_ref(0)?.as_str()? == KIND_IMAGE {
-                summary.image_count += 1;
+        summary.count += 1;
+        summary.image_count += usize::from(image);
+        summary.total_bytes = summary.total_bytes.saturating_add(size.max(0) as u64);
+        if let Some(targets) = targets.as_deref_mut() {
+            if check_content {
+                targets.ids.push(id);
             }
-            let size: i64 = row.get(2)?;
-            summary.total_bytes = summary.total_bytes.saturating_add(size.max(0) as u64);
+            if image {
+                targets.files.push(row.get(7)?);
+            }
         }
     }
-    Ok(summary)
+    Ok(CleanPreview {
+        summary,
+        revision: revision.finalize().to_hex().to_string(),
+    })
 }
 
-/// Deletes every ordinary clip matching `query` (preserving favorites, pinned, and grouped clips),
-/// returning summary counts and image file names whose disk files may now be unreferenced.
+/// Recheck and delete inside the same transaction. None asks the user to review
+/// again. Never keep a transaction open while the confirmation is on screen.
 pub fn clean_matching(
     conn: &Connection,
     scope: Scope,
     query: &str,
-) -> rusqlite::Result<(CleanOutcome, Vec<String>)> {
-    clean_matching_at(conn, scope, query, now_ms())
-}
-
-pub(crate) fn clean_matching_at(
-    conn: &Connection,
-    scope: Scope,
-    query: &str,
-    reference_ms: i64,
-) -> rusqlite::Result<(CleanOutcome, Vec<String>)> {
-    let parsed = crate::search::parse_query(query);
-    if !parsed.clean || parsed.impossible || !parsed.has_filter() {
-        return Ok((CleanOutcome::default(), Vec::new()));
-    }
+    revision: &str,
+) -> rusqlite::Result<Option<(CleanOutcome, Vec<String>)>> {
     write_atomic(conn, || {
-        let (filters, args, _) = build_query_filters(conn, scope, &parsed, reference_ms)?;
-        let where_clause = if filters.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", filters.join(" AND "))
-        };
+        let now = now_ms();
+        let mut targets = CleanTargets::default();
+        let review = review_clean(conn, scope, query, now, Some(&mut targets))?;
+        if revision.is_empty() || review.revision != revision {
+            return Ok(None);
+        }
+        let parsed = crate::search::parse_query(query);
         if parsed.content_filters.is_empty() {
-            let summary_sql = format!(
-                "SELECT
-                    COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} AND kind = 'image' THEN 1 ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN NOT {KEEP_FOREVER} THEN size ELSE 0 END), 0),
-                    COALESCE(SUM(CASE WHEN {KEEP_FOREVER} THEN 1 ELSE 0 END), 0)
-                 FROM clips {where_clause}"
-            );
-            let mut stmt = conn.prepare(&summary_sql)?;
-            let (count, image_count, freed_bytes, protected_count): (i64, i64, i64, i64) = stmt
-                .query_row(rusqlite::params_from_iter(args.iter()), |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                })?;
-            let outcome = CleanOutcome {
-                deleted_count: count.max(0) as usize,
-                image_count: image_count.max(0) as usize,
-                freed_bytes: freed_bytes.max(0) as u64,
-                protected_count: protected_count.max(0) as usize,
-            };
-            if outcome.deleted_count == 0 {
-                return Ok((outcome, Vec::new()));
-            }
-            let mut del_filters = filters;
-            del_filters.push(format!("NOT {KEEP_FOREVER}"));
-            let del_cond = del_filters.join(" AND ");
-            let files: Vec<String> = {
-                let mut fstmt = conn.prepare(&format!(
-                    "SELECT DISTINCT content FROM clips WHERE kind = 'image' AND ({del_cond})"
-                ))?;
-                let rows =
-                    fstmt.query_map(rusqlite::params_from_iter(args.iter()), |r| r.get(0))?;
-                rows.collect::<rusqlite::Result<_>>()?
-            };
+            let (mut filters, args, _) = build_query_filters(conn, scope, &parsed, now)?;
+            filters.push(format!("NOT {KEEP_FOREVER}"));
             conn.execute(
-                &format!("DELETE FROM clips WHERE {del_cond}"),
-                rusqlite::params_from_iter(args.iter()),
+                &format!("DELETE FROM clips WHERE {}", filters.join(" AND ")),
+                rusqlite::params_from_iter(args),
             )?;
-            return Ok((outcome, files));
-        }
-
-        let sql = format!(
-            "SELECT id, kind, content, size, CASE WHEN {KEEP_FOREVER} THEN 1 ELSE 0 END
-             FROM clips {where_clause}"
-        );
-        let mut ids = Vec::<i64>::new();
-        let mut files = Vec::<String>::new();
-        let mut outcome = CleanOutcome::default();
-        {
-            let mut stmt = conn.prepare(&sql)?;
-            let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
-            while let Some(row) = rows.next()? {
-                let content = row.get_ref(2)?.as_str()?;
-                if !parsed
-                    .content_filters
-                    .iter()
-                    .all(|&filter| crate::search::matches_content_filter(filter, content))
-                {
-                    continue;
-                }
-                let kept: i64 = row.get(4)?;
-                if kept != 0 {
-                    outcome.protected_count += 1;
-                } else {
-                    ids.push(row.get(0)?);
-                    outcome.deleted_count += 1;
-                    if row.get_ref(1)?.as_str()? == KIND_IMAGE {
-                        outcome.image_count += 1;
-                        files.push(content.to_owned());
-                    }
-                    let size: i64 = row.get(3)?;
-                    outcome.freed_bytes = outcome.freed_bytes.saturating_add(size.max(0) as u64);
-                }
+        } else {
+            let mut stmt = conn.prepare_cached("DELETE FROM clips WHERE id = ?1")?;
+            for id in targets.ids {
+                stmt.execute([id])?;
             }
         }
-        let mut del_stmt = conn.prepare_cached("DELETE FROM clips WHERE id = ?1")?;
-        for id in ids {
-            del_stmt.execute(params![id])?;
-        }
-        Ok((outcome, files))
+        let summary = review.summary;
+        let outcome = CleanOutcome {
+            deleted_count: summary.count,
+            image_count: summary.image_count,
+            freed_bytes: summary.total_bytes,
+            protected_count: summary.protected_count,
+        };
+        Ok(Some((outcome, targets.files)))
     })
 }
 
@@ -2825,6 +2792,7 @@ mod tests {
         assert_eq!(
             preview_clean(&conn, Scope::All, "/text blue -red clean")
                 .unwrap()
+                .summary
                 .count,
             1
         );
@@ -2873,9 +2841,12 @@ mod tests {
         }
         assert!(!crate::search::parse_query("/freq clean").clean);
         let q = "/app:my_app /freq clean";
-        assert_eq!(preview_clean(&conn, Scope::All, q).unwrap().count, 1);
         assert_eq!(
-            clean_matching(&conn, Scope::All, q)
+            preview_clean(&conn, Scope::All, q).unwrap().summary.count,
+            1
+        );
+        assert_eq!(
+            clean_reviewed(&conn, Scope::All, q)
                 .unwrap()
                 .0
                 .deleted_count,
@@ -2923,13 +2894,13 @@ mod tests {
         let rows = list(&conn, Scope::All, query).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, target);
-        let preview = preview_clean(&conn, Scope::All, query).unwrap();
+        let preview = preview_clean(&conn, Scope::All, query).unwrap().summary;
         assert_eq!(
             (preview.count, preview.total_bytes, preview.protected_count),
             (1, 1025, 1)
         );
         assert_eq!(
-            clean_matching(&conn, Scope::All, query)
+            clean_reviewed(&conn, Scope::All, query)
                 .unwrap()
                 .0
                 .deleted_count,
@@ -2946,6 +2917,108 @@ mod tests {
         ] {
             assert!(!crate::search::parse_query(&format!("{invalid} clean")).clean);
         }
+    }
+
+    fn clean_reviewed(
+        conn: &Connection,
+        scope: Scope,
+        query: &str,
+    ) -> rusqlite::Result<(CleanOutcome, Vec<String>)> {
+        let preview = preview_clean(conn, scope, query)?;
+        Ok(clean_matching(conn, scope, query, &preview.revision)?.unwrap_or_default())
+    }
+
+    #[test]
+    fn cleaning_rejects_stale_results_even_when_summaries_match() {
+        for query in ["/text clean", "/link clean"] {
+            let conn = mem();
+            let a = add(&conn, "https://example.com/a", 21);
+            let first = preview_clean(&conn, Scope::All, query).unwrap();
+            let b = add(&conn, "https://example.com/b", 21);
+            assert!(
+                clean_matching(&conn, Scope::All, query, &first.revision)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(get(&conn, a).unwrap().is_some());
+            delete(&conn, a).unwrap();
+            let second = preview_clean(&conn, Scope::All, query).unwrap();
+            assert_eq!(first.summary, second.summary);
+            assert!(
+                clean_matching(&conn, Scope::All, query, &first.revision)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                clean_matching(&conn, Scope::All, query, "")
+                    .unwrap()
+                    .is_none()
+            );
+            touch(&conn, b, false).unwrap();
+            assert!(
+                clean_matching(&conn, Scope::All, query, &second.revision)
+                    .unwrap()
+                    .is_none()
+            );
+            let updated = preview_clean(&conn, Scope::All, query).unwrap();
+            toggle_favorite(&conn, b).unwrap();
+            assert!(
+                clean_matching(&conn, Scope::All, query, &updated.revision)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(get(&conn, b).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn cleaning_checks_edits_beyond_the_display_limit() {
+        let conn = mem();
+        conn.execute_batch("WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<1002)
+            INSERT INTO clips(id,kind,content,hash,size,created_at,updated_at)
+            SELECT i,'text','review-'||i,'hash-'||i,9,i,i FROM numbers").unwrap();
+        let query = "/text clean";
+        let first = preview_clean(&conn, Scope::All, query).unwrap();
+        assert_eq!(first.summary.count, 1002);
+        set_details(&conn, 1, "new note", false).unwrap();
+        assert!(
+            clean_matching(&conn, Scope::All, query, &first.revision)
+                .unwrap()
+                .is_none()
+        );
+        assert!(get(&conn, 1).unwrap().is_some());
+        assert_eq!(
+            clean_reviewed(&conn, Scope::All, query)
+                .unwrap()
+                .0
+                .deleted_count,
+            1002
+        );
+    }
+
+    #[test]
+    fn cleaning_is_bound_to_the_filter_and_can_ignore_unrelated_writes() {
+        let conn = mem();
+        let a = add(&conn, "target", 6);
+        let query = "/text target clean";
+        let preview = preview_clean(&conn, Scope::All, query).unwrap();
+        let other = add(&conn, "other", 5);
+        assert!(
+            clean_matching(&conn, Scope::All, "/text tar clean", &preview.revision)
+                .unwrap()
+                .is_none()
+        );
+        let (outcome, _) = clean_matching(&conn, Scope::All, query, &preview.revision)
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome.deleted_count, 1);
+        assert!(get(&conn, a).unwrap().is_none());
+        assert!(get(&conn, other).unwrap().is_some());
+        assert!(
+            clean_matching(&conn, Scope::All, query, &preview.revision)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -2987,7 +3060,9 @@ mod tests {
         let note = add(&conn, "plain text note", 15);
 
         // Preview /img clean sees 2 loose images (3000 bytes) and 3 protected images.
-        let summary = preview_clean(&conn, Scope::All, "/img clean").unwrap();
+        let summary = preview_clean(&conn, Scope::All, "/img clean")
+            .unwrap()
+            .summary;
         assert_eq!(
             summary,
             CleanSummary {
@@ -3004,7 +3079,7 @@ mod tests {
         assert_eq!(preview_ids.len(), 2);
 
         // Execute /img clean: deletes loose images, returns their filenames, keeps protected ones.
-        let (outcome, mut files) = clean_matching(&conn, Scope::All, "/img clean").unwrap();
+        let (outcome, mut files) = clean_reviewed(&conn, Scope::All, "/img clean").unwrap();
         files.sort();
         assert_eq!(
             outcome,
@@ -3027,10 +3102,12 @@ mod tests {
         assert!(remaining_imgs.contains(&img_grp));
 
         // Content-filter path: /link clean deletes only the loose link, preserving fav link & note.
-        let link_summary = preview_clean(&conn, Scope::All, "/link clean").unwrap();
+        let link_summary = preview_clean(&conn, Scope::All, "/link clean")
+            .unwrap()
+            .summary;
         assert_eq!(link_summary.count, 1);
         assert_eq!(link_summary.protected_count, 1);
-        let (link_out, link_files) = clean_matching(&conn, Scope::All, "/link clean").unwrap();
+        let (link_out, link_files) = clean_reviewed(&conn, Scope::All, "/link clean").unwrap();
         assert_eq!(link_out.deleted_count, 1);
         assert_eq!(link_out.protected_count, 1);
         assert!(link_files.is_empty());
@@ -3039,10 +3116,10 @@ mod tests {
         assert!(get(&conn, note).unwrap().is_some());
 
         // /fav clean and bare `clean` delete nothing.
-        let (fav_out, _) = clean_matching(&conn, Scope::All, "/fav clean").unwrap();
+        let (fav_out, _) = clean_reviewed(&conn, Scope::All, "/fav clean").unwrap();
         assert_eq!(fav_out.deleted_count, 0);
         assert_eq!(fav_out.protected_count, 2);
-        let (bare_out, _) = clean_matching(&conn, Scope::All, "clean").unwrap();
+        let (bare_out, _) = clean_reviewed(&conn, Scope::All, "clean").unwrap();
         assert_eq!(bare_out.deleted_count, 0);
 
         assert_totals(&conn);

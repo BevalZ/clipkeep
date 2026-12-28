@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, applyTheme, loadUi, saveUi, type BatchAction, type CleanSummary, type Clip, type Density, type Group, type LanPeer, type Scope, type TemplatePreview } from "./api";
+import { api, applyTheme, loadUi, saveUi, type BatchAction, type CleanPreview, type Clip, type Density, type Group, type LanPeer, type Scope, type TemplatePreview } from "./api";
 import {
   applySuggestion,
   filterSuggestions,
@@ -75,13 +75,15 @@ const paletteOpen = computed(
     Boolean(searchState.value.pending) &&
     commandSuggestions.value.length > 0,
 );
+const resultsPending = ref(false);
 const resultCountLabel = computed(() => {
-  if (paletteOpen.value) return "";
+  if (resultsPending.value || paletteOpen.value) return "";
   if (searchState.value.clean && cleanSummary.value) return `待清理 ${cleanSummary.value.count} 条`;
   if (!query.value.trim()) return "";
   return `${clips.value.length}${hasMore.value ? "+" : ""} 条`;
 });
 const emptyText = computed(() => {
+  if (resultsPending.value) return paletteOpen.value ? "选择筛选指令" : "正在查找…";
   if (searchState.value.clean) {
     return "当前筛选下没有可清理的普通记录（收藏、置顶与已分组记录已受保护）";
   }
@@ -223,11 +225,34 @@ let dragIndex = -1;
 let searchTimer: number | undefined;
 let scrollTimer: number | undefined;
 let restoreScroll = 0;
+// The query itself never survives a hide. Remember only the visible card ID
+// within this session, so a restored offset cannot select an offscreen row.
+let resumeCard: { id: number; top: number; located: boolean } | null = null;
+
+function visibleSelection() {
+  const list = listEl.value;
+  const card = list?.querySelector<HTMLElement>(".item.selected");
+  const row = clips.value[selected.value];
+  if (!list || !card || !row || card.dataset.id !== String(row.id)) return;
+  const top = card.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  if (top >= list.clientHeight || top + card.offsetHeight <= 0) return;
+  return row;
+}
+
+function rememberCard() {
+  resumeCard = null;
+  if (!listEl.value || (!historyScroll() && locatedId.value === null)) return;
+  const row = visibleSelection();
+  if (row) resumeCard = {
+    id: row.id, top: selected.value * rowHeight.value - localTop.value,
+    located: centeredTop !== null && locatedId.value === row.id,
+  };
+}
 const unlisteners: UnlistenFn[] = [];
 
 const groupName = (id: number | null) => groups.value.find((g) => g.id === id)?.name ?? null;
 
-const cleanSummary = ref<CleanSummary | null>(null);
+const cleanSummary = ref<CleanPreview | null>(null);
 const cleanLoading = ref(false);
 const cleanBusy = ref(false);
 const deleteDialog = reactive({
@@ -317,6 +342,8 @@ async function showLocation(id: number, seq: number) {
   query.value = "";
   cleanSummary.value = null;
   restoreScroll = 0;
+  resumeCard = null;
+  resultsPending.value = false;
   historyOffset.value = result.offset;
   hasMore.value = result.rows.length > limit;
   clips.value = result.rows.slice(0, limit);
@@ -340,7 +367,7 @@ async function reload(keepScroll = false) {
   const prev = keepScroll ? (listEl.value?.scrollTop ?? 0) : 0;
   const restoreRow = Math.floor(restoreScroll / rowHeight.value);
   const offset = !fullHistory.value ? 0 : keepScroll ? historyOffset.value : Math.max(0, restoreRow - PAGE_SIZE);
-  const restoreTop = restoreScroll - offset * rowHeight.value;
+  let restoreTop = restoreScroll - offset * rowHeight.value;
   const desiredRows = keepScroll
     ? Math.max(PAGE_SIZE, clips.value.length)
     : restoreScroll > 0
@@ -367,16 +394,25 @@ async function reload(keepScroll = false) {
       pendingReload = false;
       return;
     }
+    resultsPending.value = false;
     historyOffset.value = offset;
     if (!keepScroll) resetLocation();
     cleanSummary.value = summary;
     const selectedId = clips.value[selected.value]?.id;
     hasMore.value = rows.length > pageLimit || (fullHistory.value && rows.length === MAX_LIST_ROWS);
     clips.value = rows.length > pageLimit ? rows.slice(0, pageLimit) : rows;
-    if (locatedId.value !== null) {
-      if (!clips.value.some((clip) => clip.id === locatedId.value)) resetLocation();
-      const index = clips.value.findIndex((clip) => clip.id === selectedId);
-      if (index >= 0) selected.value = index;
+    const resume = resumeCard;
+    resumeCard = null;
+    if (resume) {
+      selected.value = clips.value.findIndex((clip) => clip.id === resume.id);
+      if (selected.value < 0) flash("原记录已变化，请重新选择");
+      else if (resume.located) locatedId.value = resume.id;
+      else restoreTop = selected.value * rowHeight.value - resume.top;
+    } else if (keepScroll && selectedId !== undefined) {
+      selected.value = clips.value.findIndex((clip) => clip.id === selectedId);
+      if (locatedId.value !== null && !clips.value.some((clip) => clip.id === locatedId.value)) resetLocation();
+    } else if (!keepScroll) {
+      selected.value = restoreScroll ? -1 : 0;
     }
     rememberTags(clips.value);
     if (picked.value.length && picked.value !== updatingSelection) {
@@ -389,13 +425,14 @@ async function reload(keepScroll = false) {
     if (selected.value >= clips.value.length) selected.value = Math.max(0, clips.value.length - 1);
     nextTick(() => {
       if (!windowShown.value || seq !== loadSeq) return;
-      if (centeredTop !== null) centerLocation();
-      else setListScroll(keepScroll ? prev : restoreTop);
+      if (centeredTop !== null || (resume?.located && selected.value >= 0)) centerLocation();
+      else setListScroll(keepScroll && !resume ? prev : restoreTop);
       restoreScroll = 0;
     });
   } catch (error) {
     if (windowShown.value && seq === loadSeq) {
       pendingLocation = null;
+      resultsPending.value = false;
       flash(`读取历史失败：${error}`);
     }
   } finally {
@@ -443,7 +480,7 @@ async function loadMore(before = false) {
     rememberTags(pageRows);
     if (shift) {
       historyOffset.value -= shift;
-      selected.value = Math.min(clips.value.length - 1, Math.max(0, selected.value + shift));
+      if (selected.value >= 0) selected.value = Math.min(clips.value.length - 1, Math.max(0, selected.value + shift));
       await nextTick();
       if (seq === loadSeq) setListScroll(top);
     }
@@ -469,27 +506,36 @@ function selectScope(s: Scope, groupId: number | null = null) {
   saveUi({ scope: s, groupId });
 }
 
-watch([scope, activeGroup], () => {
-  if (restoring) return;
+// Invalidate synchronously with the new view, before the debounce or IPC.
+// Removing stale rows protects pointer actions as well as keyboard shortcuts.
+function invalidateResults() {
   resetLocation();
+  closeMenus();
   clearSelection();
-  cleanSummary.value = null;
+  resumeCard = null;
+  restoreScroll = 0;
+  clips.value = [];
+  historyOffset.value = 0;
   selected.value = 0;
+  hasMore.value = false;
+  resultsPending.value = true;
+  cleanSummary.value = null;
+  cleanLoading.value = false;
+}
+
+watch([scope, activeGroup], () => {
+  if (restoring || !windowShown.value) return;
+  invalidateResults();
   void reload();
 });
 // Debounced so a full-text LIKE scan doesn't run on every keystroke.
 // Skip querying while the user is mid-typing a slash command with the palette open.
 watch(query, (next) => {
-  if (restoring) return;
-  resetLocation();
-  clearSelection();
+  if (restoring || !windowShown.value) return;
+  invalidateResults();
   ++loadSeq;
   pendingReload = null;
   loadingMore.value = false;
-  hasMore.value = false;
-  cleanSummary.value = null;
-  cleanLoading.value = false;
-  selected.value = 0;
   paletteDismissed.value = false;
   paletteIndex.value = 0;
   window.clearTimeout(searchTimer);
@@ -767,10 +813,19 @@ async function executeClean() {
   if (cleanLoading.value || cleanBusy.value || !searchState.value.clean || !cleanSummary.value?.count) return;
   cleanBusy.value = true;
   const currentQuery = query.value;
+  const currentScope = scope.value;
+  const group = activeGroup.value;
   const generation = visibilityGeneration;
   try {
-    const res = await api.cleanClips(scope.value, activeGroup.value, currentQuery);
-    if (generation !== visibilityGeneration || currentQuery !== query.value) return;
+    const res = await api.cleanClips(currentScope, group, currentQuery, cleanSummary.value.revision);
+    if (generation !== visibilityGeneration || currentQuery !== query.value ||
+        currentScope !== scope.value || group !== activeGroup.value) return;
+    if (!res) {
+      cleanSummary.value = null;
+      flash("待清理记录已变化，未删除。请核对新预览后再确认");
+      void reload(true);
+      return;
+    }
     const token = searchState.value.cleanToken;
     if (token) {
       query.value = removeActiveToken(query.value, token);
@@ -1448,7 +1503,12 @@ async function moveTo(groupId: number | null) {
 
 function move(delta: number) {
   if (!clips.value.length) return;
-  selected.value = Math.min(clips.value.length - 1, Math.max(0, selected.value + delta));
+  if (!visibleSelection()) {
+    // If the old card was removed or scrolled away, resume at a visible row.
+    selected.value = Math.max(0, Math.min(clips.value.length - 1, Math.ceil(localTop.value / rowHeight.value)));
+  } else {
+    selected.value = Math.min(clips.value.length - 1, Math.max(0, selected.value + delta));
+  }
   const list = listEl.value;
   if (!list) return;
   const top = spaceAbove.value + selected.value * rowHeight.value + 6;
@@ -1625,7 +1685,7 @@ function onKey(e: KeyboardEvent) {
       }
     }
   }
-  const current = clips.value[selected.value];
+  const current = visibleSelection();
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   if (picked.value.length) {
@@ -1641,7 +1701,7 @@ function onKey(e: KeyboardEvent) {
   }
   if (searchState.value.clean && !paletteOpen.value) {
     if (ctrl && e.key === "Enter") {
-      void executeClean();
+      if (!e.repeat) void executeClean();
       e.preventDefault();
       return;
     }
@@ -1694,6 +1754,7 @@ function onKey(e: KeyboardEvent) {
   ) {
     void openPreview(current);
   } else if (ctrl && /^[1-9]$/.test(e.key)) {
+    if (resultsPending.value || !clips.value.length) return;
     const index = Number(e.key) - 1;
     if (!historyOffset.value) paste(clips.value[index]);
     else {
@@ -1739,7 +1800,12 @@ function onHidden() {
   ++visibilityGeneration;
   ++groupGeneration;
   preserveExplorerRename.value = false;
-  if (windowShown.value && listEl.value) saveUi({ scrollTop: historyScroll() });
+  if (windowShown.value && listEl.value) {
+    rememberCard();
+    if (query.value) resumeCard = null;
+    saveUi({ scrollTop: query.value ? 0 : historyScroll() });
+  }
+  resultsPending.value = false;
   resetLocation();
   historyOffset.value = 0;
   pendingReload = null;
@@ -1815,6 +1881,7 @@ function openSettings(about = false) {
   ++loadSeq;
   pendingReload = null;
   window.clearTimeout(searchTimer);
+  rememberCard();
   restoreScroll = historyScroll();
   resetLocation();
   clips.value = [];
@@ -2100,6 +2167,7 @@ onUnmounted(() => {
         <li
           v-for="{ c, i } in visibleClips"
           :key="c.id"
+          :data-id="c.id"
           class="item"
           :class="{ selected: picked.length ? picked.includes(c.id) : i === selected, pinned: c.pinned, located: !picked.length && c.id === locatedId }"
           :title="itemHint(c, i)"
