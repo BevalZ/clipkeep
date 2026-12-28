@@ -256,10 +256,12 @@ def restore_wait(index, when, expected, replacement):
             assert user32.GetClipboardSequenceNumber()!=after_write
         elapsed=round(1000*(time.monotonic()-started))
         assert elapsed<440,elapsed
+        held_seq = user32.GetClipboardSequenceNumber()
     finally:
         assert keys.call('modifier',down=False)
     time.sleep(.8)
     after=target.call('text')
+    assert user32.GetClipboardSequenceNumber()==held_seq
     assert after[1-index]==before[1-index]
     outcome=('unchanged' if after==before else 'substituted' if replacement and after[index]=='左'+replacement+'右' else 'selected' if after[index]=='左'+expected+'右' else 'other')
     print('PROBE',when, 'field',index,'replacement',bool(replacement),'held ms',elapsed,'result',outcome,flush=True)
@@ -273,6 +275,16 @@ def restore_wait(index, when, expected, replacement):
 def run():
     keys.call('clipboard',text='ClipFerry QA')
     with launch():
+        for attempt in range(3):
+            try:
+                set_test_image()
+                break
+            except subprocess.CalledProcessError:
+                if attempt == 2:
+                    raise
+                print('Retrying the synthetic image fixture',flush=True)
+                time.sleep(1)
+        wait('image persisted',image)
         marker='ClipFerrySample284'
         keys.call('clipboard',text=marker)
         wait('text persisted',lambda:rows("SELECT id FROM clips WHERE content='ClipFerrySample284'"))
@@ -285,8 +297,6 @@ def run():
             fill(marker)
             wait('one row',lambda:find(name='1 条') and find(name=marker))
             restore_wait(index,'text',marker,('ExternalNewText'+str(index)) if index else None)
-        set_test_image()
-        wait('image persisted',image)
         for index in (0,1):
             target.call('focus',index=index)
             time.sleep(.3)
@@ -297,7 +307,7 @@ def run():
             wait_card()
             press(17,32)
             activate('识别文字')
-            wait('editor',editor,25)
+            assert '128' in value(wait('editor',editor,25))
             text='ClipFerryOCR'+str(index)
             fill(text)
             restore_wait(index,'OCR',text,('ExternalOCR'+str(index)) if not index else None)
