@@ -8,6 +8,8 @@
 
 Windows 安装版支持应用内升级，便携版请退出后替换程序文件。首次升级会更新历史索引，数据量大时可能稍慢。Android 9 及以上请选择 APK，AAB 用于商店分发。校验值见 `SHA256SUMS`。
 
+特别感谢 [Linux.do](https://linux.do/) 社区各位佬友的分享与支持。
+
 [查看操作指南](https://github.com/BevalZ/clipkeep/blob/v0.15.0/README.md)
 
 ---

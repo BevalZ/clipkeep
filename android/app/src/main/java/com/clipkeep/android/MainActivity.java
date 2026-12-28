@@ -532,7 +532,14 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("取消", null).setPositiveButton("重置", (a,b) -> {
                     stopReceiver(); preferences().edit().remove("key").apply(); receiveKey(); toast("已重置");
                 }).create());
-        }).setNegativeButton("关闭", null).create());
+        }).setNeutralButton(R.string.about_app, (d, w) -> showCredits()).setNegativeButton("关闭", null).create());
+    }
+    private void showCredits() {
+        show(new AlertDialog.Builder(this).setTitle(R.string.app_name).setMessage(R.string.credits)
+            .setNeutralButton(R.string.visit_linux_do, (d, w) -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://linux.do/"))); }
+                catch (ActivityNotFoundException error) { toast(getString(R.string.no_browser)); }
+            }).setPositiveButton("关闭", null).create());
     }
     private void batterySettings() {
         boolean exempt = getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());

@@ -155,6 +155,7 @@ jobs:
             'PreviewLifecycleTest#locateAcrossPageBoundaryAndCenterVariableHeightCards'
             'PreviewLifecycleTest#returnAfterReceiveStopAndRecreate'
             'PreviewLifecycleTest#queuedPreviewDoesNotReappearAfterBackgroundAndReturn'
+            'PreviewLifecycleTest#communityCreditsOpenWithoutLeavingTheApp'
           )
           for test in "${tests[@]}"; do
             echo "Running $test"

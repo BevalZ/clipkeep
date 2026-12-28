@@ -230,3 +230,5 @@ cd android
 ## 许可证与致谢
 
 本项目保留上游版权声明，按 [MIT 许可证](LICENSE) 开源。感谢 [Fomovet/clipkeep](https://github.com/Fomovet/clipkeep) 的原作者及所有上游贡献者。
+
+特别感谢 [Linux.do](https://linux.do/) 社区各位佬友的分享与支持。

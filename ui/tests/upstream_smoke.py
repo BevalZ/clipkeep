@@ -60,6 +60,12 @@ with sync_playwright() as p:
     expect(page.locator('.settings-btn .update-dot')).to_be_visible()
 
     page.get_by_role('button', name='设置', exact=True).click()
+    credits = page.locator('.row').filter(has_text='特别感谢')
+    expect(credits).to_contain_text('Fomovet/clipkeep')
+    expect(credits).to_contain_text('Linux.do 社区')
+    assert not page.evaluate('qa.calls.some(c=>c.cmd==="open_external_url")')
+    credits.get_by_role('button', name='Linux.do', exact=True).click()
+    assert page.evaluate('qa.calls.filter(c=>c.cmd==="open_external_url").map(c=>c.args.url)') == ['https://linux.do/']
     page.get_by_role('button', name='检查更新', exact=True).click()
     page.get_by_role('button', name='下载安装包', exact=True).click()
     expect(page.get_by_role('progressbar', name='下载进度')).to_have_attribute('aria-valuenow', '50')

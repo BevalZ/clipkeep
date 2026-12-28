@@ -102,6 +102,10 @@ async function runUpdateAction(action: UpdateAction) {
   try { await action.run(); } catch (e) { error.value = `更新失败：${e}`; }
 }
 
+async function openCredit(url: string) {
+  try { await api.openExternalUrl(url); } catch (e) { error.value = `打开链接失败：${e}`; }
+}
+
 async function install() {
   try {
     await api.installUpdate();
@@ -714,6 +718,13 @@ onUnmounted(() => {
           </div>
           <input type="checkbox" class="switch" :checked="s.checkUpdateOnStart" @change="save({ checkUpdateOnStart: !s.checkUpdateOnStart })" />
         </label>
+        <div class="row">
+          <div class="label">
+            <div class="name">致谢</div>
+            <div class="desc">感谢 <button type="button" class="credit-link" @click="openCredit('https://github.com/Fomovet/clipkeep')">Fomovet/clipkeep</button> 的原作者及所有贡献者。</div>
+            <div class="desc">特别感谢 <button type="button" class="credit-link" @click="openCredit('https://linux.do/')">Linux.do</button> 社区各位佬友的分享与支持。</div>
+          </div>
+        </div>
       </div>
 
       <h3 class="danger-heading"><ClipIcon name="trash" />清空记录</h3>
@@ -929,6 +940,11 @@ label.row {
 .desc b {
   color: var(--text-2);
   font-weight: 600;
+}
+.credit-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 code {
   font-family: "Cascadia Mono", Consolas, monospace;

@@ -1,5 +1,9 @@
 <resources>
     <string name="app_name">拾贴 ClipFerry</string>
+    <string name="about_app">关于拾贴</string>
+    <string name="credits">感谢 Fomovet/clipkeep 的原作者及所有贡献者。\n\n特别感谢 Linux.do 社区各位佬友的分享与支持。</string>
+    <string name="visit_linux_do">访问 Linux.do</string>
+    <string name="no_browser">无法打开浏览器，请访问 https://linux.do/</string>
     <string name="page_number">第 %1$d 页</string>
     <string name="history_range">第 %1$d–%2$d 条</string>
     <string name="locate">定位到历史记录</string>

@@ -72,6 +72,20 @@ public class PreviewLifecycleTest {
         try { assertTrue(ui.injectInputEvent(down, true)); assertTrue(ui.injectInputEvent(up, true)); }
         finally { down.recycle(); up.recycle(); }
     }
+    @Test public void communityCreditsOpenWithoutLeavingTheApp() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            click("设备");
+            click("关于拾贴");
+            String credits = InstrumentationRegistry.getInstrumentation().getTargetContext().getString(R.string.credits);
+            assertTrue(credits.contains("Linux.do"));
+            awaitText(credits);
+            awaitText("访问 Linux.do");
+            click("关闭");
+            awaitText("设备");
+            assertEquals(Lifecycle.State.RESUMED, scenario.getState());
+        }
+    }
+
     @Test public void locateAcrossPageBoundaryAndCenterVariableHeightCards() throws Exception {
         Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         Context context = instrumentation.getTargetContext();
