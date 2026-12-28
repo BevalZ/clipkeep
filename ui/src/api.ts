@@ -18,6 +18,7 @@ export interface Clip {
   masked?: boolean;
   note?: string;
   template?: boolean;
+  hasOcr?: boolean;
   groupId: number | null;
   thumb: string | null;
   color: string | null;
@@ -33,6 +34,7 @@ export interface OcrDraft {
   text: string;
   imageKey: string;
   session: number;
+  revision?: string;
 }
 
 export interface Group {
@@ -74,6 +76,7 @@ export interface CleanSummary {
 export interface ImportPreview {
   count: number;
   imageCount: number;
+  ocrCount: number;
   duplicateCount: number;
   groupCount: number;
 }
@@ -150,6 +153,11 @@ export const api = {
   getClipText: (id: number) => invoke<string>("get_clip_text", { id }),
   getClipImagePath: (id: number) => invoke<string>("get_clip_image_path", { id }),
   ocrImageText: (id: number) => invoke<OcrDraft>("ocr_image_text", { id }),
+  getImageOcr: (id: number) => invoke<OcrDraft>("get_image_ocr", { id }),
+  setImageOcr: (id: number, draft: OcrDraft, text: string | null) =>
+    invoke<string | null>("set_image_ocr", {
+      id, imageKey: draft.imageKey, revision: draft.revision ?? null, text,
+    }),
   transferOcrText: (id: number, draft: OcrDraft, paste: boolean) =>
     invoke<void>("transfer_ocr_text", { id, draft, paste }),
   writeClipboardText: (text: string) => invoke<void>("write_clipboard_text", { text }),

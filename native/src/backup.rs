@@ -35,6 +35,22 @@ pub struct BundleClip {
     pub meta: db::ClipMeta,
 }
 
+impl BundleClip {
+    pub fn from_raw(raw: db::RawClip, png: Option<Vec<u8>>) -> Self {
+        Self {
+            image_b64: png.map(|bytes| STANDARD.encode(bytes)),
+            text: (raw.kind == db::KIND_TEXT).then_some(raw.content),
+            kind: raw.kind,
+            favorite: raw.favorite,
+            pinned: raw.pinned,
+            group_id: raw.group_id,
+            created_at: raw.created_at,
+            updated_at: raw.updated_at,
+            meta: raw.meta,
+        }
+    }
+}
+
 struct Clips<'a, F>(&'a mut F);
 impl<'de, F: FnMut(BundleClip) -> Result<(), String>> DeserializeSeed<'de> for Clips<'_, F> {
     type Value = ();
@@ -105,6 +121,7 @@ pub struct Staged {
     pub images: images::ImageStore,
     pub count: usize,
     pub image_count: usize,
+    pub ocr_count: usize,
     _directory: tempfile::TempDir,
 }
 
@@ -118,7 +135,10 @@ pub fn stage(reader: impl Read, data_dir: &Path) -> Result<Staged, String> {
     let mut writer = BufWriter::new(&mut rows);
     let mut count = 0;
     let mut image_count = 0;
+    let mut ocr_count = 0;
     let groups = read(BufReader::new(reader), |clip| {
+        clip.meta.validate_ocr(&clip.kind)?;
+        ocr_count += usize::from(clip.meta.ocr_text.is_some());
         let (kind, content, hash, width, height, size) =
             match (clip.kind.as_str(), clip.text, clip.image_b64) {
                 (db::KIND_TEXT, Some(text), _) => {
@@ -174,6 +194,7 @@ pub fn stage(reader: impl Read, data_dir: &Path) -> Result<Staged, String> {
         images,
         count,
         image_count,
+        ocr_count,
         _directory: directory,
     })
 }
@@ -211,6 +232,116 @@ mod tests {
     }
 
     #[test]
+    fn saved_image_text_roundtrips_and_merges_without_overwriting_local_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = images::ImageStore::new(dir.path()).unwrap();
+        let img = images::Rgba {
+            width: 1,
+            height: 1,
+            pixels: vec![0, 1, 2, 255],
+        };
+        let hash = images::hash(&img);
+        let file = store.write(&img, &hash).unwrap().file.clone();
+        let png = store.png_bytes(&file).unwrap();
+        let mut source = db::open(&dir.path().join("source.db")).unwrap();
+        let image = db::NewClip {
+            kind: db::KIND_IMAGE,
+            content: &file,
+            hash: &hash,
+            width: Some(1),
+            height: Some(1),
+            size: png.len() as i64,
+            source: Some("travel.png"),
+            app_name: None,
+        };
+        db::upsert(&source, &image, 0).unwrap();
+        let export = |conn: &rusqlite::Connection| {
+            let raw = db::export_one(conn, 1).unwrap().unwrap();
+            assert_eq!(raw.size, png.len() as i64);
+            let clip = BundleClip::from_raw(raw, Some(png.clone()));
+            serde_json::json!({"app":"clipkeep","version":1,"groups":[],"clips":[clip]}).to_string()
+        };
+        let legacy = export(&source);
+        assert!(!legacy.contains("ocrText"));
+        let text = "  旅行票据\nB-00012  ";
+        crate::ocr::set_saved(&mut source, &store, 1, &file, None, Some(text), 0).unwrap();
+        db::upsert(&source, &image, 0).unwrap();
+        let backup = export(&source);
+        assert!(backup.contains("ocrText"));
+        let mut restored = db::open(&dir.path().join("restored.db")).unwrap();
+        let import = |conn: &rusqlite::Connection, data: &str, expected| {
+            let staged = stage(data.as_bytes(), dir.path()).unwrap();
+            assert_eq!(
+                (staged.count, staged.image_count, staged.ocr_count),
+                (1, 1, expected)
+            );
+            let row: db::RawClip = serde_json::from_reader(staged.rows).unwrap();
+            assert_eq!(row.content, file);
+            db::import_clip(conn, &row).unwrap();
+        };
+        import(&restored, &legacy, 0);
+        assert!(
+            db::list(&restored, db::Scope::All, "/ocr")
+                .unwrap()
+                .is_empty()
+        );
+        import(&restored, &backup, 1);
+        let loaded = crate::ocr::load_saved(&restored, 1, 0).unwrap();
+        assert_eq!(loaded.text, text);
+        assert_eq!(
+            db::storage_usage(&restored).unwrap().ordinary_bytes,
+            (png.len() + text.len()) as i64
+        );
+        crate::ocr::set_saved(
+            &mut restored,
+            &store,
+            1,
+            &file,
+            loaded.revision.as_deref(),
+            Some("本机修正"),
+            0,
+        )
+        .unwrap();
+        import(&restored, &backup, 1);
+        import(&restored, &legacy, 0);
+        assert_eq!(db::list(&restored, db::Scope::All, "").unwrap().len(), 1);
+        assert_eq!(
+            crate::ocr::load_saved(&restored, 1, 0).unwrap().text,
+            "本机修正"
+        );
+        assert_eq!(
+            db::storage_usage(&restored).unwrap().ordinary_bytes,
+            (png.len() + "本机修正".len()) as i64
+        );
+    }
+
+    #[test]
+    fn invalid_ocr_metadata_is_rejected_during_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        for (kind, text) in [
+            ("text", "invalid"),
+            ("image", "  "),
+            ("image", "a\0b"),
+            ("image", &"x".repeat(crate::lan_wire::MAX_TEXT_BYTES + 1)),
+        ] {
+            let bundle = serde_json::json!({
+                "app":"clipkeep","version":1,"groups":[],"clips":[{
+                    "kind":kind,"text":"content","favorite":false,"pinned":false,
+                    "createdAt":1,"updatedAt":2,"meta":{"ocrText":text}
+                }]
+            });
+            let error = stage(bundle.to_string().as_bytes(), dir.path())
+                .err()
+                .unwrap();
+            assert!(
+                error.contains("文字") || error.contains("识别结果"),
+                "{error}"
+            );
+            assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+        }
+    }
+
+    #[test]
     fn stages_one_record_at_a_time_and_cleans_up_on_failure() {
         let directory = tempfile::tempdir().unwrap();
         let clip = r#"{"kind":"text","text":"你好","imageB64":null,"favorite":true,"pinned":false,"groupId":null,"createdAt":1,"updatedAt":2}"#;
@@ -224,6 +355,8 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].as_ref().unwrap().content, "你好");
         assert_eq!(rows[0].as_ref().unwrap().meta.note, None);
+        assert_eq!(rows[0].as_ref().unwrap().meta.ocr_text, None);
+        assert_eq!(staged.ocr_count, 0);
         drop(staged);
         assert_eq!(directory.path().read_dir().unwrap().count(), 0);
         assert!(stage(format!("{json}broken").as_bytes(), directory.path()).is_err());

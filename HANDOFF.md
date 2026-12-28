@@ -1,27 +1,31 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-28（UTC）。当前工作区在 v0.16.0 Windows OCR 预览基础上完成了 v0.17.0 的深层搜索和筛选分页，尚未提交或发布。Android 继续使用 v0.15.0。
+更新于 2026-12-28（UTC）。Windows x64 本轮版本为 [v0.18.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.0)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
 
-## 本轮已完成
+## 已完成的三个推荐项
 
-- Windows 搜索、收藏和分组列表可以继续滚动到第 1,000 条以后。数据库按页返回，前端最多保留 1,000 条已加载记录，向上滚动可以取回较新的记录。
-- 新记录进入当前筛选时，正在查看的卡片按记录 ID 恢复。原记录删除或移出筛选范围会清除选中项并提示重新选择，多选和清理确认继续保持原边界。
-- `ui/tests/history_location_smoke.py` 覆盖第 999、1,000、1,001 和 2,500 条、收藏和分组分页、插入后的 ID 恢复及删除后的重新选择。
-- `ui/tests/ocr_smoke.py` 覆盖 OCR 识别、编辑、比较原图、仅复制、确认粘贴、输入边界、失败重试、失效记录、定位、焦点和过期响应。
+- **v0.16.0 · 图片 OCR 预览与纠错**　Windows 本机识别，支持对照原图、纠错、选区复制与剪切、全文复制和粘贴。关闭预览或隐藏面板会丢弃未保存的修改。
+- **v0.17.0 · 深层筛选分页**　搜索、收藏和分组能翻过第 1,000 条。列表最多保留 1,000 条，插入后按 ID 恢复，目标移出匹配范围时提示重新选择。[CI](https://github.com/BevalZ/clipkeep/actions/runs/52264510394) 和 [Release](https://github.com/BevalZ/clipkeep/actions/runs/52264527293) 通过，标签指向 `333b36d`，公开下载的安装版和便携版均通过严格校验并与 Actions 构建产物一致。
+- **v0.18.0 · 主动保存图片文字**　「加入搜索」保存当前修改稿，普通搜索和 `/ocr` 可找回原图。「查看文字」可打开已保存内容，再点「更新文字」或「移出搜索」。识别、复制、粘贴不会触发保存。列表只返回标记，图片传送不附带保存的文字。原来基于 v0.15.0 的本地草稿 `ee1e71a` 已整合，无需再应用。
 
-## 验证结果
+## 数据与验证
 
-- `npm --prefix ui run build` 通过。
-- 五个浏览器回归脚本均通过，包括焦点、上游更新、剪贴板操作、历史导航和 OCR。
-- `cargo fmt --manifest-path native/core-tests/Cargo.toml --all -- --check` 和 `cargo fmt --manifest-path native/Cargo.toml --all -- --check` 通过。
-- 本地 Rust 核心测试尚未能启动，因为开发环境没有 C 编译器 `cc`。GitHub Actions 的 Windows 和 storage 作业仍是 Rust 测试门禁。
+- [OCR](native/src/ocr.rs) 复核原图片、保存版本、输入边界和容量。[数据库](native/src/db.rs) 保持 schema 6，按图片 ID 关联 `image_ocr`。文字计入图片容量，撤销删除可恢复，永久清理随图删除。清理确认也复核保存的文字。
+- [备份](native/src/backup.rs) 使用可选的 `meta.ocrText`，旧备份仍可导入。导入前显示包含图片文字的记录数。同图合并优先保留本机已有文字。明文备份仍可能包含已从本机移除的内容。
+- 本地 93 项可移植核心测试、131 项 Linux 桌面测试、Rust 格式和严格 Clippy（含 Windows GNU 目标）、前端构建、五组浏览器回归均通过。用 v0.17.0 与 v0.18.0 的实际存储代码交替打开临时数据库，旧版删除图片后新版重新打开，容量与引用一致，SQLite 完整性检查通过。
+- [基准](PERFORMANCE.md) 覆盖 10 万条历史中的空筛选、100 张和 1 万张含文字图片。浏览器用例在 [ocr_smoke.py](ui/tests/ocr_smoke.py)，真实 Windows OCR 与输入框回归步骤见 [原生测试说明](native/tests/README.md)。
 
-## 下一步
+## 发布核验与续接
 
-1. 提交并推送本次改动。
-2. 手动运行 `.github/workflows/release.yml`，选择 `publish=true` 和 `include_android=false`，只发布 Windows x64。
-3. 跟进工作流直到完成，核对 v0.17.0 标签、Windows 安装版、便携版和 `SHA256SUMS`。下载后执行 `sha256sum --strict -c SHA256SUMS`。
+交接文件随版本提交，远端状态以 [CI](https://github.com/BevalZ/clipkeep/actions/workflows/ci.yml?query=branch%3Amain)、[Release](https://github.com/BevalZ/clipkeep/actions/workflows/release.yml) 和[正式版附件](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.0)为准。接手时先核对工作区、标签和对应工作流，已有公开正式版时不要重复发布或移动标签。
 
-## 已交付背景
+```sh
+git status --short --branch
+git ls-remote origin refs/heads/main refs/tags/v0.18.0
+gh run list --branch main --limit 5
+gh release view v0.18.0 --json url,tagName,isDraft,isPrerelease,assets
+verify_dir=$(mktemp -d)
+gh release download v0.18.0 --dir "$verify_dir" && (cd "$verify_dir" && sha256sum --strict -c SHA256SUMS)
+```
 
-Windows 已支持文本和图片历史、搜索、收藏、分组、模板、批量与顺序粘贴、隐私控制、撤销删除、`.ckbak` 备份恢复，以及图片 OCR 预览和编辑。Android 已支持文本和图片历史、搜索、收藏、置顶、分享和后台接收。双端支持局域网及可达私网内的加密单条传送，尚无整库同步。
+本轮只有 Windows x64 安装版、便携版和 `SHA256SUMS`。若工作流中断，先检查失败日志与标签状态。版本检查用 `python3 scripts/release.py version --windows-only`，会同时核对 Rust 和前端锁文件。仅当对应提交尚未发版、无进行中的发布且检查已通过时，用 `publish=true`、`include_android=false` 跑 Release。Android 安装包仍从 v0.15.0 下载。

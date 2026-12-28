@@ -72,6 +72,7 @@ pub struct ParsedQuery<'a> {
     pub pinned_only: bool,
     pub template_only: bool,
     pub note_only: bool,
+    pub ocr_only: bool,
     pub app: Option<&'a str>,
     pub sort: Sort,
     pub favorite_only: bool,
@@ -121,6 +122,7 @@ enum Command {
     Pinned,
     Template,
     Note,
+    Ocr,
     Favorite,
     App,
     Order(Sort),
@@ -193,7 +195,15 @@ pub fn parse_query(raw: &str) -> ParsedQuery<'_> {
             }
             Command::Order(order) => parsed.sort = order,
             Command::Template => parsed.template_only = true,
-            Command::Note => parsed.note_only = true,
+            Command::Note => {
+                parsed.note_only = true;
+                parsed.impossible |= parsed.ocr_only;
+            }
+            Command::Ocr => {
+                parsed.set_kind(KindFilter::Image);
+                parsed.ocr_only = true;
+                parsed.impossible |= parsed.note_only;
+            }
             Command::Pinned => parsed.pinned_only = true,
             Command::Favorite => parsed.favorite_only = true,
             Command::LargerThan(bytes) => parsed.larger_than = parsed.larger_than.max(Some(bytes)),
@@ -247,6 +257,7 @@ fn parse_command_token(token: &str) -> Option<Command> {
         _ if lower.starts_with("app:") && lower.len() > 4 => Some(Command::App),
         "template" => Some(Command::Template),
         "note" => Some(Command::Note),
+        "ocr" => Some(Command::Ocr),
         "pin" => Some(Command::Pinned),
         "fav" | "star" => Some(Command::Favorite),
         "clean" => Some(Command::Clean),

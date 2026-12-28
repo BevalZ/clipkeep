@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "release-assets"
@@ -15,9 +16,15 @@ ASSETS = ROOT / "release-assets"
 def version(windows_only=False):
     value = json.loads((ROOT / "native/tauri.conf.json").read_text(encoding="utf-8"))["version"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", value), "Invalid release version"
-    cargo = (ROOT / "native/Cargo.toml").read_text(encoding="utf-8")
-    assert re.search(r'^version = "' + re.escape(value) + '"$', cargo, re.M)
-    assert json.loads((ROOT / "ui/package.json").read_text(encoding="utf-8"))["version"] == value
+    cargo = tomllib.loads((ROOT / "native/Cargo.toml").read_text(encoding="utf-8"))["package"]
+    assert cargo["version"] == value, "native/Cargo.toml version differs"
+    locked = tomllib.loads((ROOT / "native/Cargo.lock").read_text(encoding="utf-8"))["package"]
+    assert any(p["name"] == cargo["name"] and p["version"] == value and "source" not in p
+               for p in locked), "Update native/Cargo.lock before building with --locked"
+    ui = json.loads((ROOT / "ui/package.json").read_text(encoding="utf-8"))
+    assert ui["version"] == value, "ui/package.json version differs"
+    lock = json.loads((ROOT / "ui/package-lock.json").read_text(encoding="utf-8"))
+    assert lock["version"] == lock["packages"][""]["version"] == value, "ui/package-lock.json version differs"
     if not windows_only:
         android = (ROOT / "android/app/build.gradle").read_text(encoding="utf-8")
         assert f"versionName '{value}'" in android, "Android version differs"

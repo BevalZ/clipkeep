@@ -1,3 +1,16 @@
+## 拾贴 ClipFerry v0.18.0（Windows x64）
+
+在图片预览中点「识别文字」，核对后点「加入搜索」。下次输入截图里的票据号或地名就能找到原图，也可以用 `/ocr 发票` 只查已保存的图片文字。
+
+- **按需保存**　识别、编辑、复制和粘贴不会自动保存文字。打开带 OCR 标记的原图，点「查看文字」，可继续修改并「更新文字」，或点「移出搜索」保留原图、删除本机保存的文字。
+- **备份与隐私**　保存的图片文字计入历史容量，随明文 `.ckbak` 备份导出，不随图片发送给其他设备。导入预览会显示含文字的图片数，合并重复图片时优先保留本机已有的文字。移出搜索不会修改旧备份。
+
+Windows 安装版支持应用内升级，便携版请退出后替换程序文件。Android 用户继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。校验值见 `SHA256SUMS`。
+
+[查看操作指南](https://github.com/BevalZ/clipkeep/blob/v0.18.0/README.md)
+
+---
+
 ## 拾贴 ClipFerry v0.17.0（Windows x64）
 
 - **深层筛选分页**　搜索、收藏和分组结果可以继续滚动到第 1000 条以后。每次读取保持小页，窗口最多同时保留 1000 条记录，向上滚动可以取回较新的结果。
@@ -6,6 +19,8 @@
 Windows 安装版支持应用内升级，便携版请退出后替换程序文件。Android 用户继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。校验值见 SHA256SUMS。
 
 [查看操作指南](https://github.com/BevalZ/clipkeep/blob/v0.17.0/README.md)
+
+---
 
 ## 拾贴 ClipFerry v0.16.0（Windows x64）
 
