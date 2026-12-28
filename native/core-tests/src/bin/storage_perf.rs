@@ -44,7 +44,8 @@ fn main() {
         .map(|v| v.parse().unwrap())
         .unwrap_or(10_000);
     let mode = std::env::args().nth(3);
-    let evaluate_search = mode.as_deref() == Some("--search");
+    let writes_only = mode.as_deref() == Some("--search-writes");
+    let evaluate_search = mode.as_deref() == Some("--search") || writes_only;
     if evaluate_search {
         assert!(count >= 100, "--search requires at least 100 rows");
     }
@@ -100,7 +101,7 @@ fn main() {
     if evaluate_search {
         // No timestamp-changing duplicate saves before the fixed search corpus.
         drop(conn);
-        return search::run(&path, count);
+        return search::run(&path, count, writes_only);
     }
     let deep = db::list_page(&conn, Scope::All, "", count.saturating_sub(3), 1).unwrap()[0].id;
     measure("locate_near_end", 21, || {

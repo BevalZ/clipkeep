@@ -293,9 +293,9 @@ fn attach(conn: &Connection, path: &Path) {
         .unwrap();
 }
 
-fn build(conn: &Connection, index: &Path, engine: Engine) {
+fn build(conn: &Connection, index: &Path, engine: Engine, rounds: usize) {
     let mut times = Vec::new();
-    for round in 0..SAMPLES {
+    for round in 0..rounds {
         attach(conn, index);
         conn.execute_batch("PRAGMA candidate.journal_mode=WAL; PRAGMA shrink_memory;")
             .unwrap();
@@ -321,18 +321,20 @@ fn build(conn: &Connection, index: &Path, engine: Engine) {
             round + 1,
             fs::metadata(index).unwrap().len()
         );
-        if round + 1 < SAMPLES {
+        if round + 1 < rounds {
             conn.execute_batch("DETACH DATABASE candidate").unwrap();
             fs::remove_file(index).unwrap();
         }
     }
-    report(&format!("{}_build", engine.name()), times);
+    if rounds > 1 {
+        report(&format!("{}_build", engine.name()), times);
+    }
 }
 
-fn writes(conn: &Connection, count: usize, engine: Engine) {
+fn writes(conn: &Connection, count: usize, engine: Engine, rounds: usize) {
     let indexed = engine != Engine::Scan;
     let mut times: [Vec<f64>; 4] = Default::default();
-    for i in 0..=SAMPLES {
+    for i in 0..=rounds {
         let text = body(count + i);
         let hash = db::text_hash(&text);
         let clip = NewClip {
@@ -397,7 +399,13 @@ fn writes(conn: &Connection, count: usize, engine: Engine) {
         .into_iter()
         .zip(times)
     {
-        report(&format!("{}_write_{name}", engine.name()), samples);
+        let label = format!("{}_write_{name}", engine.name());
+        if rounds > SAMPLES {
+            let slow = samples.iter().filter(|&&ms| ms > 1.0).count();
+            let worst = samples.iter().copied().fold(0.0, f64::max);
+            println!("{label} over_1ms={slow}/{rounds} max={worst:.3} ms");
+        }
+        report(&label, samples);
     }
     if indexed {
         assert_eq!(
@@ -427,9 +435,15 @@ fn writes(conn: &Connection, count: usize, engine: Engine) {
     }
 }
 
-pub(super) fn run(seed: &Path, count: usize) {
+pub(super) fn run(seed: &Path, count: usize, writes_only: bool) {
+    // A longer write series checks tail latency without repeating 42 builds.
+    let (builds, mutations) = if writes_only {
+        (1, 201)
+    } else {
+        (SAMPLES, SAMPLES)
+    };
     println!(
-        "search samples={SAMPLES} history_bytes={}",
+        "search builds={builds} writes={mutations} history_bytes={}",
         fs::metadata(seed).unwrap().len()
     );
     for engine in [Engine::Scan, Engine::Unicode, Engine::Trigram] {
@@ -447,10 +461,12 @@ pub(super) fn run(seed: &Path, count: usize) {
             .query_row("PRAGMA main.schema_version", [], |r| r.get::<_, i64>(0))
             .unwrap();
         if engine != Engine::Scan {
-            build(&conn, &index, engine);
+            build(&conn, &index, engine, builds);
         }
-        check_queries(&conn, &path, engine, &index);
-        writes(&conn, count, engine);
+        if !writes_only {
+            check_queries(&conn, &path, engine, &index);
+        }
+        writes(&conn, count, engine, mutations);
         assert_eq!(
             conn.query_row("PRAGMA main.schema_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
