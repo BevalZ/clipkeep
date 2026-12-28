@@ -23,3 +23,6 @@ mod dib;
 
 #[path = "../../src/paste_files.rs"]
 mod paste_files;
+
+#[path = "../../src/history.rs"]
+pub mod history;

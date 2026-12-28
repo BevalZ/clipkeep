@@ -146,7 +146,14 @@ jobs:
           adb install -t android/app/build/outputs/apk/debug/app-debug.apk
           adb install -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           pkg=com.clipkeep.android
-          for test in 'StorageTest#locateImageAcrossPagesWithEqualTimestamps' 'PreviewLifecycleTest#locateAcrossPageBoundaryAndCenterVariableHeightCards'; do
+          tests=(
+            'StorageTest#locateImageAcrossPagesWithEqualTimestamps'
+            'StorageTest#returnToFilteredPageAfterInsert'
+            'StorageTest#testQuotaTrimmingAndDeletingImagesStillRemoveFiles'
+            'PreviewLifecycleTest#locateAcrossPageBoundaryAndCenterVariableHeightCards'
+            'PreviewLifecycleTest#returnAfterReceiveStopAndRecreate'
+          )
+          for test in "${tests[@]}"; do
             adb shell am instrument -w -e class "$pkg.$test" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/location-test.log
             grep -F 'OK (1 test)' /tmp/location-test.log || { adb logcat -d -t 100 AndroidRuntime:E TestRunner:E '*:S'; exit 1; }
           done

@@ -8,6 +8,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ListView;
 import android.widget.EditText;
 import android.widget.TextView;
+import androidx.lifecycle.Lifecycle;
+import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -116,6 +118,86 @@ public class PreviewLifecycleTest {
         } finally {
             instrumentation.runOnMainSync(activity::finish);
             instrumentation.waitForIdleSync();
+            app.store.clearHistory();
+        }
+    }
+
+    private EditText search(Activity activity) {
+        java.util.ArrayList<View> inputs = new java.util.ArrayList<>();
+        activity.getWindow().getDecorView().findViewsWithText(inputs, "搜索剪贴板历史", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        return (EditText) inputs.get(0);
+    }
+    private void awaitTarget(ActivityScenario<MainActivity> scenario, long id, int count, String query) throws Exception {
+        String[] state = {"not loaded"};
+        try {
+            await(() -> {
+                scenario.onActivity(activity -> {
+                    ListView list = list(activity.getWindow().getDecorView());
+                    String input = search(activity).getText().toString();
+                    state[0] = "rows=" + list.getCount() + ", query=" + input;
+                    if (!input.equals(query) || list.getCount() != count) return;
+                    for (int i = 0; i < list.getChildCount(); i++) {
+                        if (list.getItemIdAtPosition(list.getFirstVisiblePosition() + i) != id) continue;
+                        ViewGroup card = (ViewGroup) list.getChildAt(i);
+                        String label = ((TextView) card.getChildAt(1)).getText().toString();
+                        int delta = card.getTop() + card.getBottom() - list.getHeight();
+                        state[0] += ", label=" + label + ", twiceDelta=" + delta;
+                        if (label.startsWith("已定位") && Math.abs(delta) <= 2) state[0] = "";
+                    }
+                });
+                return state[0].isEmpty();
+            });
+        } catch (AssertionError error) {
+            throw new AssertionError("Expected centered ID " + id + ", " + state[0], error);
+        }
+    }
+    @Test public void returnAfterReceiveStopAndRecreate() throws Exception {
+        Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        ClipkeepApp app = (ClipkeepApp)instrumentation.getTargetContext().getApplicationContext();
+        app.store.clearHistory();
+        for (int i = 0; i < 6; i++) app.store.save("普通记录 " + i);
+        long target = app.store.save("查找的记录");
+        app.store.toggle(target, true);
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            click(instrumentation.getUiAutomation(), "收藏");
+            scenario.onActivity(activity -> search(activity).setText("查找"));
+            await(() -> visible(instrumentation.getUiAutomation(), "查找的记录"));
+            scenario.onActivity(activity -> {
+                ListView list = list(activity.getWindow().getDecorView());
+                assertEquals(1, list.getCount());
+                list.getOnItemLongClickListener().onItemLongClick(list, list.getChildAt(0), 0, target);
+            });
+            click(instrumentation.getUiAutomation(), "定位到历史记录");
+            awaitTarget(scenario, target, 7, "");
+            app.store.save("查找的记录（未收藏）");
+            scenario.onActivity(activity -> app.notifyChanged(null));
+            awaitTarget(scenario, target, 8, "");
+            scenario.moveToState(Lifecycle.State.CREATED);
+            app.store.save("后台新增");
+            scenario.moveToState(Lifecycle.State.RESUMED);
+            awaitTarget(scenario, target, 9, "");
+            scenario.recreate();
+            awaitTarget(scenario, target, 9, "");
+            click(instrumentation.getUiAutomation(), "返回搜索结果");
+            awaitTarget(scenario, target, 1, "查找");
+            assertTrue(visible(instrumentation.getUiAutomation(), "全部"));
+            assertFalse(visible(instrumentation.getUiAutomation(), "返回搜索结果"));
+            // A reused SQLite row ID must not transfer the highlight to a
+            // different record, even if the replacement also matches.
+            app.store.delete(target);
+            long other = app.store.save("查找替代项");
+            app.store.getWritableDatabase().execSQL("UPDATE clips SET _id=?,favorite=1 WHERE _id=?",
+                new Object[]{target, other});
+            scenario.onActivity(activity -> app.notifyChanged(null));
+            await(() -> visible(instrumentation.getUiAutomation(), "查找替代项"));
+            scenario.onActivity(activity -> {
+                ListView list = list(activity.getWindow().getDecorView());
+                assertEquals(1, list.getCount());
+                ViewGroup card = (ViewGroup) list.getChildAt(0);
+                assertFalse(((TextView) card.getChildAt(1)).getText().toString().startsWith("已定位"));
+            });
+        } finally {
+            app.store.delete(target);
             app.store.clearHistory();
         }
     }

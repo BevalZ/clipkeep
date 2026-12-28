@@ -14,11 +14,12 @@ final class ClipStore extends SQLiteOpenHelper {
     static final long DEFAULT_QUOTA = 50L * 1024 * 1024;
     static final class Row {
         final long id, updated, bytes;
-        final String preview;
+        final String preview, hash;
         final boolean favorite, pinned, image;
         Row(Cursor c) {
             id = c.getLong(0); preview = c.getString(1); updated = c.getLong(2);
             bytes = c.getLong(3); favorite = c.getInt(4) != 0; pinned = c.getInt(5) != 0; image = c.getInt(6) != 0;
+            hash = c.getString(7);
         }
     }
     private final File images;
@@ -77,7 +78,7 @@ final class ClipStore extends SQLiteOpenHelper {
     }
     private boolean trim(SQLiteDatabase db) {
         boolean removedImages = false;
-        long total = DatabaseUtilsCompat.longQuery(db, "SELECT COALESCE(SUM(bytes),0) FROM clips WHERE favorite=0 AND pinned=0");
+        long total = DatabaseUtilsCompat.longQuery(db, "SELECT COALESCE(SUM(bytes),0) FROM clips INDEXED BY clips_loose_bytes WHERE favorite=0 AND pinned=0");
         // Bounded ID batches, never full text bodies.
         while (total > DEFAULT_QUOTA) {
             ArrayList<long[]> batch = new ArrayList<>(64);
@@ -101,28 +102,44 @@ final class ClipStore extends SQLiteOpenHelper {
     // Keep the rank and page under the same lock as writes. Compare the indexed
     // sort keys, including the ID tie-break, without loading preceding previews.
     synchronized Page locate(long id) throws IOException {
+        return locate(id, "", false);
+    }
+    synchronized Page locate(long id, String query, boolean favorites) throws IOException {
+        ArrayList<String> args = new ArrayList<>();
+        String where = filter(query, favorites, args);
+        args.add(Long.toString(id));
         int position;
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT (SELECT COUNT(*) FROM clips b WHERE (b.pinned,b.updated,b._id) > (a.pinned,a.updated,a._id))"
-                + " FROM clips a WHERE a._id=?", new String[]{Long.toString(id)})) {
+                "SELECT (SELECT COUNT(*) FROM clips b WHERE (b.pinned,b.updated,b._id) > (a.pinned,a.updated,a._id) AND " + where
+                + ") FROM clips a WHERE a._id=?", args.toArray(new String[0]))) {
             if (!c.moveToFirst()) throw new IOException("这条记录已不存在");
             position = c.getInt(0);
         }
-        int offset = Math.max(0, position - PAGE_SIZE / 2);
-        return new Page(offset, list("", false, offset));
+        // Return to the original filter's current page, even if another
+        // matching row arrived and pushed the target across a page boundary.
+        int offset = query.isEmpty() && !favorites ? Math.max(0, position - PAGE_SIZE / 2)
+            : position / PAGE_SIZE * PAGE_SIZE;
+        List<Row> rows = list(query, favorites, offset);
+        int index = position - offset;
+        if (index >= rows.size() || rows.get(index).id != id) throw new IOException("原记录已不在当前结果中");
+        return new Page(offset, rows);
     }
 
-    synchronized List<Row> list(String query, boolean favorites, int offset) {
+    private static String filter(String query, boolean favorites, List<String> args) {
         String where = favorites ? "favorite=1" : "1=1";
-        String[] args = null;
         if (!query.isEmpty()) {
             where += " AND (content LIKE ? ESCAPE '\\' OR (kind=1 AND preview LIKE ? ESCAPE '\\'))";
             String pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-            args = new String[]{pattern, pattern};
+            args.add(pattern); args.add(pattern);
         }
+        return where;
+    }
+    synchronized List<Row> list(String query, boolean favorites, int offset) {
+        ArrayList<String> args = new ArrayList<>();
+        String where = filter(query, favorites, args);
         ArrayList<Row> rows = new ArrayList<>(PAGE_SIZE + 1);
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT _id,preview,updated,bytes,favorite,pinned,kind FROM clips WHERE " + where
-            + " ORDER BY pinned DESC,updated DESC,_id DESC LIMIT " + (PAGE_SIZE + 1) + " OFFSET " + Math.max(0, offset), args)) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT _id,preview,updated,bytes,favorite,pinned,kind,hash FROM clips WHERE " + where
+            + " ORDER BY pinned DESC,updated DESC,_id DESC LIMIT " + (PAGE_SIZE + 1) + " OFFSET " + Math.max(0, offset), args.toArray(new String[0]))) {
             while (c.moveToNext()) rows.add(new Row(c));
         }
         return rows;

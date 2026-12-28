@@ -5,7 +5,7 @@
 <p align="center">按 Win+V 找回复制过的文字和图片，在 Windows 与 Android 之间加密互传。</p>
 <p align="center">
   <a href="https://github.com/BevalZ/clipkeep/releases/latest">下载 Windows 版</a> ·
-  <a href="https://github.com/BevalZ/clipkeep/releases/tag/v0.14.0">下载 Android 版</a> ·
+  <a href="https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0">下载 Android 版</a> ·
   <a href="RELEASE_NOTES.md">更新说明</a> ·
   <a href="https://github.com/BevalZ/clipkeep/issues">反馈问题</a>
 </p>
@@ -31,6 +31,16 @@
 | Android 9 及以上 | `clipkeep-<版本>-android.apk` | 复制内容后点「粘贴保存」，或从其他应用分享给拾贴。点记录复制，长按可预览、收藏、置顶或发送。 |
 
 Windows 需要 WebView2 Runtime，启动时会请求管理员权限，以便向管理员窗口粘贴。当前 Windows 发布包未做 Authenticode 签名。Android 的 `.aab` 用于商店分发，手机安装请选择 APK。两端分别发布，部分版本只包含 Windows。校验文件 `SHA256SUMS` 随安装包提供。[全部版本](https://github.com/BevalZ/clipkeep/releases) · [Android 签名指纹](RELEASE_NOTES.md#安装包)
+
+## v0.15.0 · 定位后返回搜索结果
+
+从搜索、收藏或 Windows 分组中定位一条记录，看完前后内容后，点搜索框旁的「返回搜索结果」。Windows 也可按 `Alt+←`。拾贴会重新读取原来的搜索词和筛选条件对应的列表，选中先前那条记录。若它已被删除或移出结果，按提示重新选择。返回时会重新生成清理预览。
+
+- **Windows**　直接向下滚动即可浏览第 1000 条以后的普通历史。列表最多同时载入 1000 条，向上滚动可取回较新的记录。多选期间不会移出选中项，退出多选后可以继续滚动。搜索、收藏和分组仍最多显示 1000 条。
+- **Windows**　换词或关闭面板时会取消过期查询。复制或接收新内容时，正在进行的搜索可先显示结果，再合并刷新。首次升级会更新本机索引，大库可能需要稍等。详见[数据库基准](PERFORMANCE.md)。
+- **Android**　收到新内容、切回前台或转屏时，会重新查找并居中显示已定位的记录。主动滚动或翻页后停止自动追踪，仍可返回原搜索结果。
+
+返回入口仅在当前会话保留。更换搜索条件、隐藏 Windows 面板或退出 Android 应用后，请重新搜索。
 
 ## Windows v0.14.1 · 搜索和清理确认
 
@@ -150,6 +160,7 @@ Windows 需要 WebView2 Runtime，启动时会请求管理员权限，以便向�
 | `Ctrl+1` ～ `Ctrl+9` | 按卡片上的数字粘贴第 1～9 条 |
 | `Space` / `Ctrl+Space` | 预览全文或图片，在搜索框输入关键词时用 `Ctrl+Space` |
 | `Ctrl+J` | 在全部历史中居中显示当前选中或正在预览的记录 |
+| `Alt+←` | 定位后返回原搜索、收藏或分组，重新选中该条记录 |
 | `Ctrl+O` | 用默认浏览器打开记录中的首个 HTTP 或 HTTPS 链接 |
 | `Ctrl+P` / `Ctrl+S` | 切换置顶 / 收藏 |
 | `Delete` / `Ctrl+D` | 删除选中记录。`Delete` 默认弹窗确认，`Ctrl+D` 直接删除 |

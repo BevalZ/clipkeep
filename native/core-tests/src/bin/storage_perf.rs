@@ -74,6 +74,20 @@ fn main() {
         tx.commit().unwrap();
     }
     println!("rows={count}, seed={:.3} s", start.elapsed().as_secs_f64());
+    let deep = db::list_page(&conn, Scope::All, "", count.saturating_sub(3), 1).unwrap()[0].id;
+    measure("locate_near_end", 21, || {
+        let page = db::locate_clip(&conn, deep, 161).unwrap().unwrap();
+        assert!(page.rows.iter().any(|c| c.id == deep));
+    });
+    for filter in ["/note", "/template"] {
+        measure(filter, 21, || {
+            assert!(
+                db::list_page(&conn, Scope::All, filter, 0, 81)
+                    .unwrap()
+                    .is_empty()
+            );
+        });
+    }
     let text = body(17);
     let hash = db::text_hash(&text);
     let clip = NewClip {
@@ -123,8 +137,91 @@ fn main() {
     conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
         .unwrap();
     println!("database_bytes={}", std::fs::metadata(&path).unwrap().len());
+    if std::env::args().nth(3).as_deref() == Some("--overlap") {
+        assert!(count >= 100, "overlap requires at least 100 rows");
+        measure_overlap(&path, &conn);
+    }
     drop(conn);
     measure("open_existing", 3, || {
         black_box(db::open(&path).unwrap());
     });
+}
+
+// Time the actual panel reader while a new clip is saved on the writer.
+// The worker may finish before cancellation with smaller data sets.
+fn measure_overlap(path: &std::path::Path, writer: &rusqlite::Connection) {
+    use clipkeep_core_tests::history::HistoryReader;
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let reader = HistoryReader::open(path).unwrap();
+    let mut saves = Vec::new();
+    let mut searches = Vec::new();
+    let mut cancelled = 0;
+    for round in 0..=21 {
+        let (tx, rx) = mpsc::channel();
+        thread::scope(|scope| {
+            let old = scope.spawn(|| {
+                reader.read(Some(round.to_string()), |conn| {
+                    tx.send(Instant::now()).unwrap();
+                    db::list_page(conn, Scope::All, "永远不会出现的测试词", 0, 81)
+                })
+            });
+            let start = rx.recv().unwrap();
+            thread::sleep(Duration::from_millis(20));
+            let content = format!("incoming-{round}");
+            let clip = NewClip {
+                kind: "text",
+                content: &content,
+                hash: &db::text_hash(&content),
+                width: None,
+                height: None,
+                size: content.len() as i64,
+                source: None,
+                app_name: None,
+            };
+            let save = Instant::now();
+            db::upsert(writer, &clip, 500 * 1024 * 1024).unwrap();
+            let latency = save.elapsed().as_secs_f64() * 1000.0;
+            thread::sleep(Duration::from_millis(120).saturating_sub(start.elapsed()));
+            let ready = Instant::now();
+            reader.cancel(round.to_string());
+            let fresh = reader
+                .read(Some(format!("new-{round}")), |conn| {
+                    db::list_page(conn, Scope::All, "prefix", 0, 81)
+                })
+                .unwrap();
+            if round > 0 {
+                searches.push(ready.elapsed().as_secs_f64() * 1000.0);
+                saves.push(latency);
+            }
+            assert_eq!(fresh.len(), 81);
+            assert!(fresh.iter().all(|c| c.preview.contains("prefix")));
+            match old.join().unwrap() {
+                Ok(rows) => assert!(rows.is_empty()),
+                Err(error) => {
+                    assert_eq!(
+                        error.sqlite_error_code(),
+                        Some(rusqlite::ErrorCode::OperationInterrupted)
+                    );
+                    if round > 0 {
+                        cancelled += 1;
+                    }
+                }
+            }
+            let incoming = reader
+                .read(None, |conn| {
+                    db::list_page(conn, Scope::All, "incoming", 0, 81)
+                })
+                .unwrap();
+            assert!(incoming.iter().any(|row| row.preview == content));
+        });
+    }
+    println!("old search interrupted: {cancelled}/21");
+    for (name, mut samples) in [("concurrent_save", saves), ("next_search", searches)] {
+        samples.sort_by(f64::total_cmp);
+        println!(
+            "{name}: p50={:.3} ms p95={:.3} ms",
+            samples[10], samples[19]
+        );
+    }
 }

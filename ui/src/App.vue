@@ -228,6 +228,11 @@ let restoreScroll = 0;
 // The query itself never survives a hide. Remember only the visible card ID
 // within this session, so a restored offset cannot select an offscreen row.
 let resumeCard: { id: number; top: number; located: boolean } | null = null;
+// Remember the filter and the chosen ID only while this panel is open.
+// Always read fresh rows (and a fresh cleanup review) on the way back.
+const searchOrigin = shallowRef<{
+  query: string; scope: Scope; group: number | null; id: number; index: number; top: number;
+} | null>(null);
 
 function visibleSelection() {
   const list = listEl.value;
@@ -268,10 +273,53 @@ const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 const PAGE_SIZE = 80;
 const MAX_LIST_ROWS = 1000;
 const hasMore = ref(false);
-const loadingMore = ref(false);
 let loadSeq = 0;
-let loading = false;
-let pendingReload: boolean | null = null;
+let activeRead: string | null = null;
+let refreshPending = false;
+const readSession = crypto.getRandomValues(new Uint32Array(2)).join("-");
+let readNumber = 0;
+
+function cancelRead() {
+  ++loadSeq;
+  window.clearTimeout(searchTimer);
+  refreshPending = false;
+  if (activeRead) void api.cancelHistoryRead(activeRead).catch(() => {});
+  activeRead = null;
+}
+
+function startRead() {
+  // A reloaded WebView must never reuse an ID still marked as cancelled.
+  activeRead = `${readSession}-${++readNumber}`;
+  return activeRead;
+}
+
+function finishRead(request: string) {
+  if (activeRead !== request) return;
+  activeRead = null;
+  cleanLoading.value = false;
+  if (refreshPending) void reload(true);
+}
+
+function historyChanged(reason: string | null) {
+  if (reason === "privacy") knownTags.value = [];
+  if (!windowShown.value || page.value !== "list" || sequencing.value) return;
+  if (reason === "privacy") {
+    invalidateResults();
+    void reload();
+    return;
+  }
+  // Do not bypass the debounce or reopen a dismissed view on a capture.
+  if (paletteOpen.value || (resultsPending.value && !activeRead)) return;
+  if (activeRead && reason !== "edit") {
+    // Let the first result reach the screen even under continuous capture.
+    // A cleanup confirmation must wait for a fresh review.
+    refreshPending = true;
+    if (searchState.value.clean) cleanLoading.value = true;
+    return;
+  }
+  void reload(true);
+}
+
 let updatingSelection: number[] | null = null;
 
 function resetLocation() {
@@ -288,6 +336,29 @@ function locateClip(clip: Clip) {
   window.clearTimeout(searchTimer);
   pendingLocation = clip.id;
   void reload(true);
+}
+
+async function returnToResults() {
+  const origin = searchOrigin.value;
+  if (!origin || picked.value.length) return;
+  if (origin.scope === "group" && !groups.value.some((g) => g.id === origin.group)) {
+    searchOrigin.value = null;
+    flash("原分组已删除，请重新选择");
+    return;
+  }
+  invalidateResults();
+  restoring = true;
+  selectScope(origin.scope, origin.group);
+  query.value = origin.query;
+  paletteDismissed.value = true;
+  resumeCard = { id: origin.id, top: origin.top, located: false };
+  restoreScroll = Math.max(0, origin.index * rowHeight.value - origin.top);
+  const seq = loadSeq;
+  await nextTick();
+  restoring = false;
+  if (seq !== loadSeq) return;
+  searchEl.value?.focus({ preventScroll: true });
+  void reload();
 }
 
 // Store a position relative to the entire history, independent of the current page.
@@ -324,9 +395,9 @@ function centerLocation() {
   });
 }
 
-async function showLocation(id: number, seq: number) {
+async function showLocation(id: number, seq: number, request: string) {
   const limit = PAGE_SIZE * 2;
-  const result = await api.locateClip(id, limit + 1);
+  const result = await api.locateClip(id, limit + 1, request);
   if (seq !== loadSeq) return;
   pendingLocation = null;
   const index = result?.rows.findIndex((row) => row.id === id) ?? -1;
@@ -337,6 +408,13 @@ async function showLocation(id: number, seq: number) {
 
   // Commit the new view only after finding the exact ID. The query and scope
   // watchers must not replace this window with the first page of history.
+  if (!fullHistory.value) {
+    const index = clips.value.findIndex((clip) => clip.id === id);
+    searchOrigin.value = {
+      query: query.value, scope: scope.value, group: activeGroup.value, id, index,
+      top: index * rowHeight.value - localTop.value,
+    };
+  }
   restoring = true;
   selectScope("all");
   query.value = "";
@@ -360,10 +438,9 @@ async function showLocation(id: number, seq: number) {
 
 async function reload(keepScroll = false) {
   if (!windowShown.value || page.value !== "list" || sequencing.value) return;
-  const seq = ++loadSeq;
-  if (loading) { pendingReload = keepScroll; return; }
-  loading = true;
-  loadingMore.value = false;
+  cancelRead();
+  const seq = loadSeq;
+  const request = startRead();
   const prev = keepScroll ? (listEl.value?.scrollTop ?? 0) : 0;
   const restoreRow = Math.floor(restoreScroll / rowHeight.value);
   const offset = !fullHistory.value ? 0 : keepScroll ? historyOffset.value : Math.max(0, restoreRow - PAGE_SIZE);
@@ -373,41 +450,52 @@ async function reload(keepScroll = false) {
     : restoreScroll > 0
       ? Math.max(PAGE_SIZE, Math.ceil((restoreTop + viewportHeight.value) / rowHeight.value) + 10)
       : PAGE_SIZE;
-  const pageLimit = Math.min(MAX_LIST_ROWS, desiredRows);
-  const requestLimit = pageLimit < MAX_LIST_ROWS ? pageLimit + 1 : MAX_LIST_ROWS;
+  let pageLimit = Math.min(MAX_LIST_ROWS, desiredRows);
   try {
     if (pendingLocation !== null) {
-      await showLocation(pendingLocation, seq);
+      await showLocation(pendingLocation, seq, request);
+      await nextTick();
       return;
     }
     const wantsClean = searchState.value.clean && !paletteOpen.value;
     cleanLoading.value = wantsClean;
-    if (!wantsClean) cleanSummary.value = null;
-    const listPromise = api.listClips(scope.value, activeGroup.value, query.value, offset, requestLimit);
-    const cleanPromise = wantsClean
-      ? api.previewCleanClips(scope.value, activeGroup.value, query.value)
-      : Promise.resolve(null);
-    const [rows, summary] = await Promise.all([listPromise, cleanPromise]);
+    cleanSummary.value = null;
+    const readPage = async (limit: number) => wantsClean
+      ? api.previewCleanClips(scope.value, activeGroup.value, query.value, limit, request)
+      : { rows: await api.listClips(scope.value, activeGroup.value, query.value, offset, limit, request), preview: null };
+    let result = await readPage(Math.min(pageLimit + 1, MAX_LIST_ROWS));
     if (seq !== loadSeq) return;
+    // The chosen result may have moved onto a later page while browsing.
+    // Expand only when needed, keeping the existing filtered-view limit.
+    const resume = resumeCard;
+    if (resume && !fullHistory.value && result.rows.length > pageLimit &&
+        !result.rows.slice(0, pageLimit).some((c) => c.id === resume.id)) {
+      pageLimit = MAX_LIST_ROWS;
+      result = await readPage(pageLimit);
+    }
+    if (seq !== loadSeq) return;
+    const { rows, preview } = result;
     if (offset && !rows.length) {
       restoreScroll = 0;
-      pendingReload = false;
+      void reload();
       return;
     }
     resultsPending.value = false;
     historyOffset.value = offset;
     if (!keepScroll) resetLocation();
-    cleanSummary.value = summary;
+    cleanSummary.value = preview;
     const selectedId = clips.value[selected.value]?.id;
     hasMore.value = rows.length > pageLimit || (fullHistory.value && rows.length === MAX_LIST_ROWS);
     clips.value = rows.length > pageLimit ? rows.slice(0, pageLimit) : rows;
-    const resume = resumeCard;
     resumeCard = null;
     if (resume) {
       selected.value = clips.value.findIndex((clip) => clip.id === resume.id);
       if (selected.value < 0) flash("原记录已变化，请重新选择");
       else if (resume.located) locatedId.value = resume.id;
-      else restoreTop = selected.value * rowHeight.value - resume.top;
+      else {
+        const top = Math.max(0, Math.min(resume.top, viewportHeight.value - rowHeight.value));
+        restoreTop = selected.value * rowHeight.value - top;
+      }
     } else if (keepScroll && selectedId !== undefined) {
       selected.value = clips.value.findIndex((clip) => clip.id === selectedId);
       if (locatedId.value !== null && !clips.value.some((clip) => clip.id === locatedId.value)) resetLocation();
@@ -423,12 +511,13 @@ async function reload(keepScroll = false) {
       }
     }
     if (selected.value >= clips.value.length) selected.value = Math.max(0, clips.value.length - 1);
-    nextTick(() => {
-      if (!windowShown.value || seq !== loadSeq) return;
-      if (centeredTop !== null || (resume?.located && selected.value >= 0)) centerLocation();
-      else setListScroll(keepScroll && !resume ? prev : restoreTop);
-      restoreScroll = 0;
-    });
+    await nextTick();
+    if (!windowShown.value || seq !== loadSeq) return;
+    if (centeredTop !== null || (resume?.located && selected.value >= 0)) {
+      centerLocation();
+      await nextTick();
+    } else setListScroll(keepScroll && !resume ? prev : restoreTop);
+    restoreScroll = 0;
   } catch (error) {
     if (windowShown.value && seq === loadSeq) {
       pendingLocation = null;
@@ -436,13 +525,7 @@ async function reload(keepScroll = false) {
       flash(`读取历史失败：${error}`);
     }
   } finally {
-    loading = false;
-    if (seq === loadSeq) cleanLoading.value = false;
-    if (pendingReload !== null) {
-      const keep = pendingReload;
-      pendingReload = null;
-      void reload(keep);
-    }
+    finishRead(request);
   }
 }
 
@@ -450,19 +533,19 @@ async function reload(keepScroll = false) {
 // compensate for rows added or evicted above the viewport. Never evict a
 // multi-selection, and never paginate a search past its normal result limit.
 async function loadMore(before = false) {
-  if (!windowShown.value || page.value !== "list" || sequencing.value || loading || loadingMore.value) return;
+  if (!windowShown.value || page.value !== "list" || sequencing.value || activeRead) return;
   const start = historyOffset.value;
   if (before ? !start || !fullHistory.value : !hasMore.value) return;
-  const canSlide = fullHistory.value && !picked.value.length && (start > 0 || locatedId.value !== null);
+  const canSlide = fullHistory.value && !picked.value.length;
   const capacity = canSlide ? PAGE_SIZE : MAX_LIST_ROWS - clips.value.length;
   const limit = Math.min(capacity, before ? start : PAGE_SIZE, PAGE_SIZE);
   if (limit <= 0) return;
 
   const seq = loadSeq;
   const offset = before ? start - limit : start + clips.value.length;
-  loadingMore.value = true;
+  const request = startRead();
   try {
-    const rows = await api.listClips(scope.value, activeGroup.value, query.value, offset, before ? limit : limit + 1);
+    const rows = await api.listClips(scope.value, activeGroup.value, query.value, offset, before ? limit : limit + 1, request);
     if (seq !== loadSeq || !windowShown.value) return;
     const seen = new Set(clips.value.map((c) => c.id));
     const pageRows = rows.slice(0, limit).filter((c) => !seen.has(c.id));
@@ -480,14 +563,17 @@ async function loadMore(before = false) {
     rememberTags(pageRows);
     if (shift) {
       historyOffset.value -= shift;
-      if (selected.value >= 0) selected.value = Math.min(clips.value.length - 1, Math.max(0, selected.value + shift));
+      if (selected.value >= 0) {
+        const index = selected.value + shift;
+        selected.value = index >= 0 && index < clips.value.length ? index : -1;
+      }
       await nextTick();
       if (seq === loadSeq) setListScroll(top);
     }
   } catch {
     // Keep already loaded rows usable if a background page fetch fails.
   } finally {
-    if (seq === loadSeq) loadingMore.value = false;
+    finishRead(request);
   }
 }
 
@@ -509,6 +595,8 @@ function selectScope(s: Scope, groupId: number | null = null) {
 // Invalidate synchronously with the new view, before the debounce or IPC.
 // Removing stale rows protects pointer actions as well as keyboard shortcuts.
 function invalidateResults() {
+  cancelRead();
+  searchOrigin.value = null;
   resetLocation();
   closeMenus();
   clearSelection();
@@ -533,9 +621,6 @@ watch([scope, activeGroup], () => {
 watch(query, (next) => {
   if (restoring || !windowShown.value) return;
   invalidateResults();
-  ++loadSeq;
-  pendingReload = null;
-  loadingMore.value = false;
   paletteDismissed.value = false;
   paletteIndex.value = 0;
   window.clearTimeout(searchTimer);
@@ -764,8 +849,7 @@ function pasteNext(start = false) {
   const ids = picked.value;
   void runTransfer(async () => {
     if (start) {
-      ++loadSeq;
-      loadingMore.value = false;
+      cancelRead();
       sequenceIndex.value = 0;
       try {
         await api.setPasteSequence(true);
@@ -1727,7 +1811,9 @@ function onKey(e: KeyboardEvent) {
   }
   let handled = true;
   if (e.key === "Escape") query.value ? (query.value = "") : hideWindow();
-  else if (ctrl && key === "j" && current) {
+  else if (e.altKey && e.key === "ArrowLeft" && searchOrigin.value) {
+    if (!e.repeat) void returnToResults();
+  } else if (ctrl && key === "j" && current) {
     if (!e.repeat) locateClip(current);
   } else if (e.key === "ArrowDown") move(1);
   else if (e.key === "ArrowUp") move(-1);
@@ -1792,6 +1878,8 @@ function backToTop() {
 }
 
 function onHidden() {
+  searchOrigin.value = null;
+  knownTags.value = [];
   sequenceIndex.value = -1;
   closeDetails();
   pinDrag.value = null;
@@ -1808,13 +1896,10 @@ function onHidden() {
   resultsPending.value = false;
   resetLocation();
   historyOffset.value = 0;
-  pendingReload = null;
-  ++loadSeq; // A late IPC response must not repopulate a hidden window.
-  window.clearTimeout(searchTimer);
+  cancelRead();
   window.clearTimeout(scrollTimer);
   clips.value = [];
   hasMore.value = false;
-  loadingMore.value = false;
   cleanSummary.value = null;
   cleanLoading.value = false;
   cleanBusy.value = false;
@@ -1878,9 +1963,7 @@ function openSettings(about = false) {
   clearSelection();
   closeMenus();
   focusAbout.value = about;
-  ++loadSeq;
-  pendingReload = null;
-  window.clearTimeout(searchTimer);
+  cancelRead();
   rememberCard();
   restoreScroll = historyScroll();
   resetLocation();
@@ -1937,7 +2020,7 @@ onMounted(async () => {
   window.addEventListener("click", closeMenus);
   if (import.meta.env.PROD) document.addEventListener("contextmenu", preventNativeContextMenu);
   unlisteners.push(
-    await listen("clips-changed", () => reload(true)),
+    await listen<string | null>("clips-changed", (e) => historyChanged(e.payload)),
     await listen("groups-changed", () => { if (windowShown.value) void reloadGroups(); }),
     await listen<boolean>("window-shown", (e) => onShown(e.payload ?? false)),
     await listen<boolean>("rename-safe-mode-changed", (e) => { preserveExplorerRename.value = e.payload; }),
@@ -1968,6 +2051,7 @@ async function syncSettings() {
 }
 
 onUnmounted(() => {
+  cancelRead();
   window.removeEventListener("keydown", onKey);
   window.removeEventListener("click", closeMenus);
   if (import.meta.env.PROD) document.removeEventListener("contextmenu", preventNativeContextMenu);
@@ -2014,7 +2098,11 @@ onUnmounted(() => {
 
       <div class="search-wrap" @click.stop>
         <div class="search">
-          <ClipIcon name="search" />
+          <button v-if="searchOrigin && !picked.length" type="button" class="return-results"
+            title="返回搜索结果 (Alt+←)" aria-label="返回搜索结果" @click="returnToResults">
+            <ClipIcon name="back" />返回搜索结果
+          </button>
+          <ClipIcon v-else name="search" />
           <input
             ref="searchEl"
             :disabled="preserveExplorerRename"
@@ -2580,6 +2668,19 @@ onUnmounted(() => {
   width: 24px;
   height: 24px;
 }
+.return-results {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  padding: 3px 6px;
+  margin-left: -5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+}
+.return-results:hover { background: var(--hover); }
 .search-count {
   flex: none;
   padding: 1px 6px;

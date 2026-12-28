@@ -125,17 +125,20 @@ function updateSettings(patch: SettingsPatch): Promise<Settings> {
 }
 
 export const api = {
-  listClips: async (scope: Scope, groupId: number | null, query: string, offset = 0, limit = 1000) => {
+  listClips: async (scope: Scope, groupId: number | null, query: string, offset: number, limit: number, request?: string) => {
     // A privacy change may still be saving when the user returns to the panel.
     await settingsWrites;
-    return invoke<Clip[]>("list_clips", { scope, groupId, query, offset, limit });
+    return invoke<Clip[]>("list_clips", { scope, groupId, query, offset, limit, request });
   },
-  locateClip: async (id: number, limit: number) => {
+  cancelHistoryRead: (request: string) => invoke<void>("cancel_history_read", { request }),
+  locateClip: async (id: number, limit: number, request: string) => {
     await settingsWrites;
-    return invoke<{ offset: number; rows: Clip[] } | null>("locate_clip", { id, limit });
+    return invoke<{ offset: number; rows: Clip[] } | null>("locate_clip", { id, limit, request });
   },
-  previewCleanClips: (scope: Scope, groupId: number | null, query: string) =>
-    invoke<CleanPreview>("preview_clean_clips", { scope, groupId, query }),
+  previewCleanClips: async (scope: Scope, groupId: number | null, query: string, limit: number, request: string) => {
+    await settingsWrites;
+    return invoke<{ rows: Clip[]; preview: CleanPreview }>("preview_clean_clips", { scope, groupId, query, limit, request });
+  },
   cleanClips: (scope: Scope, groupId: number | null, query: string, revision: string) =>
     invoke<CleanOutcome | null>("clean_clips", { scope, groupId, query, revision }),
   getClipText: (id: number) => invoke<string>("get_clip_text", { id }),

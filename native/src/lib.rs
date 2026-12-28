@@ -6,6 +6,7 @@ mod db;
 mod dib;
 #[cfg(windows)]
 mod focus;
+mod history;
 mod images;
 mod lan;
 mod lan_address;
@@ -84,6 +85,7 @@ static TRAY_MENU_BLUR_GRACE_UNTIL: AtomicI64 = AtomicI64::new(0);
 
 struct Core {
     db: Mutex<Connection>,
+    history: Option<history::HistoryReader>,
     images: ImageStore,
     lan: lan::LanService,
     settings: RwLock<Settings>,
@@ -119,6 +121,20 @@ fn to_err(e: impl std::fmt::Display) -> String {
 impl Core {
     fn conn(&self) -> CmdResult<MutexGuard<'_, Connection>> {
         self.db.lock().map_err(to_err)
+    }
+
+    fn read_history<T>(
+        &self,
+        request: Option<String>,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> CmdResult<T> {
+        if let Some(reader) = &self.history {
+            reader.read(request, work).map_err(to_err)
+        } else {
+            // Preserve history access on filesystems where a second handle
+            // isn't available. Never interrupt this shared writer.
+            work(&*self.conn()?).map_err(to_err)
+        }
     }
 
     fn settings(&self) -> Settings {
@@ -239,6 +255,12 @@ impl Core {
 }
 
 fn changed(app: &AppHandle) {
+    let _ = app.emit("clips-changed", "edit");
+}
+
+// New captures may arrive continuously. Let the panel finish the current
+// snapshot and coalesce those notifications, unlike explicit user changes.
+fn notify_capture(app: &AppHandle) {
     let _ = app.emit("clips-changed", ());
 }
 
@@ -373,13 +395,13 @@ fn on_local_copy(app: &AppHandle, captured: clipboard::Capture) {
                 }
             }
             if saved_any {
-                changed(app);
+                notify_capture(app);
             }
             return;
         }
     };
     match result {
-        Ok(()) => changed(app),
+        Ok(()) => notify_capture(app),
         Err(e) => eprintln!("save clip failed: {e}"),
     }
 }
@@ -393,6 +415,13 @@ fn scope_of(scope: &str, group_id: Option<i64>) -> Scope {
 }
 
 #[tauri::command]
+fn cancel_history_read(core: State<Core>, request: String) {
+    if let Some(reader) = &core.history {
+        reader.cancel(request);
+    }
+}
+
+#[tauri::command]
 async fn list_clips(
     app: AppHandle,
     scope: String,
@@ -400,18 +429,20 @@ async fn list_clips(
     query: String,
     offset: Option<usize>,
     limit: Option<usize>,
+    request: Option<String>,
 ) -> CmdResult<Vec<db::Clip>> {
     // Full substring searches and thumbnail filesystem checks must not occupy the UI thread.
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
-        let mut clips = db::list_page(
-            &*core.conn()?,
-            scope_of(&scope, group_id),
-            query.trim(),
-            offset.unwrap_or(0),
-            limit.unwrap_or(1000),
-        )
-        .map_err(to_err)?;
+        let mut clips = core.read_history(request, |conn| {
+            db::list_page(
+                conn,
+                scope_of(&scope, group_id),
+                query.trim(),
+                offset.unwrap_or(0),
+                limit.unwrap_or(1000),
+            )
+        })?;
         prepare_clip_previews(&core, &mut clips)?;
         Ok(clips)
     })
@@ -420,10 +451,15 @@ async fn list_clips(
 }
 
 #[tauri::command]
-async fn locate_clip(app: AppHandle, id: i64, limit: usize) -> CmdResult<Option<db::HistoryPage>> {
+async fn locate_clip(
+    app: AppHandle,
+    id: i64,
+    limit: usize,
+    request: Option<String>,
+) -> CmdResult<Option<db::HistoryPage>> {
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
-        let mut page = db::locate_clip(&*core.conn()?, id, limit).map_err(to_err)?;
+        let mut page = core.read_history(request, |conn| db::locate_clip(conn, id, limit))?;
         if let Some(page) = &mut page {
             prepare_clip_previews(&core, &mut page.rows)?;
         }
@@ -462,10 +498,16 @@ async fn preview_clean_clips(
     scope: String,
     group_id: Option<i64>,
     query: String,
-) -> CmdResult<db::CleanPreview> {
+    limit: usize,
+    request: Option<String>,
+) -> CmdResult<db::CleanPage> {
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
-        db::preview_clean(&*core.conn()?, scope_of(&scope, group_id), query.trim()).map_err(to_err)
+        let mut page = core.read_history(request, |conn| {
+            db::clean_page(conn, scope_of(&scope, group_id), query.trim(), limit)
+        })?;
+        prepare_clip_previews(&core, &mut page.rows)?;
+        Ok(page)
     })
     .await
     .map_err(to_err)?
@@ -1927,6 +1969,9 @@ fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> 
     clipboard::set_capture_images(new.capture_images);
 
     let _ = app.emit("settings-changed", ());
+    if new.mask_sensitive != old.mask_sensitive {
+        let _ = app.emit("clips-changed", "privacy");
+    }
     if new.retention_days != old.retention_days {
         let files = {
             let conn = core.conn()?;
@@ -3039,7 +3084,10 @@ pub fn run() {
                 images.collect_garbage(&referenced);
             }
 
+            let history = history::HistoryReader::open(&data_dir.join("clipkeep.db"))
+                .map_err(|e| eprintln!("独立历史读取不可用，使用主连接：{e}")).ok();
             let core = Core {
+                history,
                 db: Mutex::new(db),
                 images,
                 lan: lan::LanService::new(&lan_dir),
@@ -3170,6 +3218,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_clips,
+            cancel_history_read,
             locate_clip,
             preview_clean_clips,
             clean_clips,

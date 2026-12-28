@@ -55,7 +55,10 @@ mockIPC(async (cmd, args = {}) => {
   if (cmd === 'paste_clip' && qa.hold) return new Promise((resolve,reject) => {qa.reject = reject;});
   if (cmd === 'get_lan_state') return {peers:qa.peers, lastSent:qa.lastSent, localCodes:[]};
   if (cmd === 'send_clip_to_peer' && args.id === qa.failId) throw '设备离线';
-  if (cmd === 'preview_clean_clips') return {count:1,imageCount:0,totalBytes:2048,protectedCount:0,revision:qa.review ?? 'original'};
+  if (cmd === 'preview_clean_clips') return {
+    rows:[{preview:'待清理',id:1,kind:'text',size:2048,updatedAt:Date.now()}],
+    preview:{count:1,imageCount:0,totalBytes:2048,protectedCount:0,revision:qa.review ?? 'original'}
+  };
   if (cmd === 'clean_clips') {
     if (args.revision === 'original') { qa.review='revised'; return null; }
     return {deletedCount:1,imageCount:0,freedBytes:2048,protectedCount:0};
@@ -142,6 +145,10 @@ with sync_playwright() as playwright:
     search = page.locator('.search input')
     search.fill('/size>1kb clean')
     expect(page.locator('.clean-confirm')).to_be_visible()
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text('待清理')
+    assert calls('preview_clean_clips')[-1]['limit'] == 81
+    assert not any(c['query'] == '/size>1kb clean' for c in calls('list_clips'))
     expect(page.locator('.filter-chip')).to_contain_text('> 1 KB')
     search.fill('/size>2mb clean')
     page.keyboard.press('Control+Enter')

@@ -22,9 +22,15 @@ mockIPC(async (cmd, args={}) => {
   if (cmd === 'get_clip_text') return '文本全文';
   if (cmd === 'list_clips') {
     const {query, scope, offset, limit} = args;
+    if (query === '持续刷新') return new Promise(resolve => {
+      qa.wake ??= [];
+      const index = qa.snapshots = (qa.snapshots || 0) + 1;
+      qa.wake.push(() => resolve([{...historyRows[0], preview:'快照-' + index}]));
+    });
+    if (query === '大量') return historyRows.slice(offset, Math.min(offset + limit, 1000));
     if (query === '延迟') return new Promise(resolve => { qa.finish = () => resolve([historyRows[500]]); });
     if (query === '失败') throw '无法读取';
-    const rows = query === '早期' ? [historyRows[1800], historyRows[1899]]
+    const rows = query === '早期' ? historyRows.filter(c => [5200,5101].includes(c.id))
       : query === '末尾' ? [historyRows.at(-1)] : query === '开头' ? [historyRows[0]]
       : scope === 'group' ? [historyRows[320]]
       : scope === 'fav' || query ? [historyRows[160]] : historyRows;
@@ -81,6 +87,17 @@ with sync_playwright() as p:
     page.keyboard.press('ArrowDown')
     expect(page.locator('.item.selected')).to_contain_text('记录-1900')
 
+    # Return to the chosen match by ID, not to its neighbor or a cached row.
+    page.mouse.move(1, 1)
+    go_back = page.get_by_role('button', name='返回搜索结果')
+    go_back.click()
+    expect(search).to_have_value('早期')
+    expect(page.locator('.item.selected')).to_contain_text('记录-1899')
+    expect(go_back).to_have_count(0)
+    page.keyboard.press('Control+j')
+    centered('记录-1899')
+    assert not page.evaluate('JSON.stringify(localStorage).includes("早期")')
+
     # Load both sides of the initial window. Prepending must preserve the visible row.
     history.evaluate('el => el.scrollTop = 0')
     page.wait_for_function('document.querySelector(".list").scrollTop > 5000')
@@ -108,6 +125,12 @@ with sync_playwright() as p:
     page.set_viewport_size({'width':480, 'height':800})
     centered('草图.png')
 
+    page.keyboard.press('Alt+ArrowLeft')
+    expect(search).to_have_value('/img 草图')
+    expect(page.locator('.primary-tab.active')).to_have_text('收藏')
+    expect(page.locator('.item.selected')).to_contain_text('草图.png')
+    expect(page.locator('.filter-chip')).to_have_count(1)
+    search.fill('')
     page.get_by_role('button', name='选择分组').click()
     page.get_by_role('button', name='打开分组 测试分组').click()
     expect(rows).to_have_count(1)
@@ -121,6 +144,10 @@ with sync_playwright() as p:
     }''')
     centered('记录-320')
     page.evaluate('qa.historyRows.shift()')
+    go_back.click()
+    expect(page.locator('.group-trigger.active')).to_contain_text('测试分组')
+    expect(page.locator('.item.selected')).to_contain_text('记录-320')
+    page.get_by_role('button', name='剪贴板', exact=True).click()
 
     for density, height, query, text in [('compact', 769, '开头', '记录-0'), ('comfortable', 380, '末尾', '记录-2499')]:
         page.set_viewport_size({'width':340, 'height':height})
@@ -149,6 +176,11 @@ with sync_playwright() as p:
     page.keyboard.press('Control+j')
     page.wait_for_function('!!qa.resume')
     search.fill('末尾')
+    expect(rows.first).to_contain_text('记录-2499')
+    assert page.evaluate('''() => {
+        const request = qa.calls.filter(c=>c.cmd==="locate_clip").at(-1).args.request;
+        return !!request && qa.calls.some(c=>c.cmd==="cancel_history_read" && c.args.request===request);
+    }''')
     page.evaluate('qa.resume(); qa.resume = null')
     expect(rows.first).to_contain_text('记录-2499')
     expect(search).to_have_value('末尾')
@@ -176,6 +208,86 @@ with sync_playwright() as p:
     page.keyboard.press('Enter')
     assert not page.evaluate('qa.calls.some(c => ["paste_clip", "copy_clip", "delete_clip", "locate_clip", "send_clip_to_peer"].includes(c.cmd))')
 
+    # Supersession cannot wait for an unresponsive worker. Ordinary captures
+    # must allow the current snapshot to paint and queue only one more read.
+    page.evaluate('qa.finish=null; qa.calls=[]')
+    search.fill('延迟')
+    page.wait_for_function('!!qa.finish')
+    search.fill('持续刷新')
+    page.wait_for_function('qa.snapshots===1')
+    page.evaluate('''async () => {
+        qa.finish();
+        for(let i=0; i<12; i++) await qa.emit('clips-changed');
+    }''')
+    assert page.evaluate('qa.snapshots') == 1
+    assert page.evaluate('''qa.calls.filter(c=>c.cmd==="cancel_history_read").map(c=>c.args.request)''') == [
+        page.evaluate('qa.calls.find(c=>c.cmd==="list_clips" && c.args.query==="延迟").args.request')]
+    page.evaluate('qa.wake.shift()()')
+    expect(rows.first).to_contain_text('快照-1')
+    page.wait_for_function('qa.snapshots===2')
+    page.evaluate('qa.wake.shift()()')
+    expect(rows.first).to_contain_text('快照-2')
+    assert page.evaluate('qa.snapshots') == 2
+    page.evaluate('qa.emit("clips-changed")')
+    page.wait_for_function('qa.snapshots===3')
+    page.evaluate('qa.emit("clips-changed", "privacy")')
+    expect(rows).to_have_count(0)
+    page.wait_for_function('qa.snapshots===4')
+    page.evaluate('qa.wake.shift()();qa.wake.shift()()')
+    expect(rows.first).to_contain_text('快照-4')
+
+    # Unfiltered history slides past the old 1000-row boundary both ways.
+    # A filtered view stops at the original limit.
+    search.fill('')
+    expect(rows.first).to_contain_text('记录-0')
+    def scroll_until(edge, expected):
+        for _ in range(40):
+            history.evaluate('el => el.scrollTop = ' + ('el.scrollHeight' if edge == 'bottom' else '0'))
+            page.wait_for_timeout(60)
+            row = rows.last if edge == 'bottom' else rows.first
+            if row.count() and expected in row.inner_text():
+                break
+            assert rows.count() < 24
+        expect(row).to_contain_text(expected)
+    scroll_until('bottom', '记录-2499')
+    scroll_until('top', '记录-0')
+    search.fill('大量')
+    expect(rows.first).to_contain_text('记录-0')
+    page.keyboard.press('Control+j')
+    centered('记录-0')
+    # Enough matching captures to move the old first hit past the first page.
+    page.evaluate('''qa.historyRows.unshift(...Array.from({length:87}, (_, i) => ({
+        ...qa.historyRows[0], id:9000+i, preview:'新增-' + i
+    })))''')
+    go_back.click()
+    expect(page.locator('.item.selected')).to_contain_text('记录-0')
+    page.evaluate('qa.historyRows.splice(0,87);qa.emit("clips-changed")')
+    page.get_by_role('button', name='回到列表顶部').click()
+    expect(rows.first).to_contain_text('记录-0')
+    scroll_until('bottom', '记录-999')
+    rows.last.hover()
+    page.keyboard.press('Control+j')
+    centered('记录-999')
+    go_back.click()
+    expect(search).to_have_value('大量')
+    expect(page.locator('.item.selected')).to_contain_text('记录-999')
+    page.mouse.move(1,1)
+    # If the match went away while browsing, do not act on another card.
+    search.fill('早期')
+    expect(rows).to_have_count(2)
+    page.keyboard.press('ArrowDown')
+    page.keyboard.press('Control+j')
+    centered('记录-1899')
+    page.evaluate('qa.removed=qa.historyRows.splice(1899,1)[0];qa.calls=[]')
+    go_back.click()
+    expect(page.get_by_role('status')).to_contain_text('重新选择')
+    expect(page.locator('.item.selected')).to_have_count(0)
+    page.keyboard.press('Enter')
+    assert not page.evaluate('qa.calls.some(c=>c.cmd==="paste_clip")')
+    page.evaluate('qa.historyRows.splice(1899,0,qa.removed)')
+    search.fill('')
+    expect(rows.first).to_contain_text('记录-0')
+
     # Reopen the deep history window. Both highlight and keyboard target must
     # follow the reviewed ID, including changes above it while hidden.
     for density in ['standard', 'compact', 'comfortable']:
@@ -189,6 +301,7 @@ with sync_playwright() as p:
         expect(rows).to_have_count(0)
         page.evaluate('qa.historyRows.unshift({...qa.historyRows[0],id:9999,preview:"新记录"})')
         page.evaluate('() => qa.emit("window-shown")')
+        expect(go_back).to_have_count(0)
         centered('记录-1899')
         expect(page.locator('.item.selected')).to_contain_text('记录-1899')
         page.evaluate('qa.calls=[]')

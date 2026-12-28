@@ -187,7 +187,24 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
     }
-    Ok(())
+    // Schema 6 already has delete_at. Rebuild the original order index once,
+    // retaining its name for other schema-6 builds. A partial index lets SQLite
+    // skip invisible rows without visiting every clipboard body on deep pages.
+    let tx = conn.transaction()?;
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_index_list('clips')
+                   WHERE name='idx_clips_order' AND partial=0)",
+        [],
+        |row| row.get::<_, bool>(0),
+    )? {
+        tx.execute_batch("DROP INDEX idx_clips_order;")?;
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_clips_order ON clips(pinned DESC,pinned_at DESC,updated_at DESC) WHERE delete_at IS NULL;
+         CREATE INDEX IF NOT EXISTS idx_clips_note_order ON clips(pinned DESC,pinned_at DESC,updated_at DESC) WHERE delete_at IS NULL AND note IS NOT NULL AND note<>'';
+         CREATE INDEX IF NOT EXISTS idx_clips_template_order ON clips(pinned DESC,pinned_at DESC,updated_at DESC) WHERE delete_at IS NULL AND template=1;"
+    )?;
+    tx.commit()
 }
 
 fn migrate_v1(tx: &rusqlite::Transaction) -> rusqlite::Result<()> {
@@ -634,13 +651,22 @@ pub fn locate_clip(
     id: i64,
     limit: usize,
 ) -> rusqlite::Result<Option<HistoryPage>> {
+    // Count disjoint index ranges in ORDER sequence. DESC places null pin
+    // times last, while the final ID tie-break runs in ascending order.
     let position = conn
-        .prepare_cached(&format!(
-            "SELECT position FROM (
-                SELECT id, row_number() OVER ({ORDER}) - 1 AS position
-                FROM clips INDEXED BY idx_clips_order WHERE delete_at IS NULL
-             ) WHERE id = ?1"
-        ))?
+        .prepare_cached(
+            "SELECT (SELECT count(*) FROM clips WHERE delete_at IS NULL AND pinned > a.pinned)
+                + CASE WHEN a.pinned_at IS NULL THEN
+                    (SELECT count(*) FROM clips WHERE delete_at IS NULL AND pinned=a.pinned AND pinned_at IS NOT NULL)
+                  ELSE
+                    (SELECT count(*) FROM clips WHERE delete_at IS NULL AND pinned=a.pinned AND pinned_at>a.pinned_at)
+                  END
+                + (SELECT count(*) FROM clips WHERE delete_at IS NULL AND pinned=a.pinned
+                     AND pinned_at IS a.pinned_at AND updated_at>a.updated_at)
+                + (SELECT count(*) FROM clips WHERE delete_at IS NULL AND pinned=a.pinned
+                     AND pinned_at IS a.pinned_at AND updated_at=a.updated_at AND id<a.id)
+             FROM clips a WHERE a.id=?1 AND a.delete_at IS NULL"
+        )?
         .query_row([id], |row| row.get::<_, i64>(0))
         .optional()?;
     let Some(position) = position else {
@@ -794,6 +820,13 @@ fn build_query_filters(
     if parsed.note_only {
         filters.push("note IS NOT NULL AND note <> ''".into());
     }
+    if matches!(scope, Scope::All) && !parsed.favorite_only {
+        if parsed.template_only {
+            order_index = "idx_clips_template_order";
+        } else if parsed.note_only {
+            order_index = "idx_clips_note_order";
+        }
+    }
     for term in search_terms(parsed.keyword) {
         let comparison = if term.exact {
             "= ? COLLATE NOCASE"
@@ -938,11 +971,26 @@ pub struct CleanPreview {
     pub revision: String,
 }
 
-pub fn preview_clean(
+#[derive(Serialize)]
+pub struct CleanPage {
+    pub rows: Vec<Clip>,
+    pub preview: CleanPreview,
+}
+
+pub fn clean_page(
     conn: &Connection,
     scope: Scope,
     query: &str,
-) -> rusqlite::Result<CleanPreview> {
+    limit: usize,
+) -> rusqlite::Result<CleanPage> {
+    let now = now_ms();
+    let preview = review_clean(conn, scope, query, now, None)?;
+    let rows = list_at_page(conn, scope, query, now, 0, limit)?;
+    Ok(CleanPage { rows, preview })
+}
+
+#[cfg(test)]
+fn preview_clean(conn: &Connection, scope: Scope, query: &str) -> rusqlite::Result<CleanPreview> {
     review_clean(conn, scope, query, now_ms(), None)
 }
 
@@ -2554,6 +2602,96 @@ mod tests {
                 .len(),
             LIST_LIMIT as usize
         );
+    }
+
+    #[test]
+    fn history_rank_matches_current_order_for_mixed_and_null_pin_times() {
+        let conn = mem();
+        conn.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<167)
+             INSERT INTO clips(id,kind,content,hash,pinned,pinned_at,created_at,updated_at,delete_at)
+             SELECT i,'text','row'||i,'hash-'||i, i%2,
+                    CASE WHEN i%3<>0 THEN i%7 END,1,i%5,
+                    CASE WHEN i%13=0 THEN 123 END FROM n;",
+        )
+        .unwrap();
+        let expected = list_page(&conn, Scope::All, "", 0, 167).unwrap();
+        for (rank, item) in expected.iter().enumerate() {
+            let page = locate_clip(&conn, item.id, 1).unwrap().unwrap();
+            assert_eq!(page.offset, rank);
+            assert_eq!(page.rows[0].id, item.id);
+        }
+    }
+
+    #[test]
+    fn schema_six_history_indexes_upgrade_once_and_follow_edits() {
+        let mut conn = mem();
+        let id = add(&conn, "收据", 6);
+        set_details(&conn, id, "报销", true).unwrap();
+        conn.execute_batch(
+            "DROP INDEX idx_clips_order;
+             DROP INDEX idx_clips_note_order;
+             DROP INDEX idx_clips_template_order;
+             CREATE INDEX idx_clips_order ON clips(pinned DESC,pinned_at DESC,updated_at DESC);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let version = |c: &Connection| {
+            c.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        let after = version(&conn);
+        migrate(&mut conn).unwrap();
+        assert_eq!(after, version(&conn));
+        let count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM pragma_index_list('clips') WHERE partial=1
+             AND name IN ('idx_clips_order','idx_clips_note_order','idx_clips_template_order')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 3);
+        for query in [
+            "/note 报销",
+            "/template",
+            "/template /note 收据 -草稿",
+            "/fav /template",
+        ] {
+            let rows = list_page(&conn, Scope::All, query, 0, 10).unwrap();
+            if query == "/template /note 收据 -草稿" {
+                assert!(rows.is_empty());
+            } else {
+                assert_eq!(rows[0].id, id);
+            }
+        }
+        set_details(&conn, id, "", false).unwrap();
+        for query in ["/note", "/template"] {
+            assert!(
+                list_page(&conn, Scope::All, query, 0, 10)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn clean_page_reviews_all_matches_and_returns_only_visible_candidates() {
+        let conn = mem();
+        let one = add(&conn, "one", 3);
+        let two = add(&conn, "two", 3);
+        let kept = add(&conn, "protected", 9);
+        toggle_favorite(&conn, kept).unwrap();
+        let page = clean_page(&conn, Scope::All, "/text clean", 1).unwrap();
+        assert_eq!(page.rows.len(), 1);
+        assert!([one, two].contains(&page.rows[0].id));
+        assert_eq!(page.preview.summary.count, 2);
+        assert_eq!(page.preview.summary.protected_count, 1);
+        let result = clean_matching(&conn, Scope::All, "/text clean", &page.preview.revision)
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.0.deleted_count, 2);
+        assert_eq!(list_page(&conn, Scope::All, "", 0, 10).unwrap()[0].id, kept);
     }
 
     #[test]

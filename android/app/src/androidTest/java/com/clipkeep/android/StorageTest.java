@@ -50,6 +50,24 @@ public class StorageTest {
         store.delete(image);
         assertThrows(IOException.class, () -> store.locate(image));
     }
+    @Test public void returnToFilteredPageAfterInsert() throws Exception {
+        long target = store.save("100%_目标");
+        store.toggle(target, true);
+        for (int i = 0; i < 79; i++) store.toggle(store.save("100%_新 " + i), true);
+        store.save("100%_非收藏");
+        store.toggle(store.save("100xx"), true);
+        ClipStore.Page first = store.locate(target, "100%_", true);
+        assertEquals(0, first.offset);
+        assertEquals(target, first.rows.get(79).id);
+        store.toggle(store.save("100%_收到"), true);
+        ClipStore.Page moved = store.locate(target, "100%_", true);
+        assertEquals(80, moved.offset);
+        assertEquals(target, moved.rows.get(0).id);
+        store.toggle(target, true);
+        assertThrows(IOException.class, () -> store.locate(target, "100%_", true));
+        assertThrows(IOException.class, () -> store.locate(target, "不匹配", false));
+        assertEquals(target, store.locate(target, "目标", false).rows.get(0).id);
+    }
     @Test public void testDuplicateRowsAreRemovedAndFlagsMerged() throws Exception {
         android.database.sqlite.SQLiteDatabase db = store.getWritableDatabase();
         android.content.ContentValues first = new android.content.ContentValues();

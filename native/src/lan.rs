@@ -7,7 +7,7 @@ use crate::lan_wire::{
     self, CHUNK_BYTES, Message, allowed_ip, assemble, encrypt_chunk, encrypt_frame,
     encrypt_payload, make_ack, read_message, verify_ack,
 };
-use crate::{Core, changed};
+use crate::{Core, notify_capture};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -723,7 +723,7 @@ fn receive_one(stream: &mut TcpStream, key: &[u8; 32], app: &AppHandle) -> Resul
             let _ = app.emit("lan-state-changed", ());
         }
     }
-    changed(app);
+    notify_capture(app);
     let ack = if let Some(id) = transfer_id {
         encrypt_payload(key, b"CKA2", &id)?
     } else {
