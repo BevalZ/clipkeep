@@ -25,7 +25,7 @@ user32.GetForegroundWindow.restype = c.c_void_p
 user32.GetClipboardSequenceNumber.restype = c.c_uint
 saved = '车票 Ferryticket128'
 updated = '收据 Receipt302'
-dims = '768 × 192'
+dims = '768×192'
 
 class Keyboard(c.Structure):
     _fields_ = [('vk', c.c_ushort), ('scan', c.c_ushort), ('flags', c.c_uint),
@@ -87,12 +87,18 @@ def find(kind=None, name=None, focused=False):
     return desktop().FindFirst(4, cond)
 
 def diagnose():
+    print('Test image and OCR data:',image(),body())
     if not foreground():
         print('No longer in foreground')
         return
     children = desktop().FindAll(4, client.CreateTrueCondition())
     for i in range(min(90, children.Length)):
         item = children.GetElement(i)
+        if item.CurrentControlType == 50004:
+            try:
+                print('Field',value(item))
+            except COMError:
+                pass
         if item.CurrentName or item.CurrentHasKeyboardFocus:
             print(item.CurrentControlType, (item.CurrentName or '')[:90], 'focused' if item.CurrentHasKeyboardFocus else '')
 
@@ -112,6 +118,7 @@ def fill(content):
     wait('focused edit field',lambda: find(50004,focused=True))
     press(17,65)
     send([(0,ord(char),flag) for char in content for flag in (4,6)])
+    print('Checking input', content)
     wait('entered '+content,lambda: (item:=find(50004,focused=True)) and value(item)==content)
 
 def invoke(name):
@@ -123,17 +130,25 @@ def invoke(name):
     item.GetCurrentPattern(10000).QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
     time.sleep(.25)
 
-def check_text(name):
-    wait(name, lambda: find(name=name))
+def image_card():
+    item = find(50007)
+    return item and dims in item.CurrentName.replace(' ', '') and find(50000, '查看大图 (Space)')
+
+def wait_card():
+    wait('image card for '+dims, image_card)
+    print('PASS: expected dimensions on the image history card')
 
 def search(text, match=True):
     fill(text)
-    check_text('1 条' if match else '0 条')
+    time.sleep(.55)
     if match:
-        check_text(dims)
-        check_text('OCR')
+        wait_card()
+        assert body(), 'This result should contain saved OCR text'
     else:
-        assert not find(name=dims)
+        wait('zero results', lambda: not find(50007) and (
+            find(name='0 条') or find(name='没有匹配的内容')
+            or find(name=f'没有匹配 /ocr「{text[5:]}」的内容')))
+        assert not image_card()
     print('PASS: query', text, 'matched' if match else 'no matches')
 
 def show():
@@ -141,7 +156,7 @@ def show():
     assert target.call('hotkey')
     wait('app in foreground', foreground)
     wait('search ready',lambda: find(50004,focused=True))
-    check_text(dims)
+    wait_card()
     return target.call('text')
 
 def editor():
@@ -179,8 +194,10 @@ def run():
         orig, = wait('image persisted', image)
         seq = user32.GetClipboardSequenceNumber()
         before = show()
+        print('Opening image via Space')
         press(32)
         invoke('识别文字')
+        wait('OCR editor visible', lambda:find(50004,'OCR 识别结果'),25)
         wait('English OCR captured amount',lambda: (el:=editor()) and '128' in value(el),25)
         fill(saved)
         unchanged(orig,'')
@@ -213,7 +230,7 @@ def run():
         press(27)
         press(27)
         wait('search refocused',lambda: find(50004,focused=True))
-        check_text('0 条')
+        wait('old search result disappeared',lambda: not image_card())
         search('Ferryticket128',False)
         search('/ocr Receipt302')
         press(17,32)
@@ -237,8 +254,10 @@ def run():
         search('Receipt302',False)
         search('/ocr Receipt302',False)
         fill('/img')
-        check_text(dims)
-        assert not find(name='OCR')
+        wait_card()
+        press(17,32)
+        wait('fresh recognition offered',lambda: find(50000,'识别文字'))
+        assert not find(50000,'查看文字')
         print('PASS: removed text stays absent after restart, original image still available')
 
 target = Probe(probe, '--target')

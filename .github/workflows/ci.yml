@@ -5,7 +5,8 @@ on:
 permissions:
   contents: read
 jobs:
-  delivered-app:
+  native-ocr-check:
+    name: delivered-app
     runs-on: windows-latest
     timeout-minutes: 14
     env:
@@ -24,7 +25,7 @@ jobs:
         with:
           workspaces: native
           key: ocr-focus-016
-          save-if: 'false'
+          cache-on-failure: true
       - name: Build the native text fields for an isolated test desktop
         run: |
           python -m pip install playwright==1.65.2 comtypes
