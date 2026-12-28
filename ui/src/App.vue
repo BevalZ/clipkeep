@@ -142,8 +142,8 @@ const moveMenu = reactive({ open: false, clipId: 0, x: 0, y: 0 });
 const sendMenu = reactive({ open: false, clipId: 0, x: 0, y: 0 });
 const clipMenu = reactive({ open: false, clipId: 0, x: 0, y: 0 });
 let menuGeneration = 0;
-const windowShown = ref(false);
-const preparingSearch = ref(false);
+const windowPhase = ref<"hidden" | "preparing" | "shown">("hidden");
+const windowShown = computed(() => windowPhase.value === "shown");
 const menuClip = computed(() => clips.value.find((c) => c.id === clipMenu.clipId));
 const menuClipUrl = computed(() =>
   menuClip.value?.kind === "text" ? extractHttpUrl(menuClip.value.preview) : null,
@@ -2071,7 +2071,6 @@ function backToTop() {
 }
 
 function onHidden() {
-  preparingSearch.value = false;
   searchOrigin.value = null;
   knownTags.value = [];
   sequenceIndex.value = -1;
@@ -2102,7 +2101,7 @@ function onHidden() {
   deleteDialog.busy = false;
   page.value = "list"; // Unmount settings listeners while the window is hidden.
   scrollTop.value = 0;
-  windowShown.value = false;
+  windowPhase.value = "hidden";
   groups.value = [];
   query.value = "";
   showBackToTop.value = false;
@@ -2167,24 +2166,23 @@ function backToList() {
 }
 
 function prepareSearch() {
-  if (windowShown.value || preparingSearch.value) return;
+  if (windowPhase.value !== "hidden") return;
   ++visibilityGeneration;
-  preparingSearch.value = true;
+  windowPhase.value = "preparing";
   nextTick(() => {
-    if (preparingSearch.value) searchEl.value?.focus();
+    if (windowPhase.value === "preparing") searchEl.value?.focus();
   });
 }
 
 async function onShown(renameSafeMode = false) {
   // A normal show can already have received text in the prepared input.
   // Keep that same DOM node (including its IME composition and caret).
-  if (!preparingSearch.value || renameSafeMode) onHidden();
-  preparingSearch.value = false;
+  if (windowPhase.value !== "preparing" || renameSafeMode) onHidden();
   refreshUndo();
   const generation = visibilityGeneration;
   ++transferGeneration;
   transferBusy.value = false;
-  windowShown.value = true;
+  windowPhase.value = "shown";
   preserveExplorerRename.value = renameSafeMode;
   if (pendingFocusError) { flash(pendingFocusError); pendingFocusError = ""; }
   if (!renameSafeMode) nextTick(() => {
@@ -2192,7 +2190,10 @@ async function onShown(renameSafeMode = false) {
   });
   const ui = loadUi();
   restoreScroll = query.value ? 0 : ui.scrollTop;
-  if (query.value) resumeCard = null;
+  if (query.value) {
+    resumeCard = null;
+    resultsPending.value = true;
+  }
   selected.value = 0;
   // Restore the saved ID immediately. Fresh groups correct a deleted group below.
   restoring = true;
@@ -2203,7 +2204,7 @@ async function onShown(renameSafeMode = false) {
   if (!windowShown.value || generation !== visibilityGeneration) return;
   window.clearTimeout(searchTimer);
   try {
-    await Promise.all([reloadGroups(), reload(), refreshPause()]);
+    await Promise.all([reloadGroups(), paletteOpen.value ? undefined : reload(), refreshPause()]);
   } catch (error) {
     if (windowShown.value && generation === visibilityGeneration) flash(`读取状态失败：${error}`);
   }
@@ -2267,7 +2268,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="windowShown || preparingSearch" class="shell" :class="density" :style="{ '--row-height': rowHeight + 'px' }">
+  <div v-if="windowPhase !== 'hidden'" class="shell" :class="density" :style="{ '--row-height': rowHeight + 'px' }">
     <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" />
 
     <template v-else>

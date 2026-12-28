@@ -118,6 +118,71 @@ with sync_playwright() as p:
     out.mkdir(parents=True,exist_ok=True)
     page.screenshot(path=str(out/'focus-error-ui.png'))
     assert not errors, errors
+
+    # Native activation and the final window-shown notification can straddle
+    # the first few keystrokes. Never read history or act on it until shown.
+    event('window-hidden')
+    page.evaluate("""() => {
+        localStorage.setItem('clipkeep.ui', JSON.stringify({scrollTop: 36000}));
+        qaCalls.length=0;
+    }""")
+    event('prepare-search')
+    expect(search).to_be_focused()
+    page.keyboard.type('/img')
+    page.keyboard.press('ArrowLeft')
+    page.keyboard.press('Control+1')
+    event('clips-changed')
+    event('groups-changed')
+    assert count('list_clips')==count('list_groups')==count('paste_clip')==0
+    event('window-shown',False)
+    expect(search).to_have_value('/img')
+    expect(search).to_be_focused()
+    assert search.evaluate('el=>el.selectionStart')==3
+    expect(item).to_be_visible()
+    assert page.evaluate('qaCalls.filter(c=>c.cmd==="list_clips").map(c=>[c.args.query,c.args.offset])')==[['/img',0]]
+
+    # A slash typed during activation opens suggestions without querying
+    # partial text or letting Ctrl+number paste from the previous list.
+    event('window-hidden')
+    event('prepare-search')
+    expect(search).to_be_focused()
+    page.keyboard.type('/')
+    event('window-shown',False)
+    expect(page.get_by_role('listbox',name='搜索指令')).to_be_visible()
+    page.keyboard.press('Control+1')
+    assert count('list_clips')==1 and count('paste_clip')==0
+    page.keyboard.type('img')
+    expect(item).to_be_visible()
+    assert count('list_clips')==2
+
+    # Keep an active IME composition on the same input across activation.
+    event('window-hidden')
+    event('prepare-search')
+    expect(search).to_be_focused()
+    session=page.context.new_cdp_session(page)
+    session.send('Input.imeSetComposition',{'text':'shi','selectionStart':3,'selectionEnd':3})
+    expect(search).to_have_value('shi')
+    event('window-shown',False)
+    expect(search).to_have_value('shi')
+    session.send('Input.insertText',{'text':'拾'})
+    session.detach()
+    expect(search).to_have_value('拾')
+    page.wait_for_function('qaCalls.some(c=>c.cmd==="list_clips" && c.args.query==="拾")')
+    assert not page.evaluate('qaCalls.some(c=>c.cmd==="list_clips" && c.args.query==="shi")')
+
+    # A cancelled show drops all early text. A rename must never adopt it.
+    event('window-hidden')
+    event('prepare-search')
+    page.keyboard.type('cancelled')
+    event('window-hidden')
+    expect(search).to_have_count(0)
+    event('prepare-search')
+    expect(search).to_have_value('')
+    page.keyboard.type('discard')
+    event('window-shown',True)
+    expect(search).to_be_disabled()
+    expect(search).to_have_value('')
+
     # Window events can arrive while the initial visibility request is still in flight.
     for scenario in ('typed', 'hidden', 'rename'):
         page.goto('http://127.0.0.1:1420/?holdVisibility')
@@ -150,6 +215,8 @@ with sync_playwright() as p:
        'stale request cannot release new busy guard','Shift+Enter copy-only','Escape clears search before hide',
        'Escape closes submenu before hide','native close error visible on next show',
        'rename-safe mode disables search and leaves normal-mode autofocus intact',
+       'early search preserves text, caret and IME without reading hidden history',
+       'cancelled activation and Explorer rename discard early text',
        'late startup visibility cannot clear input, reload hidden history or exit rename mode'],'pageErrors':errors}
     (out/'focus-ipc-smoke.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(report,ensure_ascii=False))

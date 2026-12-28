@@ -267,6 +267,12 @@ def rapid_search(page):
     browser=user32.GetForegroundWindow()
     assert browser and not foreground()
     seq=user32.GetClipboardSequenceNumber()
+    def toggle():
+        # Exercise Windows default Win+V with the foreground browser or app only.
+        assert panel() or user32.GetForegroundWindow()==browser
+        keys=[(0x5b,1), (0x56,0), (0x56,2), (0x5b,3)]
+        inputs=(Input*len(keys))(*[Input(1,Keyboard(vk,0,flags,0,0),0) for vk,flags in keys])
+        return user32.SendInput(len(inputs),inputs,40)==len(inputs)
     failures=0
     # Two fresh profiles per browser. Use realistic inter-key gaps in one
     # and send whole bursts in the other. Synthetic page, no real documents.
@@ -282,7 +288,7 @@ def rapid_search(page):
         time.sleep(.2)
         assert user32.GetForegroundWindow()==browser
         start=time.perf_counter()
-        assert keys.call('hotkey')
+        assert toggle()
         while not panel():
             assert time.perf_counter()-start<4
             time.sleep(.001)
@@ -303,14 +309,14 @@ def rapid_search(page):
         print('RAPID',channel,int(gap*1000),i,delay,query,repr(actual),
               'focus',focused,'native',cls,'show',round(1000*(shown-start),2),
               'delay',round(1000*(first-shown),2))
-        if actual==query:
+        if actual==query and focused:
             wait('one matching record',lambda: find(name='1 条') and find(50007))
             if query=='/img': wait('image',image_card)
             else: wait('text row',lambda:find(50000,'查看全文 / 编辑 (Space)'))
         else:
             failures+=1
         # Toggle to dismiss even when no query reached the text box.
-        assert panel() and keys.call('hotkey')
+        assert panel() and toggle()
         wait('same browser foreground',lambda:user32.GetForegroundWindow()==browser)
         page.wait_for_function("document.hasFocus() && document.activeElement.id==='src'")
         assert page.evaluate('''() => {
@@ -319,6 +325,7 @@ def rapid_search(page):
         }''')==['左右',1,1,0]
         assert user32.GetClipboardSequenceNumber()==seq
     print('RAPID SUMMARY', channel, int(gap*1000),32-failures,'correct of 32, original caret and clipboard intact')
+    assert not failures, 'Lost early input or search focus after Win+V'
 
 
 def formats():
