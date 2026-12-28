@@ -25,9 +25,11 @@ user32.SetProcessDPIAware()
 user32.GetForegroundWindow.restype = c.c_void_p
 user32.GetClipboardSequenceNumber.restype = c.c_uint
 dims = '257×113'
-mode = os.environ.get('TEST_INPUT','keyboard')
-assert mode in ('keyboard','mouse')
-print('Offer image file:', mode=='mouse')
+channel=os.environ['TEST_BROWSER']
+file_mode=os.environ['TEST_FILE_MODE']
+assert channel in ('chromium','msedge') and file_mode in ('off','on')
+print('Browser channel:',channel)
+print('Offer image file:',file_mode=='on')
 
 class Keyboard(c.Structure):
     _fields_ = [('vk', c.c_ushort), ('scan', c.c_ushort), ('flags', c.c_uint),
@@ -373,7 +375,7 @@ def formats():
     import json
     settings=db.parent/'settings.json'
     cfg=json.loads(settings.read_text(encoding='utf-8-sig'))
-    cfg['pasteImageAsFile']=mode=='mouse'
+    cfg['pasteImageAsFile']=file_mode=='on'
     settings.write_text(json.dumps(cfg), encoding='utf-8')
     assert keys.call('clipboard',text='ClipFerry synthetic image test')
     with launch():
@@ -391,11 +393,13 @@ def formats():
         assert len(source)==1 and source[0][1:]==(marker,None)
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            browser=p.chromium.launch(headless=False,args=['--no-first-run','--disable-background-networking'])
+            browser=p.chromium.launch(channel='msedge' if channel=='msedge' else None,
+                                      headless=False,args=['--no-first-run','--disable-background-networking'])
             try:
-                print('Chromium', browser.version)
                 ctx=browser.new_context(offline=True)
                 page=ctx.new_page()
+                assert ('Edg/' in page.evaluate('navigator.userAgent'))==(channel=='msedge')
+                print('Edge' if channel=='msedge' else 'Chromium', browser.version)
                 page.set_default_timeout(8000)
                 browser_cases(page,rgba,stored,cfg['pasteImageAsFile'],source)
             finally:

@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  native-ocr-check:
+  browser-paste-check:
     name: delivered-app
     runs-on: windows-latest
     timeout-minutes: 14
@@ -34,17 +34,25 @@ jobs:
       - name: Check an offline browser receiving genuine paste events from the portable EXE
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
-          foreach ($method in @('keyboard','mouse')) {
-            $env:TEST_INPUT = $method
-            $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/portable-$method"
-            $exe = "$dir/clipkeep-0.18.1-windows-x64-portable.exe"
-            Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.1/clipkeep-0.18.1-windows-x64-portable.exe' -OutFile $exe
-            if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne 'ad3eaafe8e877dbbe285a177ce620d1932e5a4f86b54de7e353e09fde94a0f2d') { throw 'Release digest mismatch' }
-            if (!(Get-Item $exe).VersionInfo.ProductVersion.StartsWith('0.18.1')) { throw 'Unexpected portable version' }
-            New-Item -ItemType File "$dir/portable.flag"
-            New-Item -ItemType Directory "$dir/data"
-            '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
-            'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
-            python -u native/tests/release_check.py $exe native/target/debug/examples/focus_probe.exe
-            if ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
+          $name = 'clipkeep-0.18.1-windows-x64-portable.exe'
+          $download = "$env:RUNNER_TEMP/$name"
+          Invoke-WebRequest "https://github.com/BevalZ/clipkeep/releases/download/v0.18.1/$name" -OutFile $download
+          $digest = 'ad3eaafe8e877dbbe285a177ce620d1932e5a4f86b54de7e353e09fde94a0f2d'
+          if ((Get-FileHash $download -Algorithm SHA256).Hash -ne $digest) { throw 'Release digest mismatch' }
+          if (!(Get-Item $download).VersionInfo.ProductVersion.StartsWith('0.18.1')) { throw 'Unexpected portable version' }
+          foreach ($browser in @('chromium','msedge')) {
+            $env:TEST_BROWSER = $browser
+            foreach ($fileMode in @('off','on')) {
+              $env:TEST_FILE_MODE = $fileMode
+              $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/portable-$browser-$fileMode"
+              $exe = "$dir/$name"
+              Copy-Item $download $exe
+              if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $digest) { throw 'Test copy digest mismatch' }
+              New-Item -ItemType File "$dir/portable.flag"
+              New-Item -ItemType Directory "$dir/data"
+              '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
+              'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
+              python -u native/tests/release_check.py $exe native/target/debug/examples/focus_probe.exe
+              if ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
+            }
           }
