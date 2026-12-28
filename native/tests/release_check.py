@@ -253,7 +253,16 @@ def select_item(query, index, menu=None):
     if query=='/img':
         wait_card()
     else:
-        wait('text row',lambda: (item:=find(50007)) and query in (item.CurrentName or ''))
+        # The list item is named by its tooltip. WebView2 reports the highlighted
+        # query and the rest of the text as separate text descendants.
+        def text_row():
+            row=find(50007)
+            if not row:
+                return False
+            texts=row.FindAll(4,client.CreatePropertyCondition(30003,50020))
+            label=''.join(texts.GetElement(i).CurrentName or '' for i in range(texts.Length))
+            return marker.replace(' ', '') in label.replace(' ', '')
+        wait('row with complete test text', text_row)
     if not menu:
         return
     # Right click the actual result, then use a real left click while holding Ctrl.
