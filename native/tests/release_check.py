@@ -260,6 +260,47 @@ def attempt(mode, index, text, before):
     print('PASS: paste to original caret',index,mode)
     return True
 
+def assistive_check(orig):
+    """Only the final remove action uses the UI Automation invoke pattern.
+    Confirm successful paste or the explicit safe refusal + manual recovery path.
+    Keyboard and mouse acceptance tests above this layer always require direct paste.
+    """
+    for index in (0,1):
+        before=show(index)
+        fill('/img')
+        wait_card()
+        press(17,32)
+        activate('识别文字')
+        wait('editor',editor,25)
+        text='Paste check UIA '+str(index)+' 车票'
+        fill(text)
+        activate('加入搜索')
+        wait('save complete',lambda: body()==[(orig[0],text)] and editor() and find(name='已加入搜索'))
+        unchanged(orig,text)
+        seq=user32.GetClipboardSequenceNumber()
+        button=wait('enabled remove',lambda: (b:=find(50000,'移出搜索')) and b.CurrentIsEnabled and b)
+        print('UI Automation invoke removal, field',index)
+        button.GetCurrentPattern(10000).QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
+        wait('confirmed removal and focus',lambda: find(name='已移出搜索') and not body() and (el:=editor()) and value(el)==text)
+        assert user32.GetClipboardSequenceNumber()==seq and target.call('text')==before
+        time.sleep(.25)
+        if attempt('keyboard',index,text,before):
+            print('UIA: direct paste to original caret after invoking remove',index)
+        else:
+            # The refusal checks in attempt() must first confirm all values.
+            target.call('focus',index=index)
+            wait('explicit focus',lambda: target.call('status')=={'foreground':True,'field':index})
+            time.sleep(.55)
+            assert target.call('status')=={'foreground':True,'field':index}
+            cmd=[(17,0),(86,0),(86,2),(17,2)]
+            inputs=(Input*4)(*[Input(1,Keyboard(key,0,flag,0,0),0) for key,flag in cmd])
+            assert user32.SendInput(4,inputs,40)==4
+            after=wait_text(target,index,'左'+text+'右')
+            assert after[1-index]==before[1-index]
+            print('UIA: safe refusal, recovered with manual Ctrl+V at intended caret',index)
+        time.sleep(.65)
+        unchanged(orig,'')
+
 def run():
     keys.call('clipboard',text='ClipFerry QA')
     with launch():
@@ -376,6 +417,9 @@ def run():
         print('PASS: the original PNG bytes are unchanged')
         print('RESULTS',results)
         assert all(ok for _,_,ok in results)
+        if mode=='keyboard':
+            assistive_check(orig)
+            assert hashlib.sha256(png.read_bytes()).digest()==png_digest
 
 target = Probe(probe, '--target')
 keys = Probe(probe)
