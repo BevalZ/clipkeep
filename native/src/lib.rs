@@ -46,7 +46,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
@@ -56,7 +56,6 @@ const AUTOSTART_ARG: &str = "--minimized";
 const AUTOSTART_TASK: &str = "\\clipkeep-clipboard";
 #[cfg(windows)]
 const AUTOSTART_MARKER: &str = "autostart.pending";
-const BUNDLE_VERSION: u32 = 1;
 const MAX_IMPORT_FILE: u64 = 2 * 1024 * 1024 * 1024;
 /// Window won't auto-hide on blur until this epoch-ms (briefly after show or while dragging).
 static SUPPRESS_HIDE_UNTIL: AtomicI64 = AtomicI64::new(0);
@@ -1743,7 +1742,7 @@ fn cancel_update() {
     update::cancel();
 }
 
-/// The installer closes clipkeep itself; exiting right away just makes that immediate.
+/// The installer closes ClipFerry itself; exiting right away just makes that immediate.
 #[tauri::command]
 async fn install_update(app: AppHandle) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(update::install)
@@ -2218,7 +2217,7 @@ async fn export_data(app: AppHandle) -> CmdResult<Option<String>> {
     let mut count = 0usize;
     atomic_file::save_stream(&path, |file| {
         let mut w = BufWriter::new(file);
-        let header = serde_json::json!({ "app": "clipkeep", "version": BUNDLE_VERSION, "exportedAt": db::now_ms() });
+        let header = serde_json::json!({ "app": backup::APP_ID, "version": backup::VERSION, "exportedAt": db::now_ms() });
         write!(w, "{}", header.to_string().trim_end_matches('}'))?;
         write!(w, ",\"groups\":")?;
         serde_json::to_writer(&mut w, &groups).map_err(io::Error::other)?;
@@ -3134,6 +3133,10 @@ fn portable_flag_separates_history_and_pairings() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let autostart = tauri_plugin_autostart::Builder::new().arg(AUTOSTART_ARG);
+    // Read and migrate the existing Run value even when the EXE displays the new brand.
+    #[cfg(windows)]
+    let autostart = autostart.app_name("clipkeep");
     let builder = tauri::Builder::default();
     #[cfg(not(windows))]
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
@@ -3144,10 +3147,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app)
         }))
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            Some(vec![AUTOSTART_ARG]),
-        ))
+        .plugin(autostart.build())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let handle = app.handle().clone();

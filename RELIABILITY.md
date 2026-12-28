@@ -24,6 +24,10 @@
 
 后续性能优化中已完成 Android 15 独立模拟器的 20 项存储回归，包含新增 URI 复用检查：软件模拟启动超时的问题通过延长系统启动超时、关闭模拟器蓝牙并预编译测试代码绕过。最新验证结果见 [性能优化与基准](PERFORMANCE.md)。Android 的 `PreviewLifecycleTest` 曾出现超时，单独跟踪运行环境与复测结果。
 
+## 名称与升级兼容性
+
+保持数据库位置、备份头、Android 应用身份和传输标识。品牌检查与运行方法见 [名称与兼容说明](BRANDING.md)。[Windows 安装升级测试](https://github.com/BevalZ/clipkeep/actions/runs/52325389187/job/161830432811)在独立桌面从公开 v0.18.2 覆盖到候选版，检查安装身份和历史连续性。该测试未发布新版本。
+
 ## Windows 桌面验收
 
 Windows 原生剪贴板和 WebView2 已有手工和独立 QA 分支验收。[v0.18.1 公开版测试](https://github.com/BevalZ/clipkeep/actions/runs/52298519163)和 [v0.18.2 复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)覆盖焦点恢复、输入与粘贴。拾贴在发送 Ctrl+V 前检查剪贴板是否变化，不能控制接收程序实际读取的时机。中文输入法组词和资源管理器重命名分别使用浏览器模拟与原生模拟窗口，待补实机覆盖。[脚本与步骤](native/tests/README.md)独立于主分支常规 CI。见 [验收记录](HANDOFF.md)。

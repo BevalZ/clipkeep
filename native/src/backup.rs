@@ -12,6 +12,10 @@ use std::{
     path::Path,
 };
 
+// Stable on-disk identity shared by the importer and exporter, independent of branding.
+pub const APP_ID: &str = "clipkeep";
+pub const VERSION: u32 = 1;
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BundleGroup {
@@ -74,7 +78,7 @@ struct BundleVisitor<F>(F);
 impl<'de, F: FnMut(BundleClip) -> Result<(), String>> Visitor<'de> for BundleVisitor<F> {
     type Value = Vec<BundleGroup>;
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("clipkeep backup")
+        f.write_str("拾贴 ClipFerry 备份对象")
     }
     fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<Self::Value, A::Error> {
         let (mut app, mut version, mut groups, mut clips) = (None, None, None, false);
@@ -95,7 +99,7 @@ impl<'de, F: FnMut(BundleClip) -> Result<(), String>> Visitor<'de> for BundleVis
                 }
             }
         }
-        if app.as_deref() != Some("clipkeep") || version != Some(1) || !clips {
+        if app.as_deref() != Some(APP_ID) || version != Some(VERSION) || !clips {
             return Err(de::Error::custom("备份标识或版本无效"));
         }
         groups.ok_or_else(|| de::Error::missing_field("groups"))
@@ -208,6 +212,7 @@ mod tests {
         assert!(read(valid.as_bytes(), |_| Ok(())).is_ok());
         for bad in [
             format!("{valid}x"),
+            valid.replace("clipkeep", "ClipFerry"),
             valid.replace("\"version\":1", "\"version\":2"),
             valid.replace("\"groups\":[]", "\"groups\":[],\"groups\":[]"),
         ] {

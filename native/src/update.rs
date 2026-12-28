@@ -185,7 +185,7 @@ pub fn newer(remote: &str, local: &str) -> bool {
 /// Security.framework on macOS).
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent(concat!("clipkeep/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("ClipFerry/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))
@@ -496,7 +496,7 @@ async fn fetch(app: &AppHandle, release: &Release) -> Result<(PathBuf, tempfile:
     Ok((path, directory))
 }
 
-/// Starts the verified installer in passive mode; it closes clipkeep, upgrades in place and
+/// Starts the verified installer in passive mode; it closes ClipFerry, upgrades in place and
 /// restarts it. The caller then exits.
 #[cfg(windows)]
 pub fn install() -> Result<(), String> {
@@ -534,7 +534,7 @@ pub fn install() -> Result<(), String> {
     if format!("{:x}", hasher.finalize()) != expected {
         return Err(format!("v{version} 安装包校验失败，请重新下载"));
     }
-    // /P: progress bar only, closes the running app itself. /R: start clipkeep when done.
+    // /P: progress bar only, closes the running app itself. /R: start ClipFerry when done.
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     Command::new(&path)
         .args(["/P", "/R"])
@@ -657,6 +657,7 @@ mod tests {
     #[test]
     fn release_matches_only_the_fork_installer_and_digest() {
         let name = super::installer_file_name("0.4.3");
+        assert_eq!(name, "clipkeep-0.4.3-windows-x64-setup.exe");
         let url = format!("https://github.com/BevalZ/clipkeep/releases/download/v0.4.3/{name}");
         let mut metadata = serde_json::json!({
             "tag_name": "v0.4.3", "draft": false, "prerelease": false,

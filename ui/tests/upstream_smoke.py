@@ -61,11 +61,19 @@ with sync_playwright() as p:
 
     page.get_by_role('button', name='设置', exact=True).click()
     credits = page.locator('.row').filter(has_text='特别感谢')
-    expect(credits).to_contain_text('Fomovet/clipkeep')
+    expect(page.locator('.update-row .name')).to_contain_text('拾贴 ClipFerry v0.4.2')
+    expect(credits).to_contain_text('桌面端主体和界面源自 Fomovet/clipkeep')
+    expect(credits).to_contain_text('Android 客户端、跨设备互传、图片文字纠错与搜索')
     expect(credits).to_contain_text('Linux.do 社区')
+    for width in (340, 400):
+        page.set_viewport_size({'width': width, 'height': 600})
+        assert page.locator('.update-row').locator('..').evaluate(
+            "card => [...card.querySelectorAll('.name,.desc,.label')].every(el=>el.scrollWidth<=el.clientWidth+1)")
     assert not page.evaluate('qa.calls.some(c=>c.cmd==="open_external_url")')
-    credits.get_by_role('button', name='Linux.do', exact=True).click()
-    assert page.evaluate('qa.calls.filter(c=>c.cmd==="open_external_url").map(c=>c.args.url)') == ['https://linux.do/']
+    for link in ['Fomovet/clipkeep', 'BevalZ 维护的拾贴', 'Linux.do']:
+        credits.get_by_role('button', name=link, exact=True).click()
+    assert page.evaluate('qa.calls.filter(c=>c.cmd==="open_external_url").map(c=>c.args.url)') == [
+        'https://github.com/Fomovet/clipkeep', 'https://github.com/BevalZ/clipkeep', 'https://linux.do/']
     page.get_by_role('button', name='检查更新', exact=True).click()
     page.get_by_role('button', name='下载安装包', exact=True).click()
     expect(page.get_by_role('progressbar', name='下载进度')).to_have_attribute('aria-valuenow', '50')

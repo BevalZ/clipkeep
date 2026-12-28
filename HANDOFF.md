@@ -2,6 +2,15 @@
 
 更新于 2026-12-28（UTC）。Windows x64 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
 
+## N1 名称与二开来源
+
+Windows 开发版使用 v0.19.0，目前未发布。对外名称为「拾贴 ClipFerry」。[README](README.md) 和设置页说明桌面主体与 UI 源自 Fomovet/clipkeep，区分上游后续移植与本分支新增的 Android、互传、图片文字和历史功能。逐项保留原因见 [BRANDING.md](BRANDING.md)。
+
+- **升级**　程序属性中的产品名和说明使用新名称，NSIS 继续沿用旧安装身份。Windows 自启动插件明确使用旧 Run 值，安装程序保留原目录和卸载键。发布包文件名继续匹配旧更新器。
+- **兼容性**　数据目录、数据库 schema、备份标识和格式、Android 包名、图片 URI、局域网协议未改。导入导出共用备份标识与版本常量。
+- **验收**　Linux x64 上运行 `python3 scripts/check_brand.py`、`python3 scripts/release.py version --windows-only`、Rust 格式和严格 Clippy（含 Windows GNU 目标）、94 项核心与 132 项桌面测试。覆盖旧库升级、便携历史和配对隔离、旧备份与 OCR 元数据往返、Android 兼容向量。前端类型检查、构建和五组浏览器回归通过，验证新旧项目链接、致谢和最小窗口宽度。
+- **Windows 实测**　[独立 QA 分支](https://github.com/BevalZ/clipkeep/actions/runs/52325389187/job/161830432811)使用公开 v0.18.2 安装包，再原位安装 N1 候选包。核对了旧卸载键、唯一的已安装应用条目、安装后与便携程序的文件属性、自动重启、旧记录和新采集。此后把原有备份头标识提取为常量并补充断言，仍需在最终待发布提交上重新验收。
+
 ## C0 发布复核
 
 2026-12-28 在 Linux x64 复核时，[v0.18.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.1) 已于 11:58:54 UTC 发布，[v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 于 14:59:42 UTC 发布。两版均为正式版，发布正文与各自标签内的发行说明一致。远端标签与主分支历史一致。v0.18.1 安装版和便携版的 SHA-256 分别为 `2dfc8e948536298cd9501d8743197298067c857bd413987093994b56bcbf1a22` 和 `ad3eaafe8e877dbbe285a177ce620d1932e5a4f86b54de7e353e09fde94a0f2d`。两版均从公开 URL 和 GitHub CLI 各下载三份文件，逐字节比对、严格校验和 Actions 构建比对都通过。未创建标签或触发发布。

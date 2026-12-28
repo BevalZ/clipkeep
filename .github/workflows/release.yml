@@ -93,8 +93,8 @@ jobs:
           cargo test --locked --target x86_64-pc-windows-msvc
           cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings
       - name: Package desktop
-        working-directory: native
-        run: node ../ui/node_modules/@tauri-apps/cli/tauri.js build --target x86_64-pc-windows-msvc -- --locked
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -Target x86_64-pc-windows-msvc
       - name: Collect desktop installers
         run: python3 scripts/release.py collect --target x86_64-pc-windows-msvc --platform windows-x64 --windows-only
       - uses: actions/upload-artifact@v4

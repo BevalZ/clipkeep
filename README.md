@@ -10,7 +10,7 @@
   <a href="https://github.com/BevalZ/clipkeep/issues">反馈问题</a>
 </p>
 
-> **二次开发说明**　拾贴由 [BevalZ](https://github.com/BevalZ) 基于 [Fomovet/clipkeep](https://github.com/Fomovet/clipkeep) 二次开发，沿用 [MIT 许可证](LICENSE)。本项目新增原生 Android 客户端和跨设备加密互传，并优化存储、内存占用和数据恢复。[上游对比](UPSTREAM_COMPARISON.md) · [移植记录](UPSTREAM_INTEGRATION.md)
+**拾贴 ClipFerry 是 [BevalZ](https://github.com/BevalZ) 维护的二次开发版本。** Windows 桌面程序的主体、历史面板和设置界面的基础设计与实现来自 [Fomovet/clipkeep](https://github.com/Fomovet/clipkeep)。感谢原作者和上游贡献者，项目保留原版权声明并沿用 [MIT 许可证](LICENSE)。
 
 <p align="center">
   <img src="assets/screenshots/clipferry-main.png" width="50%" alt="Windows 历史面板中的置顶便签、图片缩略图、色值和链接">
@@ -18,7 +18,20 @@
   <img src="assets/screenshots/clipferry-android.png" width="37.5%" alt="Android 历史列表中的置顶、收藏、搜索和粘贴保存入口">
 </p>
 
-截图展示当前源码中的界面。桌面端在浏览器中使用模拟数据，手机端在 Android 15 模拟器中使用示例记录。从 v0.6.3 起，clipkeep 更名为拾贴 ClipFerry。
+桌面截图使用浏览器模拟数据，手机截图来自 Android 15 模拟器。示例记录仅用于演示。
+
+## 拾贴在原作基础上增加了什么
+
+| 使用场景 | 拾贴增加的能力 |
+| --- | --- |
+| 在手机和电脑间传资料 | 新增原生 Android 客户端、设备配对、局域网加密传送和大文件分块传输。可分别决定是否接收以及是否写入系统剪贴板。 |
+| 从截图中找回一串文字 | Windows 本机识别图片文字，对照原图纠错，主动点「加入搜索」后可按关键词或 `/ocr` 找回原图。 |
+| 回看大量历史 | 深层筛选分页、按记录定位上下文、再回到匹配结果。删除可撤销，清理前可预览范围。 |
+| 防止粘错内容 | 粘贴前再次检查剪贴板是否被其他程序改写。若发生变化就取消按键，并保留「粘贴并删除」的原记录。 |
+
+上游后续的窗口焦点、截图兼容、更新安装和 WebView2 故障恢复等改进，也已在拾贴中移植和适配。[移植记录](UPSTREAM_INTEGRATION.md) · [早期版本对比](UPSTREAM_COMPARISON.md)
+
+本分支自 v0.6.3 起使用「拾贴 ClipFerry」。为让旧版继续识别更新并找到原有数据，仓库地址、下载文件名和部分内部标识保留 `clipkeep`。[名称与兼容说明](BRANDING.md)
 
 ## 开始使用
 
@@ -265,7 +278,7 @@ cd native
 node ../ui/node_modules/@tauri-apps/cli/tauri.js dev
 ```
 
-退出开发模式后，在 `native` 目录执行 `node ../ui/node_modules/@tauri-apps/cli/tauri.js build -- --locked` 构建发布包。仅检查前端时，在仓库根目录运行 `npm --prefix ui run build`。
+退出开发模式后，在仓库根目录使用 PowerShell 7 运行 `./scripts/package-windows.ps1 -Target x86_64-pc-windows-msvc` 构建 Windows 安装包和便携程序。脚本分别处理程序显示名称与安装器升级标识。仅检查前端时，在仓库根目录运行 `npm --prefix ui run build`。
 
 ### Android
 
