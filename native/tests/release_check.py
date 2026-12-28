@@ -1,4 +1,4 @@
-"""Test the Windows candidate with Windows UI Automation in a clean CI desktop."""
+"""Test the v0.18.1 public Windows portable app with Windows UI Automation in a clean CI desktop."""
 import os
 from pathlib import Path
 from contextlib import closing, contextmanager

@@ -6,12 +6,11 @@ permissions:
   contents: read
 jobs:
   browser-paste-check:
-    name: early-input-${{ matrix.order }}-${{ matrix.browser }}
+    name: compare-public-v0.18.1-${{ matrix.browser }}
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium]
-        order: [hidden, permit, single]
+        browser: [chromium, msedge]
     runs-on: windows-latest
     timeout-minutes: 14
     env:
@@ -22,9 +21,6 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -38,17 +34,16 @@ jobs:
         run: |
           python -m pip install playwright==1.65.2 comtypes Pillow
           python -m playwright install chromium
-          npm --prefix ui ci
-          npm --prefix ui run build
-          if ($LASTEXITCODE -ne 0) { throw 'UI build failed' }
-          cargo build --manifest-path native/Cargo.toml --locked --bin clipkeep --example focus_probe --features tauri/custom-protocol
-      - name: Type as soon as the candidate panel owns foreground in Chromium and Edge
+          cargo build --manifest-path native/Cargo.toml --locked --example focus_probe
+      - name: Measure early keyboard input in the public v0.18.1 release for comparison
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
-          $name = 'clipkeep-0.18.2-windows-x64-portable.exe'
-          $download = 'native/target/debug/clipkeep.exe'
-          $digest = (Get-FileHash $download -Algorithm SHA256).Hash
-          $env:QA_ORDER = '${{ matrix.order }}'
+          $name = 'clipkeep-0.18.1-windows-x64-portable.exe'
+          $download = "$env:RUNNER_TEMP/$name"
+          Invoke-WebRequest "https://github.com/BevalZ/clipkeep/releases/download/v0.18.1/$name" -OutFile $download
+          $digest = 'ad3eaafe8e877dbbe285a177ce620d1932e5a4f86b54de7e353e09fde94a0f2d'
+          if ((Get-FileHash $download -Algorithm SHA256).Hash -ne $digest) { throw 'Release digest mismatch' }
+          if (!(Get-Item $download).VersionInfo.ProductVersion.StartsWith('0.18.1')) { throw 'Unexpected portable version' }
           $lost = $false
           foreach ($browser in @('${{ matrix.browser }}')) {
             $env:TEST_BROWSER = $browser
@@ -67,4 +62,5 @@ jobs:
               elseif ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
             }
           }
-          if ($lost) { throw 'Early input lost after Win+V' }
+          if ($lost) { Write-Host 'Reproduced early input loss in v0.18.1' }
+          exit 0

@@ -2821,10 +2821,6 @@ fn show_main(app: &AppHandle) {
             return;
         }
         let _ = w.unminimize();
-        let order = std::env::var("QA_ORDER").unwrap_or_default();
-        if order == "hidden" && let Ok(hwnd) = w.hwnd() {
-            win::force_foreground(hwnd.0 as _);
-        }
         if let Err(e) = w.show() {
             focus::cancel();
             let _ = w.emit("window-hidden", ());

@@ -537,29 +537,11 @@ pub fn force_foreground(hwnd: HWND) {
             && fg_thread != 0
             && fg_thread != me
             && AttachThreadInput(me, fg_thread, 1) != 0;
-        let order = std::env::var("QA_ORDER").unwrap_or_default();
-        if order == "permit" && attached {
-            use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
-            let result = AllowSetForegroundWindow(std::process::id());
-            AttachThreadInput(me, fg_thread, 0);
-            let success = SetForegroundWindow(hwnd);
-            log_diagnostic(&format!("permission {result}, activation {success}"));
-            if success != 0 || GetForegroundWindow() == hwnd {
-                return;
-            }
-            if AttachThreadInput(me, fg_thread, 1) == 0 { return; }
-        }
-        if order == "single" {
-            SetForegroundWindow(hwnd);
-        } else {
-            BringWindowToTop(hwnd);
-            SetForegroundWindow(hwnd);
-        }
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
         if attached {
             AttachThreadInput(me, fg_thread, 0);
         }
-        log_diagnostic(&format!("activated {}, visible {}",GetForegroundWindow()==hwnd,IsWindowVisible(hwnd)));
-
     }
 }
 
