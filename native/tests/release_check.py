@@ -27,7 +27,7 @@ user32.GetClipboardSequenceNumber.restype = c.c_uint
 dims = '257×113'
 mode = os.environ.get('TEST_INPUT','keyboard')
 assert mode in ('keyboard','mouse')
-print('Preview navigation mode:',mode)
+print('Offer image file:', mode=='mouse')
 
 class Keyboard(c.Structure):
     _fields_ = [('vk', c.c_ushort), ('scan', c.c_ushort), ('flags', c.c_uint),
@@ -176,10 +176,13 @@ def check_clipboard(expected):
         user32.CloseClipboard()
 
 
-def select_item(query, menu=None):
+def select_item(query, menu=None, *, after_cancel):
     time.sleep(.3)
     assert keys.call('hotkey')
     wait('application foreground', foreground)
+    if after_cancel:
+        wait('guard warning',lambda:find(name='剪贴板已变化，已取消自动粘贴，请重新选择'))
+        print('PASS: guard warning on reopen')
     wait('search field', search_box)
     fill(query)
     wait('one match', lambda: find(name='1 条') and find(50007))
@@ -221,6 +224,9 @@ def browser_cases(page, rgba, stored, with_file):
     <input id="field" value="左右"><div id="drop" contenteditable="true">本地粘贴区</div>
     <input id="other" value="未修改">""")
     page.evaluate("""() => {
+        document.addEventListener('keydown', e=>{
+            if (e.ctrlKey && e.code==='KeyV') window.pasteKeys++;
+        },true);
         document.addEventListener('paste', e=>{
             const f=e.clipboardData.files[0];
             const record={to:e.target.id,trusted:e.isTrusted,types:[...e.clipboardData.types],
@@ -244,6 +250,7 @@ def browser_cases(page, rgba, stored, with_file):
             page.bring_to_front()
             page.evaluate("""dst=>{
                 window.events=[];
+                window.pasteKeys=0;
                 const field=document.getElementById('field');
                 field.value='左右';
                 document.getElementById(dst).focus();
@@ -253,7 +260,7 @@ def browser_cases(page, rgba, stored, with_file):
             window=user32.GetForegroundWindow()
             assert window and not foreground()
             select_item('/img' if kind=='image' else 'CheckClipFerry172',
-                        '粘贴为 TXT 文件' if kind=='TXT' else None)
+                        '粘贴为 TXT 文件' if kind=='TXT' else None, after_cancel=not replace)
             assert foreground()
             seq=user32.GetClipboardSequenceNumber()
             assert keys.call('modifier',down=True)
@@ -269,6 +276,14 @@ def browser_cases(page, rgba, stored, with_file):
                     assert time.monotonic()-started<2, 'browser was not restored'
                     time.sleep(.005)
                 assert user32.GetAsyncKeyState(17)&0x8000
+                if kind=='image':
+                    assert user32.IsClipboardFormatAvailable(user32.RegisterClipboardFormatW('PNG'))
+                    assert user32.IsClipboardFormatAvailable(17)
+                    assert bool(user32.IsClipboardFormatAvailable(15))==with_file
+                elif kind=='TXT':
+                    assert user32.IsClipboardFormatAvailable(15)
+                else:
+                    assert user32.IsClipboardFormatAvailable(13)
                 seq=user32.GetClipboardSequenceNumber()
                 if replace:
                     assert keys.call('clipboard',text='Replacement'+kind)
@@ -282,8 +297,13 @@ def browser_cases(page, rgba, stored, with_file):
             assert page.evaluate('document.hasFocus() && document.activeElement.id')==dst
             assert page.locator('#other').input_value()=='未修改'
             assert user32.GetClipboardSequenceNumber()==held
+            observed=page.evaluate('[window.pasteKeys,events.length]')
+            print('Browser keys and events',kind,with_file,replace,observed)
+            assert observed==([0,0] if replace else [1,1])
+            assert page.locator('#drop').text_content()=='本地粘贴区'
             if replace:
-                assert page.evaluate('events.length')==0
+                if dst=='field':
+                    assert page.locator('#field').evaluate('e=>[e.selectionStart,e.selectionEnd]')==[1,1]
                 assert page.locator('#field').input_value()=='左右'
                 check_clipboard('Replacement'+kind)
                 print('PASS: browser received no paste and replacement preserved',kind,with_file)
@@ -293,11 +313,11 @@ def browser_cases(page, rgba, stored, with_file):
             record,=info
             assert record['trusted'] and record['to']==dst
             if kind=='text':
-                assert record['text']==marker
+                assert record['text']==marker and record['count']==0 and 'text/plain' in record['types']
                 assert page.locator('#field').input_value()=='左'+marker+'右'
                 print('PASS: browser input received exact text at the original caret')
             else:
-                assert record['count']==1 and page.locator('#field').input_value()=='左右'
+                assert 'Files' in record['types'] and record['count']==1 and page.locator('#field').input_value()=='左右'
                 page.wait_for_function('Boolean(events[0].payload)',timeout=5000)
                 data=base64.b64decode(page.evaluate('events[0].payload'),validate=True)
                 if kind=='TXT':
@@ -308,11 +328,12 @@ def browser_cases(page, rgba, stored, with_file):
                     assert img.size==(257,113)
                     actual=img.tobytes()
                     print('Browser image byte identity',data==stored,'RGBA identity',actual==rgba)
-                    assert actual==rgba
+                    assert record['mime']=='image/png' and actual==rgba
                     if with_file:
                         assert record['name']==fixture.name and data==stored
                     print('PASS: browser paste received the original pixels, file mode',with_file)
     assert not page.evaluate('performance.getEntriesByType("resource").length')
+    print('PASS: no external page resources')
 
 
 def formats():
@@ -327,13 +348,8 @@ def formats():
         rgba=bytes(byte for y in range(113) for x in range(257)
                    for byte in (x%256,(y*7)%256,(x*3+y*5)%256,(x+y)%256))
         Image.frombytes('RGBA',(257,113),rgba).save(fixture)
-        subprocess.run(['powershell.exe','-NoProfile','-STA','-Command',r"""
-            $ErrorActionPreference='Stop'
-            Add-Type -AssemblyName System.Windows.Forms
-            $paths=[System.Collections.Specialized.StringCollection]::new()
-            [void]$paths.Add($env:QA_PNG)
-            [Windows.Forms.Clipboard]::SetFileDropList($paths)
-        """],env={**os.environ,'QA_PNG':str(fixture)},check=True,creationflags=subprocess.CREATE_NO_WINDOW)
+        assert keys.call('png-file',path=str(fixture))
+        assert user32.IsClipboardFormatAvailable(15)
         orig,=wait('original captured',image)
         png,=(db.parent/'images').rglob(orig[2])
         stored=png.read_bytes()

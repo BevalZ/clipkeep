@@ -281,6 +281,23 @@ mod windows_probe {
                 }
                 Ok(json!(true))
             }
+            "png-file" => {
+                if state.clipboard.is_none() { return Err("snapshot clipboard first".into()); }
+                let path = value["path"].as_str().ok_or("missing PNG path")?;
+                if !std::path::Path::new(path).is_file() || path.contains('\0') {
+                    return Err("invalid fixture file".into());
+                }
+                // CF_HDROP: DROPFILES followed by a double-NUL-terminated UTF-16 list.
+                // Keep the owner alive while the application reads the file.
+                let mut data = vec![0u8; 20];
+                data[0] = 20;
+                data[16] = 1;
+                data.extend(wide(path).into_iter().chain([0]).flat_map(u16::to_le_bytes));
+                let _clipboard = ClipboardOpen::new(window)?;
+                if unsafe { EmptyClipboard() } == 0 { return Err("cannot clear clipboard".into()); }
+                set_clipboard_format(15, &data)?;
+                Ok(json!(true))
+            }
             "image" => {
                 if state.clipboard.is_none() { return Err("snapshot clipboard first".into()); }
                 let side = 4096u32;
