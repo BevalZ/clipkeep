@@ -47,7 +47,7 @@ def run(probe_path, out):
                 shown = page.evaluate("qaShows")
                 assert fixture.call("hotkey")
                 page.wait_for_function("n=>qaShows>n", arg=shown, timeout=4000)
-                expect(page.get_by_placeholder("搜索文本…")).to_be_focused()
+                expect(page.locator(".search input")).to_be_focused()
 
             def restored(index):
                 deadline = time.monotonic() + 2
@@ -63,7 +63,7 @@ def run(probe_path, out):
                     show(index)
                     hidden = page.evaluate("qaHides")
                     if method in ("mouse", "enter", "ctrl-number", "copy-only"):
-                        page.get_by_placeholder("搜索文本…").fill(marker)
+                        page.locator(".search input").fill(marker)
                         expect(page.get_by_text(marker, exact=True)).to_be_visible()
                         if method == "mouse":
                             page.get_by_text(marker, exact=True).click()
@@ -95,7 +95,7 @@ def run(probe_path, out):
             # Repeated clicks in a pinned panel must follow the latest native child
             # control even when the foreground top-level window does not change.
             show(0)
-            page.get_by_placeholder("搜索文本…").fill(marker)
+            page.locator(".search input").fill(marker)
             expect(page.get_by_text(marker, exact=True)).to_be_visible()
             assert page.evaluate('async () => (await import("/src/api.ts")).api.toggleKeepOnBlur()')
             try:
@@ -129,7 +129,7 @@ def run(probe_path, out):
             show(0)
             hidden = page.evaluate("qaHides")
             started = time.monotonic()
-            page.locator('.item').filter(has=page.locator('.image-summary')).first.click()
+            page.locator(f'.item[data-id="{image_id}"]').click()
             page.wait_for_function("n=>qaHides>n", arg=hidden, timeout=15000)
             restored(0)
             image_ms = round((time.monotonic() - started) * 1000)
@@ -147,7 +147,7 @@ def run(probe_path, out):
             show(1)
             old_result = page.evaluate("qaOldImage")
             assert old_result == "操作已取消", old_result
-            expect(page.get_by_placeholder("搜索文本…")).to_be_focused()
+            expect(page.locator(".search input")).to_be_focused()
             page.keyboard.press("Escape")
             restored(1)
             assert fixture.call("text") == ["左右", "左右"]
@@ -159,7 +159,7 @@ def run(probe_path, out):
             shown = page.evaluate("qaShows")
             assert rename_fixture.call("hotkey")
             page.wait_for_function("n=>qaShows>n", arg=shown, timeout=4000)
-            expect(page.get_by_placeholder("重命名时请用鼠标选择记录")).to_be_disabled()
+            expect(page.locator(".search input")).to_be_disabled()
             assert page.evaluate("qaModes.at(-1)") is True
             assert rename_fixture.call("status") == {"foreground": True, "field": 0}
             hidden = page.evaluate("qaHides")
@@ -173,7 +173,7 @@ def run(probe_path, out):
             shown = page.evaluate("qaShows")
             assert rename_fixture.call("hotkey")
             page.wait_for_function("n=>qaShows>n", arg=shown, timeout=4000)
-            expect(page.get_by_placeholder("重命名时请用鼠标选择记录")).to_be_disabled()
+            expect(page.locator(".search input")).to_be_disabled()
             hidden = page.evaluate("qaHides")
             assert rename_fixture.call("hotkey")
             page.wait_for_function("n=>qaHides>n", arg=hidden, timeout=4000)

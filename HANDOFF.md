@@ -1,6 +1,13 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-28（UTC）。Windows x64 本轮版本为 [v0.18.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.0)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-28（UTC）。Windows x64 本轮版本为 [v0.18.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.1)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+
+## v0.18.1 · Windows 粘贴前核对剪贴板
+
+- **上次中断点**　v0.18.0 的三个推荐项已经发布。后续独立 QA 分支的[首次测试](https://github.com/BevalZ/clipkeep/actions/runs/52278187064)在准备图片时中断。用[公开便携版复测](https://github.com/BevalZ/clipkeep/actions/runs/52281285495)确认等待松开 Ctrl 期间发生另一次复制时，原输入框收到的是后来复制的内容。普通文字和 OCR 修改稿均可复现。
+- **实现**　[Windows 写入](native/src/clipboard/paste.rs)在一次打开剪贴板期间提供所有格式，图片使用同一份数据生成 PNG、DIBV5 和可选的文件。实测[关闭剪贴板时系统可能增加序号](https://github.com/BevalZ/clipkeep/actions/runs/52281429662)。关闭后核对所属窗口与序号，[返回原输入框](native/src/lib.rs)后在发送 Ctrl+V 前再次核对。发生变化时取消按键和后续删除，保留外部复制。这个检查不控制其他应用收到按键后的读取时机。
+- **复测**　[Windows 实测](https://github.com/BevalZ/clipkeep/actions/runs/52282978601)验证 10 次剪贴板改写均取消、7 次对照及重试均发送。另通过 44 次原生输入框和 60 次浏览器粘贴。[原生回归说明](native/tests/README.md)和[测试脚本](native/tests/paste_guard_regression.py)覆盖输入框、实际按键、模板光标、OCR、文件内容和重试。面板隐藏后收到的错误在下次打开时提示。未保存的 OCR 修改仍按原规则随面板隐藏而丢弃。
+- **范围**　只改 Windows 桌面端。无新增依赖、数据库迁移、备份或局域网协议变更。Android 沿用 v0.15.0。
 
 ## 已完成的三个推荐项
 
@@ -25,15 +32,15 @@
 
 ## 续接
 
-三个推荐项均已交付。本次发布后仅更新了主分支的文档，验收脚本在独立 QA 分支。复核时按标签对应的提交查看工作流，不要重复发布或移动已有标签。
+已完成此前的推荐项和后续剪贴板改写回归。复核时按标签对应的提交查看工作流，不要重复发布或移动已有标签。
 
 ```sh
 git status --short --branch
-git ls-remote origin refs/heads/main refs/tags/v0.18.0
-gh run list --branch main --commit "$(git rev-parse 'v0.18.0^{commit}')"
-gh release view v0.18.0 --json url,tagName,isDraft,isPrerelease,assets
+git ls-remote origin refs/heads/main refs/tags/v0.18.1
+gh run list --branch main --commit "$(git rev-parse 'v0.18.1^{commit}')"
+gh release view v0.18.1 --json url,tagName,isDraft,isPrerelease,assets
 verify_dir=$(mktemp -d)
-gh release download v0.18.0 --dir "$verify_dir" && (cd "$verify_dir" && sha256sum --strict -c SHA256SUMS)
+gh release download v0.18.1 --dir "$verify_dir" && (cd "$verify_dir" && sha256sum --strict -c SHA256SUMS)
 ```
 
 本轮只有 Windows x64 安装版、便携版和 `SHA256SUMS`。若工作流中断，先检查失败日志与标签状态。版本检查用 `python3 scripts/release.py version --windows-only`，会同时核对 Rust 和前端锁文件。仅当对应提交尚未发版、无进行中的发布且检查已通过时，用 `publish=true`、`include_android=false` 跑 Release。Android 安装包仍从 v0.15.0 下载。

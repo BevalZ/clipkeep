@@ -1,4 +1,4 @@
-//! Decoder for the uncompressed clipboard DIBs (`CF_DIBV5` / `CF_DIB`) that arboard rejects.
+//! Windows clipboard bitmaps. Write CF_DIBV5 and decode uncompressed DIBs that arboard rejects.
 //!
 //! arboard rewrites a 32-bit `BI_RGB` DIBV5 header to `BI_BITFIELDS` and hands it to the `image`
 //! BMP decoder, which then expects three extra mask DWORDs after a V4/V5 header and starts the
@@ -12,8 +12,46 @@ const BI_BITFIELDS: u32 = 3;
 const INFO_HEADER: usize = 40;
 /// BITMAPV3INFOHEADER: the smallest header that carries an alpha mask.
 const V3_HEADER: usize = 56;
-const MAX_HEADER: usize = 124;
+pub const V5_HEADER: usize = 124;
 const MAX_SIDE: u32 = 30_000;
+
+/// Write a positive-height BITMAPV5HEADER and bottom-up BGRA pixels directly into
+/// clipboard memory. Some paste targets cannot handle a top-down bitmap.
+pub fn encode_v5(img: &Rgba, out: &mut [u8]) {
+    let (header, pixels) = out.split_at_mut(V5_HEADER);
+    header.fill(0);
+    header[0..4].copy_from_slice(&(V5_HEADER as u32).to_le_bytes());
+    header[4..8].copy_from_slice(&img.width.to_le_bytes());
+    header[8..12].copy_from_slice(&img.height.to_le_bytes());
+    header[12..14].copy_from_slice(&1u16.to_le_bytes());
+    header[14..16].copy_from_slice(&32u16.to_le_bytes());
+    header[16..20].copy_from_slice(&BI_BITFIELDS.to_le_bytes());
+    header[20..24].copy_from_slice(&(pixels.len() as u32).to_le_bytes());
+    for (mask, field) in [0xff0000u32, 0xff00, 0xff, 0xff000000]
+        .into_iter()
+        .zip(header[40..56].as_chunks_mut::<4>().0)
+    {
+        field.copy_from_slice(&mask.to_le_bytes());
+    }
+    header[56..60].copy_from_slice(&0x73524742u32.to_le_bytes()); // LCS_sRGB
+    header[108..112].copy_from_slice(&4u32.to_le_bytes()); // LCS_GM_IMAGES
+    let stride = img.width as usize * 4;
+    for (src, dst) in img
+        .pixels
+        .chunks_exact(stride)
+        .rev()
+        .zip(pixels.chunks_exact_mut(stride))
+    {
+        for ([r, g, b, a], pixel) in src
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<4>().0)
+        {
+            *pixel = [*b, *g, *r, *a];
+        }
+    }
+}
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
@@ -54,7 +92,7 @@ impl Channel {
 /// Returns `None` for anything it doesn't understand, so the caller keeps its original error.
 pub fn decode(dib: &[u8]) -> Option<Rgba> {
     let header = u32_at(dib, 0)? as usize;
-    if !(INFO_HEADER..=MAX_HEADER).contains(&header) || dib.len() < header {
+    if !(INFO_HEADER..=V5_HEADER).contains(&header) || dib.len() < header {
         return None;
     }
     let width = i32::from_le_bytes(dib.get(4..8)?.try_into().ok()?);
@@ -222,6 +260,24 @@ mod tests {
         let mut dib = header(124, H, 32, BI_RGB, Some([0, 0, 0, 0xff00_0000]));
         dib.extend(bgra(false));
         dib
+    }
+
+    #[test]
+    fn writes_bottom_up_dibv5_with_srgb_and_alpha() {
+        let img = Rgba {
+            width: W as u32,
+            height: H as u32,
+            pixels: expected(),
+        };
+        let mut data = vec![0xab; V5_HEADER + img.pixels.len()];
+        encode_v5(&img, &mut data);
+        assert_eq!(u32_at(&data, 0), Some(124));
+        assert_eq!(u32_at(&data, 8), Some(H as u32));
+        assert_eq!(u32_at(&data, 16), Some(BI_BITFIELDS));
+        assert_eq!(u32_at(&data, 20), Some(img.pixels.len() as u32));
+        assert_eq!(u32_at(&data, 56), Some(0x73524742));
+        assert_eq!(&data[V5_HEADER..], bgra(false));
+        assert_eq!(decode(&data).unwrap().pixels, img.pixels);
     }
 
     #[test]

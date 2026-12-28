@@ -5,7 +5,7 @@ use std::borrow::Cow;
 #[cfg(windows)]
 use std::ffi::OsString;
 #[cfg(windows)]
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStringExt;
 #[cfg(windows)]
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
@@ -15,19 +15,18 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 #[cfg(windows)]
-use windows_sys::Win32::Foundation::GlobalFree;
-#[cfg(windows)]
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
-    GetClipboardFormatNameW, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW,
+    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW,
 };
 #[cfg(windows)]
-use windows_sys::Win32::System::Memory::{
-    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
-};
+use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 #[cfg(windows)]
 use windows_sys::Win32::UI::Shell::DragQueryFileW;
+
+#[cfg(windows)]
+pub mod paste;
 
 pub const MAX_TEXT_BYTES: usize = crate::lan_wire::MAX_TEXT_BYTES;
 
@@ -346,8 +345,12 @@ struct OpenedClipboard;
 #[cfg(windows)]
 impl OpenedClipboard {
     fn open() -> Option<Self> {
+        Self::open_for(null_mut())
+    }
+
+    fn open_for(owner: windows_sys::Win32::Foundation::HWND) -> Option<Self> {
         for _ in 0..5 {
-            if unsafe { OpenClipboard(null_mut()) } != 0 {
+            if unsafe { OpenClipboard(owner) } != 0 {
                 return Some(Self);
             }
             thread::sleep(Duration::from_millis(20));
@@ -633,7 +636,7 @@ fn read_with_retry(retry_delays: &[Duration]) -> Option<Captured> {
                 return None;
             }
             match read_image_file_drop() {
-                // Our own paste of a picture also offers it as a file (see write_image).
+                // Our own paste of a picture can also offer it as a file (see paste::Writer).
                 ImageFileDrop::Paths(paths) if paths.iter().all(|p| is_paste_file(p)) => {
                     return None;
                 }
@@ -764,7 +767,12 @@ pub fn write_text(text: &str) -> Result<(), arboard::Error> {
 
 #[cfg(windows)]
 pub fn write_image(img: &Rgba) -> Result<(), arboard::Error> {
-    write_named_image(img, None)
+    suppress_writeback(crate::images::hash(img));
+    arboard::Clipboard::new()?.set_image(ImageData {
+        width: img.width as usize,
+        height: img.height as usize,
+        bytes: Cow::Borrowed(&img.pixels),
+    })
 }
 
 /// Where a pasted picture is also offered as a file.
@@ -776,98 +784,6 @@ fn paste_dir() -> PathBuf {
 #[cfg(windows)]
 fn is_paste_file(path: &Path) -> bool {
     path.starts_with(paste_dir())
-}
-
-/// `file` (PNG bytes, file name) also offers the picture as a file with that name. Browsers name
-/// every pasted bitmap "image.png", which upload forms reject as a duplicate on the next paste;
-/// for a file they use its own name.
-#[cfg(windows)]
-pub fn write_named_image(img: &Rgba, file: Option<(&[u8], &str)>) -> Result<(), arboard::Error> {
-    suppress_writeback(crate::images::hash(img));
-    let path = file.and_then(|(png, name)| match write_paste_file(png, name) {
-        Ok(path) => Some(path),
-        Err(e) => {
-            eprintln!("could not write the paste file: {e}");
-            None
-        }
-    });
-    if let Some(path) = &path {
-        suppress_writeback(Captured::ImageFiles(vec![path.clone()]).content_hash());
-    }
-    arboard::Clipboard::new()?.set_image(ImageData {
-        width: img.width as usize,
-        height: img.height as usize,
-        bytes: Cow::Borrowed(&img.pixels),
-    })?;
-    if let Some(path) = path {
-        add_file_drop(&path);
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn write_paste_file(png: &[u8], name: &str) -> std::io::Result<PathBuf> {
-    crate::paste_files::write(&paste_dir(), png, name)
-}
-
-/// Put an existing file on the Windows clipboard as CF_HDROP.
-#[cfg(windows)]
-pub fn write_file_drop(bytes: &[u8], name: &str) -> Result<(), String> {
-    let path = write_paste_file(bytes, name).map_err(|error| error.to_string())?;
-    suppress_writeback(Captured::ImageFiles(vec![path.clone()]).content_hash());
-    if let Some(_cb) = OpenedClipboard::open() {
-        unsafe {
-            EmptyClipboard();
-        }
-        if set_file_drop_open(&path) {
-            return Ok(());
-        }
-    }
-    Err("无法将 TXT 文件放入剪贴板".into())
-}
-
-#[cfg(windows)]
-fn add_file_drop(path: &Path) {
-    let _ = set_file_drop(path);
-}
-
-#[cfg(windows)]
-fn set_file_drop(path: &Path) -> bool {
-    let Some(_cb) = OpenedClipboard::open() else {
-        return false;
-    };
-    set_file_drop_open(path)
-}
-
-#[cfg(windows)]
-fn set_file_drop_open(path: &Path) -> bool {
-    // DROPFILES: offset of the file list, drop point, non-client flag, wide-character flag.
-    let mut data = Vec::with_capacity(20 + path.as_os_str().len() * 2 + 4);
-    for field in [20u32, 0, 0, 0, 1] {
-        data.extend_from_slice(&field.to_le_bytes());
-    }
-    for unit in path.as_os_str().encode_wide().chain([0, 0]) {
-        data.extend_from_slice(&unit.to_le_bytes());
-    }
-    unsafe {
-        let handle = GlobalAlloc(GMEM_MOVEABLE, data.len());
-        if handle.is_null() {
-            return false;
-        }
-        let ptr = GlobalLock(handle) as *mut u8;
-        if ptr.is_null() {
-            GlobalFree(handle);
-            return false;
-        }
-        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
-        GlobalUnlock(handle);
-        if SetClipboardData(CF_HDROP, handle).is_null() {
-            GlobalFree(handle);
-            false
-        } else {
-            true
-        }
-    }
 }
 
 // X11 selections stay available only while the owner connection is alive.

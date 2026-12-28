@@ -42,6 +42,7 @@ mod windows_probe {
         window: usize,
         fields: Vec<usize>,
         action: Option<focus::Action>,
+        paste_count: u32,
         clipboard: Option<Vec<(u32, Vec<u8>)>>,
     }
     struct ClipboardOpen;
@@ -302,6 +303,17 @@ mod windows_probe {
                     .map(|handle| text(*handle as HWND))
                     .collect::<Vec<_>>()
             )),
+            "paste-count" => Ok(json!(state.paste_count)),
+            "selection" => {
+                let index = value["index"].as_u64().unwrap_or(0) as usize;
+                let field = *state.fields.get(index).ok_or("missing field")? as HWND;
+                let mut start = 0u32;
+                let mut end = 0u32;
+                unsafe {
+                    SendMessageW(field, 0x00B0, (&raw mut start) as WPARAM, (&raw mut end) as LPARAM); // EM_GETSEL
+                }
+                Ok(json!([start, end]))
+            }
             "busy" => Ok(json!(focus::claim().is_err())),
             "stale" => {
                 focus::begin_session();
@@ -430,6 +442,7 @@ mod windows_probe {
                 window: window as usize,
                 fields,
                 action: None,
+                paste_count: 0,
                 clipboard: None,
             }
         });
@@ -459,6 +472,14 @@ mod windows_probe {
         let mut message: MSG = unsafe { std::mem::zeroed() };
         unsafe {
             while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                // Native EDIT controls do not insert pictures or files. Count
+                // Ctrl+V received here independently of the field contents.
+                if message.message == WM_KEYDOWN
+                    && message.wParam == 0x56
+                    && windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) < 0
+                {
+                    STATE.with(|cell| cell.borrow_mut().paste_count += 1);
+                }
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }

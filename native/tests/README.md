@@ -41,7 +41,19 @@ python native/tests/focus_app_regression.py --probe native/target/debug/examples
 
 该脚本检查独立数据目录后才进行操作，使用真实 IPC、Ctrl+Alt+V 钩子、鼠标、Enter、Ctrl+1、Shift+Enter、Esc 和关闭按钮。还会验证外部隐藏、4096×4096 图片准备及取消后快速唤起。不要同时运行两组桌面测试。
 
-如需验证图片文字预览，在单独的 QA 实例中确保启用图片采集、关闭固定窗口，并安装 Windows 英语 OCR 组件。保持上面的 Vite 和调试配置，运行以下命令。
+## 剪贴板被改写时取消自动粘贴
+
+在同一独立 QA 环境中，开启图片采集、取消固定面板，并安装 Windows 英语 OCR 组件。使用上面编译的新版 `focus_probe.exe`。
+
+```powershell
+python native/tests/paste_guard_regression.py --probe native/target/debug/examples/focus_probe.exe
+```
+
+脚本按住 Ctrl，等拾贴写完剪贴板、原输入框恢复焦点后，从另一个测试窗口复制文字，再松开 Ctrl。两个原生输入框都应保持原样，测试窗口收到的 Ctrl+V 次数不增加，剪贴板保留外部复制的内容。另有未改写剪贴板的对照组。测试覆盖重复复制相同文字、超时、文本转换、模板光标、OCR 修改稿、TXT 文件、图片与图片文件。脚本会逐字节核对 TXT 和 PNG 文件，并检查取消「粘贴并删除」后原记录仍能重试。测试会在 QA 目录中保留合成记录。
+
+## 图片文字预览
+
+在单独的 QA 实例中确保启用图片采集、关闭固定窗口，并安装 Windows 英语 OCR 组件。保持上面的 Vite 和调试配置，运行以下命令。
 
 ```powershell
 python native/tests/ocr_app_regression.py --probe native/target/debug/examples/focus_probe.exe
@@ -52,6 +64,8 @@ python native/tests/ocr_app_regression.py --probe native/target/debug/examples/f
 脚本还会主动保存纠正后的图片文字，在普通搜索和 `/ocr` 中查找原图，验证未保存的修改随预览关闭而丢弃。最后更新并移除已保存的文字，检查原图、剪贴板和两个输入框的内容保持不变。
 
 前端模拟回归可在 Vite 运行时单独执行 `python ui/tests/ocr_smoke.py`，覆盖输入法、超长文本、资源管理器重命名、定位、重试、旧请求和保存失败等情况。
+
+## 交付程序与报告
 
 交付 EXE 启动后，还可运行 `focus_release_smoke.py --exe <交付EXE> --pid <已核实的修复版进程ID> --probe <focus_probe.exe>`。该检查通过真实单实例唤起和原生按键验证 Enter、Ctrl+1、Shift+Enter、Esc，断言窗口确实属于给定进程，且返回两个原生控件各自的光标位置。
 

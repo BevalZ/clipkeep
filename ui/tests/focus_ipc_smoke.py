@@ -60,24 +60,32 @@ with sync_playwright() as p:
     event('window-shown')
     expect(page.get_by_role('status')).to_have_text('原输入框已失效，请手动粘贴')
 
+    # Clipboard contention after focus restoration is reported on the next show.
+    # Never instruct the user to paste the other application's clipboard contents.
+    item.click()
+    event('window-hidden')
+    page.evaluate('qaPending[2].reject("剪贴板已变化，已取消自动粘贴，请重新选择")')
+    event('window-shown')
+    expect(page.get_by_role('status')).to_have_text('剪贴板已变化，已取消自动粘贴，请重新选择')
+
     # A late result from an older show must not clear the new request's busy guard.
     item.click()
-    assert count('paste_clip')==3
+    assert count('paste_clip')==4
     event('window-hidden')
     event('window-shown')
     item.click()
-    assert count('paste_clip')==4
-    page.evaluate('qaPending[2].reject("旧会话失败")')
+    assert count('paste_clip')==5
+    page.evaluate('qaPending[3].reject("旧会话失败")')
     page.keyboard.press('Enter')
-    assert count('paste_clip')==4
+    assert count('paste_clip')==5
     expect(page.get_by_role('status')).to_have_text('正在准备内容…')
-    page.evaluate('qaPending[3].resolve()')
+    page.evaluate('qaPending[4].resolve()')
     expect(page.get_by_text('正在准备内容…',exact=True)).to_have_count(0)
 
     page.keyboard.press('Shift+Enter')
     assert count('copy_clip')==1
     event('window-hidden')
-    page.evaluate('qaPending[4].resolve()')
+    page.evaluate('qaPending[5].resolve()')
     event('window-shown')
 
     # Existing Escape behavior: clear search first, dismiss second; menus back out first.
@@ -107,7 +115,7 @@ with sync_playwright() as p:
     out.mkdir(parents=True,exist_ok=True)
     page.screenshot(path=str(out/'focus-error-ui.png'))
     assert not errors, errors
-    report={'result':'PASS','checks':['duplicate click/Enter/Ctrl+number suppressed','failure retry','hidden error shown next time',
+    report={'result':'PASS','checks':['duplicate click/Enter/Ctrl+number suppressed','failure retry','hidden error shown next time','clipboard changed warning on reopen',
        'stale request cannot release new busy guard','Shift+Enter copy-only','Escape clears search before hide',
        'Escape closes submenu before hide','native close error visible on next show',
        'rename-safe mode disables search and leaves normal-mode autofocus intact'],'pageErrors':errors}
