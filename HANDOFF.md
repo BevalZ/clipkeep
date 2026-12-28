@@ -4,7 +4,32 @@
 
 ## N3 性能机制优化
 
-候选版 v0.19.0。N2 已在 `a2a4d92` 完成。N3 从 `650c4cc` 开始，C2 独立完成，随后进入 C1 评估。未改产品 schema，未获发布授权。Windows 启动、常驻 / 峰值内存和实际交互仍属 N3 未完成范围。
+候选版 v0.19.0。N2 已在 `a2a4d92` 完成。N3 从 `650c4cc` 开始，C2 已独立完成，C1 已提交评估，**停在 G-C1 等负责人选型和确认门槛**。N3 仍在进行中，Windows 启动、常驻 / 峰值内存和实际交互尚未完成。未改产品 schema，未发版。
+
+### 实际验证 · C1
+
+2026-12-28 UTC，产品基线 `396925f`。[搜索基准](native/core-tests/src/bin/storage_perf/search.rs) 在 `abd3f99` 加入，`c5c612d` 增加 201 轮写入复核和[小库回归检查](native/core-tests/tests/search_benchmark.rs)。Manjaro Linux x86_64、Xeon Platinum 8173M、tmpfs、Rust 1.101.0 release、SQLite 3.53.2。使用临时历史副本及独立临时索引，核对主库 schema 版本不变。C1 未改产品代码或用户数据库。
+
+- [完整结果](PERFORMANCE.md#n3-c1--全文搜索评估)覆盖固定 10 万条、18 个场景，冷热各 21 次。搜 `00000017` 的产品完整页热 p50 / p95 为 **209.697 / 216.763 ms**。只取 ID 时扫描为 210.490 / 226.713 ms，unicode61 为 0.065 / 0.074 ms，trigram 为 2.005 / 2.063 ms。
+- 每种索引各全量构建 21 次，中位数分别为 2.898 s 和 8.359 s。trigram 索引占历史库 48.5%，提交时索引和 WAL 共 380,762,336 字节。保存、备注、OCR 更新和删除各测 21 轮。trigram 新增文本 p95 为 5.951 ms，完整复跑为 5.937 ms。另运行五批 `--search-writes`，每批 201 轮，trigram 保存 p95 为 0.469～0.830 ms，有 21 / 1,005 次超过 1 ms，最慢 9.102 ms。
+- [语义差异和明文风险](PERFORMANCE.md#c1-语义差异清单)包括 unicode61 漏掉 10 条数字子串、两种直接 MATCH 均漏两字中文。完整复跑的命中数、语义差异计数、回退项和文件大小一致。正词预选后仍须按原条件复核。常见词 `prefix` 首页 ID 查询热 p50 从 0.082 ms 增至 220.132 / 476.831 ms（unicode61 / trigram）。[G-C1 提案](PERFORMANCE.md#g-c1-门槛提案)建议维持扫描，负责人尚未选定方案。
+
+从仓库根目录复现。格式、Clippy 和测试使用 Rust 1.100.1，Windows GNU 仅做静态检查。
+
+```sh
+cargo run --locked --release --manifest-path native/core-tests/Cargo.toml --bin storage_perf -- /tmp 100000 --search
+cargo run --locked --release --manifest-path native/core-tests/Cargo.toml --bin storage_perf -- /tmp 100000 --search-writes
+cargo test --locked --manifest-path native/core-tests/Cargo.toml --test search_benchmark
+for manifest in native/core-tests/Cargo.toml native/Cargo.toml; do
+  cargo fmt --manifest-path "$manifest" --all -- --check
+  cargo clippy --manifest-path "$manifest" --locked --all-targets -- -D warnings
+  cargo test --manifest-path "$manifest" --locked
+done
+cargo clippy --locked --manifest-path native/Cargo.toml --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+python3 scripts/release.py version --windows-only
+```
+
+两套格式检查和严格 Clippy、Windows GNU Clippy 均通过。核心 94 项、OCR 分页 4 项、基准回归 1 项、Linux 桌面 132 项通过，两套 Rust 测试有重叠。小库回归区分漏命中、多命中与回退，检查 201 轮模式及临时目录清理。版本及锁文件检查输出 `version=0.19.0`。
 
 ### 实际验证 · C2
 
