@@ -6,7 +6,11 @@ permissions:
   contents: read
 jobs:
   browser-paste-check:
-    name: early-input-win-v
+    name: early-input-win-v-${{ matrix.browser }}
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, msedge]
     runs-on: windows-latest
     timeout-minutes: 14
     env:
@@ -43,7 +47,8 @@ jobs:
           $name = 'clipkeep-0.18.2-windows-x64-portable.exe'
           $download = 'native/target/debug/clipkeep.exe'
           $digest = (Get-FileHash $download -Algorithm SHA256).Hash
-          foreach ($browser in @('chromium','msedge')) {
+          $lost = $false
+          foreach ($browser in @('${{ matrix.browser }}')) {
             $env:TEST_BROWSER = $browser
             foreach ($fileMode in @('off','on')) {
               $env:TEST_FILE_MODE = $fileMode
@@ -56,9 +61,11 @@ jobs:
               '{"checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
               'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
               python -u native/tests/release_check.py $exe native/target/debug/examples/focus_probe.exe
-              if ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
+              if ($LASTEXITCODE -eq 5) { $lost = $true }
+              elseif ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
             }
           }
+          if ($lost) { throw 'Early input lost after Win+V' }
   native-ocr-check:
     runs-on: windows-latest
     timeout-minutes: 22

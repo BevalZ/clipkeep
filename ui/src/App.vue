@@ -2268,11 +2268,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="windowPhase !== 'hidden'" class="shell" :class="density" :style="{ '--row-height': rowHeight + 'px' }">
+  <div v-if="windowPhase !== 'hidden'" class="shell" :class="[density, { preparing: !windowShown }]" :style="{ '--row-height': rowHeight + 'px' }">
     <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" />
 
     <template v-else>
-      <header class="topbar" @mousedown.self.left="startWindowDrag">
+      <header v-if="windowShown" class="topbar" @mousedown.self.left="startWindowDrag">
         <nav class="tabs" aria-label="剪贴板视图">
           <button class="tab primary-tab" :class="{ active: scope === 'all' }" aria-label="剪贴板" title="拾贴 ClipFerry · 剪贴板" @click="selectScope('all')"><img src="/brand/clipferry.svg" alt="" draggable="false" /><span>剪贴板</span></button>
           <button class="tab primary-tab" :class="{ active: scope === 'fav' }" aria-label="收藏" title="收藏" @click="selectScope('fav')"><ClipIcon name="star" /><span>收藏</span></button>
@@ -2305,7 +2305,7 @@ onUnmounted(() => {
             title="返回搜索结果 (Alt+←)" aria-label="返回搜索结果" @click="returnToResults">
             <ClipIcon name="back" />返回搜索结果
           </button>
-          <ClipIcon v-else name="search" />
+          <ClipIcon v-else-if="windowShown" name="search" />
           <input
             ref="searchEl"
             :disabled="preserveExplorerRename"
@@ -2453,7 +2453,7 @@ onUnmounted(() => {
       <div v-else-if="transferBusy" class="notice-banner" role="status">正在准备内容…</div>
       <div v-else-if="preserveExplorerRename" class="notice-banner" role="status">资源管理器正在重命名，点击记录粘贴；键盘仍由资源管理器接收</div>
 
-      <ul ref="listEl" class="list" @scroll="onScroll">
+      <ul v-if="windowShown" ref="listEl" class="list" @scroll="onScroll">
         <li v-if="startRow || spaceAbove" aria-hidden="true" :style="{ height: `${spaceAbove + startRow * rowHeight}px` }"></li>
         <li
           v-for="{ c, i } in visibleClips"
@@ -2799,6 +2799,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* Keep the input focusable without painting a partially mounted panel. */
+.preparing { opacity: 0; pointer-events: none; }
 .topbar {
   display: flex;
   align-items: center;

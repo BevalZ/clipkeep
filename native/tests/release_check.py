@@ -233,7 +233,7 @@ def select_item(query, menu=None, *, after_cancel):
 def text_rows():
     return rows("SELECT id,content,delete_at FROM clips WHERE content LIKE 'CheckClipFerry172%'")
 
-def rapid_search(page):
+def rapid_search(page, delays=(0,0,5,5,15,15,30,30,60,60,120,120,240,240,0,0,0,0,1,1,2,2,3,3,4,4,5,5,0,0,0,0), offset=0):
     """Type once the visible panel owns foreground, without polling the WebView."""
     from ctypes import wintypes as wt
     class GUI(c.Structure):
@@ -277,8 +277,8 @@ def rapid_search(page):
     # Two fresh profiles per browser. Use realistic inter-key gaps in one
     # and send whole bursts in the other. Synthetic page, no real documents.
     gap=0.035 if file_mode=='off' else 0
-    for i,delay in enumerate((0,0,5,5,15,15,30,30,60,60,120,120,240,240,0,0,0,0,1,1,2,2,3,3,4,4,5,5,0,0,0,0)):
-        query='/img' if i%2==0 else 'ferry172'
+    for i,delay in enumerate(delays):
+        query='/img' if (i+offset)%2==0 else 'ferry172'
         scans=[user32.MapVirtualKeyW(191 if ch=='/' else ord(ch.upper()),0) for ch in query]
         assert all(0<code<128 for code in scans)
         pairs=[[(0,s,flag) for flag in (8,10)] for s in scans]
@@ -324,8 +324,8 @@ def rapid_search(page):
             return [s.value,s.selectionStart,s.selectionEnd,window.pastes];
         }''')==['左右',1,1,0]
         assert user32.GetClipboardSequenceNumber()==seq
-    print('RAPID SUMMARY', channel, int(gap*1000),32-failures,'correct of 32, original caret and clipboard intact')
-    assert not failures, 'Lost early input or search focus after Win+V'
+    print('RAPID SUMMARY', channel, int(gap*1000),len(delays)-failures,'correct of',len(delays),'original caret and clipboard intact')
+    return failures
 
 
 def formats():
@@ -359,13 +359,32 @@ def formats():
                 assert ('Edg/' in page.evaluate('navigator.userAgent'))==(channel=='msedge')
                 print('Edge' if channel=='msedge' else 'Chromium', browser.version)
                 page.set_default_timeout(8000)
-                rapid_search(page)
+                losses=rapid_search(page)
             finally:
                 browser.close()
         assert text_rows()==source
         assert image()==[orig] and png.read_bytes()==stored
         assert rows('PRAGMA integrity_check')==[('ok',)]
-        print('PASS: original stored PNG unchanged, database integrity OK')
+    with sync_playwright() as p:
+        browser=p.chromium.launch(channel='msedge' if channel=='msedge' else None,
+                                  headless=False,args=['--no-first-run','--disable-background-networking'])
+        try:
+            ctx=browser.new_context(offline=True)
+            page=ctx.new_page()
+            assert ('Edg/' in page.evaluate('navigator.userAgent'))==(channel=='msedge')
+            page.set_default_timeout(8000)
+            for i in range(6):
+                print('Cold restart',i+1,channel,file_mode)
+                with launch():
+                    losses+=rapid_search(page,(0,),i)
+        finally:
+            browser.close()
+    assert text_rows()==source and image()==[orig] and png.read_bytes()==stored
+    assert rows('PRAGMA integrity_check')==[('ok',)]
+    print('PASS: original stored PNG unchanged, database integrity OK')
+    print('RESULT',channel,file_mode,38-losses,'of 38 queries intact including 7 first activations')
+    if losses: sys.exit(5)
+
 
 
 fixture=exe.parent/'拾贴 色板🚢.png'
