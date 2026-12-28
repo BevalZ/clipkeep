@@ -28,8 +28,6 @@ mod win;
 mod win;
 
 use backup::{BundleClip, BundleGroup};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use clipboard::Captured;
 use db::{Group, NewClip, RawClip, Scope};
 use images::ImageStore;
@@ -104,6 +102,7 @@ struct Core {
 struct ImportPreview {
     count: usize,
     image_count: usize,
+    ocr_count: usize,
     duplicate_count: usize,
     group_count: usize,
 }
@@ -1291,7 +1290,49 @@ fn recognize_clip(core: &Core, id: i64, session: u64) -> CmdResult<ocr::Draft> {
         text,
         image_key,
         session,
+        revision: None,
     })
+}
+
+#[tauri::command]
+async fn get_image_ocr(app: AppHandle, id: i64) -> CmdResult<ocr::Draft> {
+    #[cfg(windows)]
+    let session = focus::session_id()?;
+    #[cfg(not(windows))]
+    let session = 0;
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        ocr::load_saved(&*core.conn()?, id, session)
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[tauri::command]
+async fn set_image_ocr(
+    app: AppHandle,
+    id: i64,
+    image_key: String,
+    revision: Option<String>,
+    text: Option<String>,
+) -> CmdResult<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        let max_bytes = core.max_bytes();
+        let saved = ocr::set_saved(
+            &mut *core.conn()?,
+            &core.images,
+            id,
+            &image_key,
+            revision.as_deref(),
+            text.as_deref(),
+            max_bytes,
+        )?;
+        changed(&app);
+        Ok(saved)
+    })
+    .await
+    .map_err(to_err)?
 }
 
 #[tauri::command]
@@ -2199,17 +2240,7 @@ async fn export_data(app: AppHandle) -> CmdResult<Option<String>> {
                     };
                     (raw, png)
                 };
-                let clip = BundleClip {
-                    image_b64: png.map(|bytes| STANDARD.encode(bytes)),
-                    text: (raw.kind == db::KIND_TEXT).then_some(raw.content),
-                    kind: raw.kind,
-                    favorite: raw.favorite,
-                    pinned: raw.pinned,
-                    group_id: raw.group_id,
-                    created_at: raw.created_at,
-                    updated_at: raw.updated_at,
-                    meta: raw.meta,
-                };
+                let clip = BundleClip::from_raw(raw, png);
                 if count > 0 {
                     write!(w, ",")?;
                 }
@@ -2257,6 +2288,7 @@ async fn preview_import(app: AppHandle) -> CmdResult<Option<ImportPreview>> {
     let preview = ImportPreview {
         count: staged.count,
         image_count: staged.image_count,
+        ocr_count: staged.ocr_count,
         duplicate_count,
         group_count: staged.groups.len(),
     };
@@ -3289,6 +3321,8 @@ pub fn run() {
             clean_clips,
             get_clip_text,
             get_clip_image_path,
+            get_image_ocr,
+            set_image_ocr,
             ocr_image_text,
             write_clipboard_text,
             merge_clips,

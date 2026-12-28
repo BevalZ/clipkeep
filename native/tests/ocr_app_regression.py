@@ -148,6 +148,48 @@ def run(probe_path):
                 print('PASS: target changed, both controls untouched, draft retained, no history entry')
             finally:
                 page.evaluate('api.toggleKeepOnBlur()')
+
+            # Exercise real Tauri IPC and the WAL reader without transferring
+            # any of the saved text to the clipboard or the target controls.
+            page.evaluate('api.hideWindow()')
+            expect(panel).to_have_count(0)
+            open_editor()
+            before = target.call('text')
+            previous_clipboard = clipboard_text()
+
+            def hits(query):
+                rows = page.evaluate("q => api.listClips('all', null, q, 0, 80)", query)
+                assert all('ocrText' not in row and marker not in row['preview'] for row in rows)
+                return [row['id'] for row in rows if row.get('hasOcr')]
+
+            assert fixture_id not in hits('/ocr')
+            panel.get_by_role('button', name='加入搜索', exact=True).click()
+            expect(panel.get_by_role('status')).to_have_text('已加入搜索')
+            assert hits('/ocr corrected') == hits('corrected') == [fixture_id]
+            editor.fill('Draft only')
+            panel.get_by_title('关闭', exact=True).click()
+            search = page.locator('.search input')
+            search.fill('/ocr corrected')
+            row = page.locator(f'.item[data-id="{fixture_id}"]')
+            expect(row.locator('.ocr-flag')).to_be_visible()
+            row.hover()
+            row.get_by_role('button', name='查看大图 (Space)').click()
+            panel.get_by_role('button', name='查看文字').click()
+            expect(editor).to_have_value(marker)
+            editor.fill('ClipFerry receipt 302')
+            panel.get_by_role('button', name='更新文字').click()
+            expect(panel.get_by_role('status')).to_have_text('已更新文字')
+            expect(row).to_have_count(0)
+            assert not hits('/ocr corrected')
+            assert hits('/ocr receipt') == [fixture_id]
+            panel.get_by_role('button', name='移出搜索').click()
+            expect(panel.get_by_role('status')).to_have_text('已移出搜索')
+            assert fixture_id not in hits('/ocr')
+            assert not page.evaluate("api.listClips('all', null, 'receipt 302', 0, 80)")
+            assert any(c['id'] == fixture_id for c in page.evaluate(image_query))
+            assert clipboard_text() == previous_clipboard
+            assert target.call('text') == before
+            print('PASS: explicit save, search, reopen, update and remove without clipboard changes', flush=True)
         finally:
             page.evaluate('api.hideWindow().catch(()=>{})')
             try:

@@ -24,7 +24,7 @@ pub struct Clip {
     pub id: i64,
     pub kind: String,
     pub preview: String,
-    /// Stored size in bytes (text UTF-8 length, or PNG file size).
+    /// Stored bytes (text UTF-8 length, or PNG plus any saved OCR text).
     pub size: i64,
     /// Text longer than the preview.
     pub truncated: bool,
@@ -40,6 +40,8 @@ pub struct Clip {
     pub note: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub template: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_ocr: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub masked: bool,
     pub group_id: Option<i64>,
@@ -97,9 +99,23 @@ pub struct ClipMeta {
     pub app_name: Option<String>,
     pub source: Option<String>,
     pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ocr_text: Option<String>,
     pub template: bool,
     pub use_count: i64,
     pub pinned_at: Option<i64>,
+}
+
+impl ClipMeta {
+    pub fn validate_ocr(&self, kind: &str) -> Result<(), String> {
+        if let Some(text) = &self.ocr_text {
+            if kind != KIND_IMAGE {
+                return Err("只有图片记录可以保存识别文字".into());
+            }
+            crate::ocr::validate_text(text)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -203,6 +219,30 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         "CREATE INDEX IF NOT EXISTS idx_clips_order ON clips(pinned DESC,pinned_at DESC,updated_at DESC) WHERE delete_at IS NULL;
          CREATE INDEX IF NOT EXISTS idx_clips_note_order ON clips(pinned DESC,pinned_at DESC,updated_at DESC) WHERE delete_at IS NULL AND note IS NOT NULL AND note<>'';
          CREATE INDEX IF NOT EXISTS idx_clips_template_order ON clips(pinned DESC,pinned_at DESC,updated_at DESC) WHERE delete_at IS NULL AND template=1;"
+    )?;
+    // Sparse, opt-in metadata. Older schema-6 builds can still use clips;
+    // triggers also clean up when such a build removes an image. Adjust
+    // clips.size so all quota, protection and cleanup paths count UTF-8 bytes.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS image_ocr (
+            clip_id INTEGER PRIMARY KEY, body TEXT NOT NULL
+         );
+         CREATE TRIGGER IF NOT EXISTS clips_delete_ocr AFTER DELETE ON clips
+         WHEN OLD.kind='image' BEGIN
+             DELETE FROM image_ocr WHERE clip_id=OLD.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS clips_change_ocr AFTER UPDATE OF kind,content ON clips
+         WHEN OLD.kind='image' AND (OLD.kind IS NOT NEW.kind OR OLD.content IS NOT NEW.content)
+         BEGIN DELETE FROM image_ocr WHERE clip_id=OLD.id; END;
+         CREATE TRIGGER IF NOT EXISTS ocr_insert_size AFTER INSERT ON image_ocr BEGIN
+             UPDATE clips SET size=size+octet_length(NEW.body) WHERE id=NEW.clip_id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS ocr_update_size AFTER UPDATE OF body ON image_ocr BEGIN
+             UPDATE clips SET size=size+octet_length(NEW.body)-octet_length(OLD.body) WHERE id=NEW.clip_id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS ocr_delete_size AFTER DELETE ON image_ocr BEGIN
+             UPDATE clips SET size=size-octet_length(OLD.body) WHERE id=OLD.clip_id;
+         END;"
     )?;
     tx.commit()
 }
@@ -443,6 +483,14 @@ fn merge_equal(
         matches[0]
     };
     conn.execute(
+        &format!(
+            "INSERT OR IGNORE INTO image_ocr(clip_id,body)
+            SELECT ?2,body FROM clips JOIN image_ocr ON clip_id=id
+            WHERE {equal} ORDER BY updated_at DESC,id DESC LIMIT 1"
+        ),
+        params![representative, survivor],
+    )?;
+    conn.execute(
         &format!("UPDATE clips SET
             favorite=(SELECT MAX(favorite) FROM clips WHERE {equal}),
             fav_at=(SELECT MAX(fav_at) FROM clips WHERE {equal}),
@@ -596,6 +644,7 @@ fn map_clip_row(r: &rusqlite::Row) -> rusqlite::Result<Clip> {
         use_count: r.get(13)?,
         note: r.get(14)?,
         template: r.get(15)?,
+        has_ocr: r.get(16)?,
         masked: false,
         thumb: None,
     })
@@ -820,6 +869,7 @@ fn build_query_filters(
     if parsed.note_only {
         filters.push("note IS NOT NULL AND note <> ''".into());
     }
+    let mut ocr_filters = Vec::new();
     if matches!(scope, Scope::All) && !parsed.favorite_only {
         if parsed.template_only {
             order_index = "idx_clips_template_order";
@@ -839,17 +889,30 @@ fn build_query_filters(
             format!("%{}%", escape_like(term.text))
         };
         let negate = if term.exclude { "NOT " } else { "" };
-        if parsed.note_only {
+        if parsed.ocr_only {
+            ocr_filters.push(format!("{negate}(body {comparison})"));
+        } else if parsed.note_only {
             filters.push(format!("{negate}(note {comparison})"));
-            args.push(value.into());
-            continue;
+        } else {
+            filters.push(format!(
+                "{negate}(COALESCE(note,'') {comparison} OR
+                (CASE WHEN kind='image' THEN COALESCE(source,'') ELSE content END) {comparison}
+                OR (kind='image' AND EXISTS(SELECT 1 FROM image_ocr WHERE clip_id=clips.id AND body {comparison})))"
+            ));
+            args.push(value.clone().into());
+            args.push(value.clone().into());
         }
-        filters.push(format!(
-            "{negate}(COALESCE(note,'') {comparison} OR
-            (CASE WHEN kind='image' THEN COALESCE(source,'') ELSE content END) {comparison})"
-        ));
-        args.push(value.clone().into());
         args.push(value.into());
+    }
+    if parsed.ocr_only {
+        // Evaluate the terms together in the sparse OCR table. Only matching
+        // IDs need to visit the main history, even on a deep page.
+        let predicate = if ocr_filters.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", ocr_filters.join(" AND "))
+        };
+        filters.push(format!("id IN (SELECT clip_id FROM image_ocr{predicate})"));
     }
     for &content_filter in &parsed.content_filters {
         if let Some(prefilter) = content_filter.sql_prefilter() {
@@ -895,17 +958,22 @@ pub(crate) fn list_at_page(
         Sort::Largest => "ORDER BY size DESC, updated_at DESC, id DESC",
         Sort::Oldest => "ORDER BY updated_at ASC, id ASC",
     };
-    let index = if parsed.sort == Sort::Recent {
+    let index = if parsed.ocr_only {
+        // Prefer rowid lookups over scanning idx_clips_match in hash order.
+        "NOT INDEXED".into()
+    } else if parsed.sort == Sort::Recent {
         format!("INDEXED BY {order_index}")
     } else {
         String::new()
     };
+    // Never send saved OCR bodies in the list or fetch them for text clips.
+    let has_ocr = "CASE WHEN kind='image' THEN EXISTS(SELECT 1 FROM image_ocr WHERE clip_id=clips.id) ELSE 0 END";
     if parsed.content_filters.is_empty() {
         // A leading-wildcard search cannot use a text index. Walk in display order so the new
         // content-key index does not turn a common kind='text' filter into random body reads + sort.
         let sql = format!(
             "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
-                    size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template
+                    size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template, {has_ocr}
              FROM clips {index} {where_clause} {order} LIMIT ? OFFSET ?"
         );
         args.push((page_limit as i64).into());
@@ -933,7 +1001,7 @@ pub(crate) fn list_at_page(
     };
     let sql = format!(
         "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
-                size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template, content
+                size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template, {has_ocr}, content
          FROM {candidates}"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -941,7 +1009,7 @@ pub(crate) fn list_at_page(
     let mut result = Vec::with_capacity(page_limit.min(128));
     let mut skipped = 0usize;
     while let Some(row) = rows.next()? {
-        let content = row.get_ref(16)?.as_str()?;
+        let content = row.get_ref(17)?.as_str()?;
         if parsed
             .content_filters
             .iter()
@@ -1032,7 +1100,8 @@ fn review_clean(
         "CASE WHEN kind='image' THEN content END"
     };
     let sql = format!(
-        "SELECT id, kind, size, updated_at, use_count, hash, {KEEP_FOREVER}, {body}, COALESCE(note,'')
+        "SELECT id, kind, size, updated_at, use_count, hash, {KEEP_FOREVER}, {body}, COALESCE(note,''),
+                CASE WHEN kind='image' THEN (SELECT body FROM image_ocr WHERE clip_id=clips.id) END
          FROM clips WHERE {where_clause} ORDER BY id"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -1066,6 +1135,10 @@ fn review_clean(
             .update(hash)
             .update(&(note.len() as u64).to_le_bytes())
             .update(note);
+        let ocr = row.get_ref(9)?.as_bytes_or_null()?.unwrap_or_default();
+        revision
+            .update(&(ocr.len() as u64).to_le_bytes())
+            .update(ocr);
         if kept {
             summary.protected_count += 1;
             continue;
@@ -1572,17 +1645,20 @@ pub fn clip_id_batch(conn: &Connection, after: i64, last: i64) -> rusqlite::Resu
 pub fn export_one(conn: &Connection, id: i64) -> rusqlite::Result<Option<RawClip>> {
     conn.query_row(
         "SELECT kind, content, hash, width, height, size, favorite, pinned, group_id, created_at, updated_at,
-                app_name, source, note, template, use_count, pinned_at
+                app_name, source, note, template, use_count, pinned_at,
+                (SELECT body FROM image_ocr WHERE clip_id=clips.id)
          FROM clips WHERE id = ?1 AND delete_at IS NULL",
         params![id],
         |r| {
+            let ocr_text: Option<String> = r.get(17)?;
             Ok(RawClip {
                 kind: r.get(0)?,
                 content: r.get(1)?,
                 hash: r.get(2)?,
                 width: r.get(3)?,
                 height: r.get(4)?,
-                size: r.get(5)?,
+                // RawClip contains the payload size before metadata is attached.
+                size: r.get::<_, i64>(5)? - ocr_text.as_ref().map_or(0, String::len) as i64,
                 favorite: r.get::<_, i64>(6)? != 0,
                 pinned: r.get::<_, i64>(7)? != 0,
                 group_id: r.get(8)?,
@@ -1591,6 +1667,7 @@ pub fn export_one(conn: &Connection, id: i64) -> rusqlite::Result<Option<RawClip
                 meta: ClipMeta {
                     app_name: r.get(11)?, source: r.get(12)?, note: r.get(13)?,
                     template: r.get(14)?, use_count: r.get(15)?, pinned_at: r.get(16)?,
+                    ocr_text,
                 },
             })
         },
@@ -1600,6 +1677,9 @@ pub fn export_one(conn: &Connection, id: i64) -> rusqlite::Result<Option<RawClip
 
 /// Inserts an imported row, preserving timestamps and flags; merges onto an existing hash.
 pub fn import_clip(conn: &Connection, c: &RawClip) -> rusqlite::Result<()> {
+    c.meta
+        .validate_ocr(&c.kind)
+        .map_err(|_| rusqlite::Error::InvalidQuery)?;
     let stamp = now_ms();
     let fav_at = c.favorite.then_some(stamp);
     let pinned_at = c.pinned.then_some(c.meta.pinned_at.unwrap_or(stamp));
@@ -1626,6 +1706,13 @@ pub fn import_clip(conn: &Connection, c: &RawClip) -> rusqlite::Result<()> {
             c.meta.app_name, c.meta.source, c.meta.note, c.kind == KIND_TEXT && c.meta.template, c.meta.use_count.clamp(1, i64::from(u32::MAX))
         ],
     )?;
+    if let Some(text) = &c.meta.ocr_text {
+        conn.execute(
+            "INSERT OR IGNORE INTO image_ocr(clip_id,body)
+             SELECT id,?2 FROM clips WHERE hash=?1 AND kind='image' AND content=?3",
+            params![c.hash, text, c.content],
+        )?;
+    }
     Ok(())
 }
 
@@ -2379,6 +2466,8 @@ mod tests {
         conn.execute_batch("INSERT INTO clips(kind,content,hash,size,created_at,updated_at,favorite) VALUES('image','same.png','legacy-image-a',50,1,10,1);
             INSERT INTO clips(kind,content,hash,size,created_at,updated_at,pinned) VALUES('image','same.png','legacy-image-b',50,2,20,1);
             INSERT INTO clips(kind,content,hash,size,created_at,updated_at) VALUES('text','same.png','text-hash',8,3,30);").unwrap();
+        conn.execute("INSERT INTO image_ocr VALUES(1,'receipt')", [])
+            .unwrap();
         assert!(deduplicate(&conn).unwrap().is_empty());
         assert!(is_file_referenced(&conn, "same.png").unwrap());
         let images: Vec<_> = list(&conn, Scope::All, "")
@@ -2387,14 +2476,95 @@ mod tests {
             .filter(|r| r.kind == KIND_IMAGE)
             .collect();
         assert_eq!(images.len(), 1);
-        assert!(images[0].favorite && images[0].pinned);
+        assert!(images[0].favorite && images[0].pinned && images[0].has_ocr);
+        assert_eq!(list(&conn, Scope::All, "/ocr receipt").unwrap()[0].id, 2);
         assert_eq!(
             storage_usage(&conn).unwrap(),
             StorageUsage {
                 ordinary_bytes: 8,
-                protected_bytes: 50
+                protected_bytes: 57
             }
         );
+        conn.execute("UPDATE clips SET content='other.png' WHERE id=2", [])
+            .unwrap();
+        assert!(list(&conn, Scope::All, "/ocr").unwrap().is_empty());
+        assert_eq!(storage_usage(&conn).unwrap().protected_bytes, 50);
+    }
+
+    #[test]
+    fn ocr_is_a_separate_search_field_and_supports_deep_pages() {
+        let conn = mem();
+        conn.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2500)
+             INSERT INTO clips(id,kind,content,hash,source,note,favorite,group_id,created_at,updated_at)
+             SELECT i,'image',i||'.png','hash-'||i,'旅行.png','报销',1,4,1,3000-i FROM n;
+             INSERT INTO image_ocr SELECT id,'车票 50%_A '||id FROM clips;
+             INSERT INTO clips(kind,content,hash,source,created_at,updated_at)
+             VALUES('image','empty.png','empty','车票',1,0);"
+        ).unwrap();
+        add(&conn, "车票 50%_A 1", 10);
+        let ids = |scope: Scope, query: &str, offset: usize| {
+            list_page(&conn, scope, query, offset, 1)
+                .unwrap()
+                .first()
+                .map(|c| c.id)
+        };
+        for scope in [Scope::All, Scope::Favorites, Scope::Group(4)] {
+            assert_eq!(ids(scope, "/ocr 车票", 1000), Some(1001));
+            assert_eq!(ids(scope, "/fav /OCR /old 50%_a", 2499), Some(1));
+            assert_eq!(ids(scope, "/ocr", 2500), None);
+        }
+        assert_eq!(ids(Scope::All, "/img 旅行 报销 车票", 0), Some(1));
+        assert_eq!(ids(Scope::All, r#"/ocr ="车票 50%_a 2""#, 0), Some(2));
+        assert_eq!(ids(Scope::All, "/ocr 车票 -1", 0), Some(2));
+        assert_eq!(ids(Scope::All, "/img 车票 -50%", 0), Some(2501));
+        for query in [
+            "/note 车票",
+            "/ocr 报销",
+            "/ocr 旅行",
+            "/ocr /note",
+            "/note /ocr",
+            "/text /ocr",
+            "/ocr /link",
+            "/ocr -车票",
+            "/ocr 50%_z",
+        ] {
+            assert_eq!(ids(Scope::All, query, 0), None, "{query}");
+        }
+    }
+
+    #[test]
+    fn ocr_changes_invalidate_cleanup_even_for_same_length_and_matching_keywords() {
+        let conn = mem();
+        conn.execute_batch(
+            "INSERT INTO clips(kind,content,hash,size,created_at,updated_at,favorite)
+             VALUES('image','a.png','a',42,1,1,0),('image','b.png','b',42,1,1,1);
+             INSERT INTO image_ocr VALUES (1,'abcd'),(2,'abef');",
+        )
+        .unwrap();
+        for query in ["/img clean", "/ocr ab clean"] {
+            let before = preview_clean(&conn, Scope::All, query).unwrap();
+            assert_eq!(before.summary.count, 1);
+            assert_eq!(before.summary.protected_count, 1);
+            conn.execute("UPDATE image_ocr SET body=CASE body WHEN 'abcd' THEN 'abxy' ELSE 'abcd' END WHERE clip_id=1", []).unwrap();
+            let after = preview_clean(&conn, Scope::All, query).unwrap();
+            assert_eq!(before.summary, after.summary);
+            assert!(
+                clean_matching(&conn, Scope::All, query, &before.revision)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let (outcome, files) = clean_reviewed(&conn, Scope::All, "/ocr ab clean").unwrap();
+        assert_eq!(files, ["a.png"]);
+        assert_eq!(outcome.freed_bytes, 46);
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM image_ocr", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(list(&conn, Scope::All, "/ocr").unwrap()[0].id, 2);
+        assert_totals(&conn);
     }
 
     #[test]

@@ -658,7 +658,7 @@ onUnmounted(() => {
       <h3><ClipIcon name="database" />数据</h3>
       <div class="card">
         <div class="row">
-          <div class="label"><div class="name">导出备份</div><div class="desc">记录、收藏、分组、图片打包成一个 .ckbak 文件。</div></div>
+          <div class="label"><div class="name">导出备份</div><div class="desc">记录、收藏、分组、图片和已加入搜索的图片文字会写入明文 .ckbak 文件。</div></div>
           <button class="btn" :disabled="busy" @click="run(api.exportData)"><ClipIcon name="download" class="tiny" />导出</button>
         </div>
         <div class="row">
@@ -669,6 +669,7 @@ onUnmounted(() => {
           <div class="label">
             <div class="name">备份导入预览</div>
             <div class="desc">{{ importPreview.count }} 条记录，{{ importPreview.imageCount }} 张图片，{{ importPreview.groupCount }} 个分组。</div>
+            <div v-if="importPreview.ocrCount" class="desc">其中 {{ importPreview.ocrCount }} 张图片带有可搜索的文字。合并后可在本机搜索，已有图片文字优先保留。</div>
             <div class="desc">其中 {{ importPreview.duplicateCount }} 条已存在。重复内容会合并，已有备注优先，模板、收藏和置顶状态会合并，使用次数取较大值。</div>
             <div class="desc">其他记录将添加到本机。若记录超过容量上限，普通历史仍按当前存储设置清理。</div>
           </div>

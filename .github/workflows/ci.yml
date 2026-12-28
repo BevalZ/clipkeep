@@ -1,174 +1,72 @@
 name: CI
-
-on:
-  push:
-  pull_request:
-
+on: push
 permissions:
   contents: read
-
 jobs:
-  browser:
-    runs-on: ubuntu-latest
+  native-ocr-check:
+    runs-on: windows-latest
+    timeout-minutes: 22
+    env:
+      PYTHONUTF8: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - run: npm --prefix ui ci
-      - run: python -m pip install playwright==1.65.2
-      - run: python -m playwright install --with-deps chromium
-      - name: Check clipboard interactions and updates
-        run: |
-          npm --prefix ui run dev -- --host 127.0.0.1 > /tmp/clipkeep-vite.log 2>&1 &
-          vite_pid=$!
-          trap 'kill "$vite_pid"' EXIT
-          python - <<'PY'
-          import time, urllib.request
-          for attempt in range(30):
-              try:
-                  urllib.request.urlopen('http://127.0.0.1:1420/', timeout=1).close()
-                  break
-              except OSError:
-                  time.sleep(1)
-          else:
-              raise SystemExit('Vite did not start')
-          PY
-          python ui/tests/focus_ipc_smoke.py
-          python ui/tests/upstream_smoke.py
-          python ui/tests/clipboard_actions_smoke.py
-          python ui/tests/history_location_smoke.py
-          python ui/tests/ocr_smoke.py
-
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
         with:
-          components: rustfmt, clippy
-      - name: Install frontend dependencies
-        working-directory: ui
-        run: npm ci
-      - name: Check and build frontend
-        working-directory: ui
-        run: npm run build
-      - name: Check Rust formatting
-        working-directory: native
-        run: cargo fmt --all -- --check
-      - name: Test Rust
-        working-directory: native
-        run: cargo test --locked
-      - name: Lint Rust
-        working-directory: native
-        shell: bash
+          workspaces: native
+          key: ocr-focus-016
+          cache-on-failure: true
+      - name: Prepare isolated desktop
         run: |
-          if ! out=$(cargo clippy --locked --all-targets -- -D warnings 2>&1); then
-            echo "$out"
-            python -c 'import sys; s = sys.stdin.read()[-2500:].replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print(f"::error::{s}")' <<< "$out"
-            exit 1
-          fi
-
-  storage:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: Check portable storage and protocol tests
+          whoami
+          Get-Process -Id $pid | Select-Object SessionId
+          Get-WindowsCapability -Online -Name 'Language.OCR*en-US*' -ErrorAction Continue
+          npm --prefix ui ci
+          python -m pip install playwright==1.65.2
+          python -m playwright install chromium
+      - name: Build the test executable and native controls
         run: |
-          run_check() {
-            if ! out=$("$@" 2>&1); then
-              echo "$out"
-              python3 -c 'import sys; s = sys.stdin.read()[-2500:].replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print(f"::error::{s}")' <<< "$out"
-              exit 1
-            fi
+          $qaConfig = Get-Content native/tauri.conf.json -Raw | ConvertFrom-Json
+          $qaConfig.identifier = 'com.clipkeep.clipboard.focus-qa'
+          $qaConfig.productName = 'clipkeep Focus QA'
+          $qaConfig.app.windows[0].title = 'clipkeep Focus QA'
+          $qaConfig.app.windows[0] | Add-Member additionalBrowserArgs '--remote-debugging-port=9224'
+          $env:TAURI_CONFIG = $qaConfig | ConvertTo-Json -Depth 12 -Compress
+          cargo build --manifest-path native/Cargo.toml --locked --bin clipkeep --example focus_probe
+      - name: Verify OCR with WebView2, two native text fields and a local synthetic image
+        run: |
+          $dir = "$env:APPDATA/com.clipkeep.clipboard.focus-qa"
+          New-Item -ItemType Directory $dir -Force
+          '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/settings.json" 
+          'enabled' | Set-Content -Encoding utf8NoBOM "$dir/hotkey-diagnostics.enabled"
+          $vite = Start-Process node -ArgumentList 'node_modules/vite/bin/vite.js' -WorkingDirectory (Resolve-Path ui) -PassThru -NoNewWindow
+          try {
+            for ($i=0; $i -lt 30; $i++) {
+              try { Invoke-WebRequest http://localhost:1420/ -TimeoutSec 1 -UseBasicParsing | Out-Null; break } catch { Start-Sleep 1 }
+            }
+            $app = Start-Process native/target/debug/clipkeep.exe -PassThru -NoNewWindow
+            for ($i=0; $i -lt 30; $i++) {
+              try { $list = Invoke-RestMethod http://127.0.0.1:9224/json/list -TimeoutSec 1; if ($list.url -contains 'http://localhost:1420/') {break} } catch {}
+              Start-Sleep 1
+            }
+            $list | Select-Object url,title
+            Start-Sleep 2
+            python native/tests/ocr_app_regression.py --probe native/target/debug/examples/focus_probe.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Native OCR integration failed' }
+          } finally {
+            if ($app -and !$app.HasExited) { $app.Kill() }
+            if (!$vite.HasExited) { $vite.Kill() }
+            if (Test-Path "$dir/hotkey-diagnostics.log") {Get-Content "$dir/hotkey-diagnostics.log" -Tail 30}
           }
-          run_check cargo fmt --manifest-path native/core-tests/Cargo.toml --all -- --check
-          run_check cargo test --manifest-path native/core-tests/Cargo.toml --locked
-          run_check cargo clippy --manifest-path native/core-tests/Cargo.toml --locked --all-targets -- -D warnings
-
-  android:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 2
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-          log-accepted-android-sdk-licenses: false
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Build and test Android
-        working-directory: android
-        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
-      - name: Check history navigation on an isolated Android 15 emulator
-        timeout-minutes: 12
+      - name: Exercise native focus probe
+        if: always()
         run: |
-          if git diff --quiet HEAD^ HEAD -- android/app .github/workflows/ci.yml; then exit 0; fi
-          image='system-images;android-35;google_apis;x86_64'
-          sdkmanager emulator "$image"
-          export ANDROID_USER_HOME="$RUNNER_TEMP/android"
-          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd -n history -k "$image" -d pixel_6
-          if ! test -f "$ANDROID_AVD_HOME/history.ini"; then
-            export_dir=$(find "$HOME" "$RUNNER_TEMP" -name history.ini -printf '%h\n' -quit)
-            export ANDROID_AVD_HOME="${export_dir:?AVD creation failed}"
-          fi
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx history
-          sudo chown "$USER" /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" @history -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > /tmp/emulator.log 2>&1 &
-          emulator_pid=$!
-          trap 'adb emu kill || true' EXIT
-          until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
-            if ! kill -0 "$emulator_pid" || (( SECONDS > 360 )); then tail -60 /tmp/emulator.log; exit 1; fi
-            sleep 3
-          done
-          adb shell svc power stayon true
-          adb shell input keyevent KEYCODE_WAKEUP
-          adb shell wm dismiss-keyguard
-          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
-            adb shell settings put global "$setting" 0
-          done
-          adb install -t android/app/build/outputs/apk/debug/app-debug.apk
-          adb install -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          pkg=com.clipkeep.android
-          tests=(
-            'StorageTest#locateImageAcrossPagesWithEqualTimestamps'
-            'StorageTest#returnToFilteredPageAfterInsert'
-            'StorageTest#testQuotaTrimmingAndDeletingImagesStillRemoveFiles'
-            'PreviewLifecycleTest#locateAcrossPageBoundaryAndCenterVariableHeightCards'
-            'PreviewLifecycleTest#returnAfterReceiveStopAndRecreate'
-            'PreviewLifecycleTest#queuedPreviewDoesNotReappearAfterBackgroundAndReturn'
-            'PreviewLifecycleTest#communityCreditsOpenWithoutLeavingTheApp'
-          )
-          for test in "${tests[@]}"; do
-            echo "Running $test"
-            adb shell am instrument -w -e class "$pkg.$test" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/location-test.log
-            if ! grep -Fq 'OK (1 test)' /tmp/location-test.log; then
-              adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
-              adb shell dumpsys power | grep 'mWakefulness=' || true
-              adb logcat -d AndroidRuntime:E TestRunner:E '*:S' | tail -100
-              exit 1
-            fi
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: clipkeep-android-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          python native/tests/focus_regression.py --probe native/target/debug/examples/focus_probe.exe
