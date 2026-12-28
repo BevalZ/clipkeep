@@ -6,6 +6,7 @@ import argparse
 import json
 import subprocess
 import time
+import sqlite3
 from pathlib import Path
 from focus_regression import Probe, wait_text
 
@@ -17,9 +18,20 @@ def run(executable, pid, probe_path, out):
     passed = []
     try:
         clipboard.call("clipboard", text=marker)
-        time.sleep(.2)
+        database=executable.parent / "data" / "clipkeep.db"
+        assert database.is_file()
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline:
+            with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) as connection:
+                if connection.execute("SELECT count(*) FROM clips WHERE kind='text' AND content=? AND delete_at IS NULL",(marker,)).fetchone()[0]:
+                    print("PASS: fresh clipboard marker stored before first popup",flush=True)
+                    break
+            time.sleep(.1)
+        else:
+            raise RuntimeError("The marker was not captured")
         for method in ("enter", "ctrl-number", "copy-only", "escape"):
             for index in (0, 1):
+                print("Test",method,index,flush=True)
                 fixture.call("focus", index=index)
                 duplicate = subprocess.Popen([str(executable)], creationflags=subprocess.CREATE_NO_WINDOW)
                 duplicate.wait(timeout=5)
@@ -35,7 +47,7 @@ def run(executable, pid, probe_path, out):
                     if fixture.call("status") == {"foreground": True, "field": index}:
                         break
                     time.sleep(.01)
-                assert fixture.call("status") == {"foreground": True, "field": index}
+                assert fixture.call("status") == {"foreground": True, "field": index}, (fixture.call("status"), fixture.call("text"), clipboard.call("foreground-process"),pid)
                 if method in ("enter", "ctrl-number"):
                     wait_text(fixture, index, "左" + marker + "右")
                 else:

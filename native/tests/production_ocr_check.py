@@ -22,7 +22,15 @@ def check(probe, app_id, database):
         keyboard.call('clipboard', text='Isolated OCR fixture')
         time.sleep(.3)
         set_test_image()
-        time.sleep(1)
+        end=time.monotonic()+15
+        while time.monotonic()<end:
+            with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) as connection:
+                if connection.execute("SELECT count(*) FROM clips WHERE kind='image' AND width=768 AND height=192 AND delete_at IS NULL").fetchone()[0]:
+                    print("PASS: synthetic image stored before testing OCR",flush=True)
+                    break
+            time.sleep(.1)
+        else:
+            raise RuntimeError("The image was not captured")
         fixture.call('focus', index=0)
         before=fixture.call('text')
         assert fixture.call('hotkey')

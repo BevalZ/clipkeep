@@ -37,8 +37,19 @@ jobs:
           'enabled' | Set-Content -Encoding utf8NoBOM "$testRoot/data/hotkey-diagnostics.enabled"
           $app = Start-Process $exe -ArgumentList '--minimized' -PassThru
           try {
-            Start-Sleep 5
-            if ($app.HasExited) { throw "Release executable exited at startup" }
+            $log = "$testRoot/data/hotkey-diagnostics.log"
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 100; $attempt++) {
+              if ($app.HasExited) { throw "Release executable exited at startup" }
+              if ((Test-Path $log) -and (Select-String -Quiet -SimpleMatch 'hook-installed' $log)) {
+                $ready = $true
+                break
+              }
+              Start-Sleep -Milliseconds 400
+            }
+            if (!$ready) { throw 'Application did not finish startup' }
+            Get-Content $log -Tail 4
+            Start-Sleep -Seconds 2
             $probe = 'native/target/debug/examples/focus_probe.exe'
             python native/tests/focus_release_smoke.py --exe $exe --pid $app.Id --probe $probe
             if ($LASTEXITCODE -ne 0) { throw 'Single-instance focus regression' }
