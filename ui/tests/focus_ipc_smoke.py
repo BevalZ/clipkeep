@@ -12,7 +12,10 @@ window.qaCalls=[];
 window.qaPending=[];
 mockIPC(async (cmd,args={}) => {
   window.qaCalls.push({cmd,args});
-  if(cmd==='plugin:window|is_visible') return true;
+  if(cmd==='plugin:window|is_visible') {
+    if(location.search.includes('holdVisibility')) return new Promise(resolve=>window.finishVisibility=resolve);
+    return true;
+  }
   if(cmd==='list_groups') return [];
   if(cmd==='list_clips') return [{id:1,kind:'text',contentType:'text',preview:'焦点回归测试记录',size:24,
     truncated:false,width:null,height:null,favorite:false,pinned:false,updatedAt:Date.now(),source:null,groupId:null,thumb:null}];
@@ -115,10 +118,39 @@ with sync_playwright() as p:
     out.mkdir(parents=True,exist_ok=True)
     page.screenshot(path=str(out/'focus-error-ui.png'))
     assert not errors, errors
+    # Window events can arrive while the initial visibility request is still in flight.
+    for scenario in ('typed', 'hidden', 'rename'):
+        page.goto('http://127.0.0.1:1420/?holdVisibility')
+        page.wait_for_function('!!window.finishVisibility')
+        event('window-shown', scenario=='rename')
+        expect(item).to_be_visible()
+        if scenario=='typed':
+            expect(search).to_be_focused()
+            page.keyboard.type('/img')
+            expect(search).to_have_value('/img')
+            page.wait_for_function('qaCalls.some(c=>c.cmd==="list_clips" && c.args.query==="/img")')
+        elif scenario=='hidden':
+            event('window-hidden')
+            expect(item).to_have_count(0)
+        else:
+            expect(search).to_be_disabled()
+        before=count('list_clips')
+        page.evaluate('finishVisibility(true)')
+        page.wait_for_function('qaCalls.some(c=>c.cmd==="get_settings")')
+        if scenario=='typed':
+            expect(search).to_have_value('/img')
+            expect(search).to_be_focused()
+        elif scenario=='hidden':
+            expect(item).to_have_count(0)
+        else:
+            expect(search).to_be_disabled()
+        assert count('list_clips')==before
+    assert not errors, errors
     report={'result':'PASS','checks':['duplicate click/Enter/Ctrl+number suppressed','failure retry','hidden error shown next time','clipboard changed warning on reopen',
        'stale request cannot release new busy guard','Shift+Enter copy-only','Escape clears search before hide',
        'Escape closes submenu before hide','native close error visible on next show',
-       'rename-safe mode disables search and leaves normal-mode autofocus intact'],'pageErrors':errors}
+       'rename-safe mode disables search and leaves normal-mode autofocus intact',
+       'late startup visibility cannot clear input, reload hidden history or exit rename mode'],'pageErrors':errors}
     (out/'focus-ipc-smoke.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(report,ensure_ascii=False))
     browser.close()

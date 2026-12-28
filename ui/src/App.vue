@@ -143,6 +143,7 @@ const sendMenu = reactive({ open: false, clipId: 0, x: 0, y: 0 });
 const clipMenu = reactive({ open: false, clipId: 0, x: 0, y: 0 });
 let menuGeneration = 0;
 const windowShown = ref(false);
+const preparingSearch = ref(false);
 const menuClip = computed(() => clips.value.find((c) => c.id === clipMenu.clipId));
 const menuClipUrl = computed(() =>
   menuClip.value?.kind === "text" ? extractHttpUrl(menuClip.value.preview) : null,
@@ -1773,6 +1774,7 @@ function cycleTab(dir: number) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (!windowShown.value) return;
   // IME confirmation/navigation belongs to the input method, including WebView's 229 fallback.
   if (e.isComposing || e.keyCode === 229) return;
   if (details.value) {
@@ -2069,6 +2071,7 @@ function backToTop() {
 }
 
 function onHidden() {
+  preparingSearch.value = false;
   searchOrigin.value = null;
   knownTags.value = [];
   sequenceIndex.value = -1;
@@ -2163,21 +2166,33 @@ function backToList() {
   });
 }
 
+function prepareSearch() {
+  if (windowShown.value || preparingSearch.value) return;
+  ++visibilityGeneration;
+  preparingSearch.value = true;
+  nextTick(() => {
+    if (preparingSearch.value) searchEl.value?.focus();
+  });
+}
+
 async function onShown(renameSafeMode = false) {
-  onHidden();
+  // A normal show can already have received text in the prepared input.
+  // Keep that same DOM node (including its IME composition and caret).
+  if (!preparingSearch.value || renameSafeMode) onHidden();
+  preparingSearch.value = false;
   refreshUndo();
   const generation = visibilityGeneration;
   ++transferGeneration;
   transferBusy.value = false;
   windowShown.value = true;
   preserveExplorerRename.value = renameSafeMode;
-  query.value = "";
   if (pendingFocusError) { flash(pendingFocusError); pendingFocusError = ""; }
   if (!renameSafeMode) nextTick(() => {
     if (windowShown.value && generation === visibilityGeneration) searchEl.value?.focus();
   });
   const ui = loadUi();
-  restoreScroll = ui.scrollTop;
+  restoreScroll = query.value ? 0 : ui.scrollTop;
+  if (query.value) resumeCard = null;
   selected.value = 0;
   // Restore the saved ID immediately. Fresh groups correct a deleted group below.
   restoring = true;
@@ -2199,24 +2214,28 @@ function preventNativeContextMenu(event: MouseEvent) {
 }
 
 onMounted(async () => {
+  const initialGeneration = visibilityGeneration;
   window.addEventListener("keydown", onKey);
   window.addEventListener("click", closeMenus);
   if (import.meta.env.PROD) document.addEventListener("contextmenu", preventNativeContextMenu);
   unlisteners.push(
     await listen<string | null>("clips-changed", (e) => historyChanged(e.payload)),
     await listen("groups-changed", () => { if (windowShown.value) void reloadGroups(); }),
+    await listen("window-hidden", onHidden),
     await listen<boolean>("window-shown", (e) => onShown(e.payload ?? false)),
+    await listen("prepare-search", prepareSearch),
     await listen<boolean>("rename-safe-mode-changed", (e) => { preserveExplorerRename.value = e.payload; }),
     await listen<string>("focus-error", (e) => reportFocusError(e.payload)),
     await listen("open-about", () => openSettings(true)),
-    await listen("window-hidden", onHidden),
     await listen("settings-changed", syncSettings),
     await listen<string>("lan-sync-error", (e) => { if (windowShown.value) flash(`自动发送失败：${e.payload}`); }),
     await listen<number>("capture-paused-changed", (e) => { if (windowShown.value) showPause(e.payload); }),
     await listen("sequence-next", () => pasteNext()),
   );
   const [visible, rename] = await Promise.all([api.isMainVisible(), api.getRenameSafeMode()]);
-  if (visible || rename) await onShown(rename);
+  // Startup is a fallback for a show that happened before we subscribed.
+  // Replaying it after a show/hide event resets the live query and focus.
+  if (initialGeneration === visibilityGeneration && (visible || rename)) await onShown(rename);
   await syncSettings();
 });
 
@@ -2248,7 +2267,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="windowShown" class="shell" :class="density" :style="{ '--row-height': rowHeight + 'px' }">
+  <div v-if="windowShown || preparingSearch" class="shell" :class="density" :style="{ '--row-height': rowHeight + 'px' }">
     <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" />
 
     <template v-else>

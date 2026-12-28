@@ -1,4 +1,4 @@
-"""Test the v0.18.1 portable EXE with Windows UI Automation in a clean CI desktop."""
+"""Test the Windows candidate with Windows UI Automation in a clean CI desktop."""
 import os
 from pathlib import Path
 from contextlib import closing, contextmanager
@@ -271,7 +271,7 @@ def rapid_search(page):
     # Two fresh profiles per browser. Use realistic inter-key gaps in one
     # and send whole bursts in the other. Synthetic page, no real documents.
     gap=0.035 if file_mode=='off' else 0
-    for i,delay in enumerate((0,0,5,5,15,15,30,30,60,60,120,120,240,240,0,0)):
+    for i,delay in enumerate((0,0,5,5,15,15,30,30,60,60,120,120,240,240,0,0,0,0,1,1,2,2,3,3,4,4,5,5,0,0,0,0)):
         query='/img' if i%2==0 else 'ferry172'
         scans=[user32.MapVirtualKeyW(191 if ch=='/' else ord(ch.upper()),0) for ch in query]
         assert all(0<code<128 for code in scans)
@@ -318,7 +318,7 @@ def rapid_search(page):
             return [s.value,s.selectionStart,s.selectionEnd,window.pastes];
         }''')==['左右',1,1,0]
         assert user32.GetClipboardSequenceNumber()==seq
-    print('RAPID SUMMARY', channel, int(gap*1000),16-failures,'correct of 16, original caret and clipboard intact')
+    print('RAPID SUMMARY', channel, int(gap*1000),32-failures,'correct of 32, original caret and clipboard intact')
 
 
 def formats():
