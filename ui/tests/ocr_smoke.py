@@ -12,7 +12,7 @@ const image = {
   width:1200, height:800, truncated:false, favorite:false, pinned:false,
   updatedAt:Date.now(), appName:null, useCount:0, groupId:null, thumb:null
 };
-window.qa = {emit, calls:[], transfers:[], reads:0, settings:{
+window.qa = {emit, calls:[], transfers:[], reads:0, saves:[], saved:null, rev:null, settings:{
   theme:'light', density:'standard', keepOnBlur:false, confirmDelete:true,
   captureImages:true, pasteImageAsFile:false, checkUpdateOnStart:true,
   hotkeyEnabled:true, hotkey:'win+v', maxStorageMb:500, retentionDays:0,
@@ -26,9 +26,30 @@ mockIPC(async (cmd, args={}) => {
   if (cmd === 'get_capture_paused') return 0;
   if (cmd === 'list_groups') return [];
   if (cmd === 'get_settings') return {settings:structuredClone(qa.settings), hotkeys:[], dataDir:'mock'};
-  if (cmd === 'list_clips') return [image];
+  if (cmd === 'list_clips') {
+    if (args.query.startsWith('/ocr') && !qa.saved?.includes(args.query.slice(4).trim())) return [];
+    return [{...image, hasOcr:!!qa.saved, size:image.size+(qa.saved ? new Blob([qa.saved]).size : 0)}];
+  }
   if (cmd === 'locate_clip') return qa.missing ? null : {offset:0, rows:[image]};
-  if (cmd === 'get_clip_image_path') return '/mock-image.svg';
+  if (cmd === 'get_clip_image_path') {
+    if (qa.fileMissing) throw '图片文件已丢失';
+    return '/mock-image.svg';
+  }
+  if (cmd === 'get_image_ocr') {
+    if (!qa.saved) throw '图片文字已移除';
+    return {text:qa.saved, imageKey:'receipt.png', revision:qa.rev, session:99};
+  }
+  if (cmd === 'set_image_ocr') {
+    qa.saves.push(JSON.parse(JSON.stringify(args)));
+    if (qa.error) throw qa.error;
+    if (args.id !== image.id || args.imageKey !== 'receipt.png' || args.revision !== qa.rev)
+      throw '图片文字已变化';
+    if (qa.hold) await new Promise(resolve=>{qa.releaseSave=resolve});
+    qa.saved = args.text;
+    qa.rev = args.text === null ? null : 'r'+qa.saves.length;
+    await emit('clips-changed', 'edit');
+    return qa.rev;
+  }
   if (cmd === 'ocr_image_text') {
     qa.reads++;
     if (qa.error) throw qa.error;
@@ -229,6 +250,98 @@ with sync_playwright() as p:
     item.click(button='right')
     page.get_by_role('button', name='识别并粘贴为文字').click()
     assert page.evaluate('qa.calls.filter(cmd=>cmd==="ocr_and_paste_image").length') == 1
+    assert page.evaluate('qa.saves.length') == 0
+
+    # Explicit opt-in is independent of copying and pasting. A failed save
+    # must leave the draft in place, and a double activation must save once.
+    page.evaluate(await_hide)
+    open_image()
+    recognize()
+    save = panel.get_by_role('button', name='加入搜索', exact=True)
+    update = panel.get_by_role('button', name='更新文字', exact=True)
+    remove = panel.get_by_role('button', name='移出搜索', exact=True)
+    view = image.get_by_role('button', name='查看文字', exact=True)
+    expect(panel).to_contain_text('明文备份')
+    editor.fill('  ')
+    expect(save).to_be_disabled()
+    editor.fill('票据号 301\n更正金额 128.50')
+    page.evaluate('qa.error="保存失败"')
+    save.click()
+    expect(alert).to_have_text('保存失败')
+    expect(editor).to_have_value('票据号 301\n更正金额 128.50')
+    page.evaluate('qa.error=null; qa.hold=true')
+    save.click()
+    page.wait_for_function('!!qa.releaseSave')
+    expect(save).to_be_disabled()
+    expect(editor).not_to_be_editable()
+    expect(copy).to_be_disabled()
+    page.keyboard.press('Control+Enter')
+    page.keyboard.press('Escape')
+    page.evaluate('qa.hold=false; qa.releaseSave()')
+    expect(panel.get_by_role('status')).to_have_text('已加入搜索')
+    expect(remove).to_be_enabled()
+    expect(update).to_have_count(0)
+    assert page.evaluate('qa.saves') == [{
+        'id':42, 'imageKey':'receipt.png', 'text':'票据号 301\n更正金额 128.50', 'revision':None}] * 2
+    reads = page.evaluate('qa.reads')
+    editor.fill('不应自动写入')
+    expect(panel).to_contain_text('修改未保存')
+    copy.click()
+    expect(panel.get_by_role('status')).to_have_text('已复制 OCR 结果')
+    assert page.evaluate('qa.saves.length') == 2
+    page.evaluate(await_hide)
+    expect(item.locator('.ocr-flag')).to_be_visible()
+    expect(item).not_to_contain_text('票据号')
+    assert not page.evaluate('JSON.stringify(localStorage).includes("票据号")')
+    search = page.locator('.search input')
+    search.fill('/ocr 票据号')
+    expect(page.get_by_text('图片文字', exact=True)).to_be_visible()
+    expect(item.locator('.ocr-flag')).to_be_visible()
+    page.keyboard.press('Control+Space')
+    expect(view).to_be_enabled()
+    view.click()
+    expect(editor).to_have_value('票据号 301\n更正金额 128.50')
+    assert page.evaluate('qa.reads') == reads
+    editor.fill('票据号 302')
+    expect(update).to_be_enabled()
+    assert panel.evaluate('el=>el.scrollWidth===el.clientWidth && el.scrollHeight===el.clientHeight')
+    update.click()
+    expect(panel.get_by_role('status')).to_have_text('已更新文字')
+    assert page.evaluate('qa.saves.at(-1).revision') == 'r2'
+    assert page.evaluate('qa.saved') == '票据号 302'
+    page.keyboard.press('Escape')
+    image.get_by_role('button', name='继续编辑').click()
+    expect(editor).to_have_value('票据号 302')
+    page.evaluate('qa.error="移除失败"')
+    remove.click()
+    expect(alert).to_have_text('移除失败')
+    expect(remove).to_be_enabled()
+    page.evaluate('qa.error=null')
+    remove.click()
+    expect(panel.get_by_role('status')).to_have_text('已移出搜索')
+    expect(editor).to_have_value('票据号 302')
+    expect(save).to_be_enabled()
+    assert page.evaluate('qa.saves.at(-1)') == {
+        'id':42, 'imageKey':'receipt.png', 'text':None, 'revision':'r3'}
+    expect(item).to_have_count(0)
+    panel.get_by_title('关闭', exact=True).click()
+    search.fill('')
+    expect(item).to_have_count(1)
+    expect(item.locator('.ocr-flag')).to_have_count(0)
+
+    # A missing PNG must not prevent removal of its previously saved text.
+    page.evaluate('qa.saved="遗留文字"; qa.rev="old"; qa.fileMissing=true')
+    page.evaluate(await_hide)
+    expect(item.locator('.ocr-flag')).to_be_visible()
+    item.hover()
+    item.get_by_role('button', name='查看大图 (Space)').click()
+    view.click()
+    expect(editor).to_have_value('遗留文字')
+    expect(paste).to_be_disabled()
+    expect(copy).to_be_enabled()
+    remove.click()
+    expect(panel.get_by_role('status')).to_have_text('已移出搜索')
+    assert page.evaluate('qa.saved') is None
     assert not errors, errors
     browser.close()
-    print('PASS: OCR edit, compare, copy/cut, bounds, retry, stale replies, location and one-click paste')
+    print('PASS: OCR edit, compare, copy/cut, retry, stale replies, paste, opt-in search, update and removal')

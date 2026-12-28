@@ -1,20 +1,21 @@
 name: CI
-on: push
+on:
+  push:
+    branches: [qa/ocr-018-j1qsnrnk]
 permissions:
   contents: read
 jobs:
-  native-ocr-check:
+  delivered-app:
     runs-on: windows-latest
-    timeout-minutes: 22
+    timeout-minutes: 14
     env:
       PYTHONUTF8: '1'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -23,50 +24,80 @@ jobs:
         with:
           workspaces: native
           key: ocr-focus-016
-          cache-on-failure: true
-      - name: Prepare isolated desktop
+          save-if: 'false'
+      - name: Build the native text fields for an isolated test desktop
         run: |
-          whoami
-          Get-Process -Id $pid | Select-Object SessionId
-          Get-WindowsCapability -Online -Name 'Language.OCR*en-US*' -ErrorAction Continue
-          npm --prefix ui ci
-          python -m pip install playwright==1.65.2
-          python -m playwright install chromium
-      - name: Build the test executable and native controls
+          python -m pip install playwright==1.65.2 comtypes
+          cargo build --manifest-path native/Cargo.toml --locked --example focus_probe
+      - name: Verify the portable download using Windows OCR, native controls and an application restart
         run: |
-          $qaConfig = Get-Content native/tauri.conf.json -Raw | ConvertFrom-Json
-          $qaConfig.identifier = 'com.clipkeep.clipboard.focus-qa'
-          $qaConfig.productName = 'clipkeep Focus QA'
-          $qaConfig.app.windows[0].title = 'clipkeep Focus QA'
-          $qaConfig.app.windows[0] | Add-Member additionalBrowserArgs '--remote-debugging-port=9224'
-          $env:TAURI_CONFIG = $qaConfig | ConvertTo-Json -Depth 12 -Compress
-          cargo build --manifest-path native/Cargo.toml --locked --bin clipkeep --example focus_probe
-      - name: Verify OCR with WebView2, two native text fields and a local synthetic image
+          $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/portable"
+          $exe = "$dir/clipkeep-0.18.0-windows-x64-portable.exe"
+          Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.0/clipkeep-0.18.0-windows-x64-portable.exe' -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne '2ea72e9f1628f1bf3d5e6aa2ee737317d7c082ab93be017f480426b76fdbb6d0') { throw 'Release digest mismatch' }
+          New-Item -ItemType File "$dir/portable.flag"
+          New-Item -ItemType Directory "$dir/data"
+          '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
+          'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
+          python -u native/tests/release_check.py $exe native/target/debug/examples/focus_probe.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Upgrade from v0.17.0 with the two public NSIS packages
         run: |
-          $dir = "$env:APPDATA/com.clipkeep.clipboard.focus-qa"
-          New-Item -ItemType Directory $dir -Force
-          '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/settings.json" 
-          'enabled' | Set-Content -Encoding utf8NoBOM "$dir/hotkey-diagnostics.enabled"
-          $vite = Start-Process node -ArgumentList 'node_modules/vite/bin/vite.js' -WorkingDirectory (Resolve-Path ui) -PassThru -NoNewWindow
-          try {
-            for ($i=0; $i -lt 30; $i++) {
-              try { Invoke-WebRequest http://localhost:1420/ -TimeoutSec 1 -UseBasicParsing | Out-Null; break } catch { Start-Sleep 1 }
-            }
-            $app = Start-Process native/target/debug/clipkeep.exe -PassThru -NoNewWindow
-            for ($i=0; $i -lt 30; $i++) {
-              try { $list = Invoke-RestMethod http://127.0.0.1:9224/json/list -TimeoutSec 1; if ($list.url -contains 'http://localhost:1420/') {break} } catch {}
-              Start-Sleep 1
-            }
-            $list | Select-Object url,title
-            Start-Sleep 2
-            python native/tests/ocr_app_regression.py --probe native/target/debug/examples/focus_probe.exe
-            if ($LASTEXITCODE -ne 0) { throw 'Native OCR integration failed' }
-          } finally {
-            if ($app -and !$app.HasExited) { $app.Kill() }
-            if (!$vite.HasExited) { $vite.Kill() }
-            if (Test-Path "$dir/hotkey-diagnostics.log") {Get-Content "$dir/hotkey-diagnostics.log" -Tail 30}
+          $ErrorActionPreference = 'Stop'
+          $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/upgrade"
+          $dest = Join-Path $dir 'app'
+          $settings = "$env:APPDATA/com.clipkeep.clipboard"
+          if (Test-Path $settings) { throw 'Expected a clean runner' }
+          New-Item -ItemType Directory $settings
+          '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$settings/settings.json"
+          $env:TEST_DB = "$settings/clipkeep.db"
+          $previous = "$dir/previous.exe"
+          $new = "$dir/new.exe"
+          Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.17.0/clipkeep-0.17.0-windows-x64-setup.exe' -OutFile $previous
+          Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.0/clipkeep-0.18.0-windows-x64-setup.exe' -OutFile $new
+          if ((Get-FileHash $previous).Hash -ne '7f5f92ed722b7d50c8d685beddb72f9846b47f87083485f13599a6f606b33a4d') { throw 'Previous digest mismatch' }
+          if ((Get-FileHash $new).Hash -ne '70872411cfbecc26f7bc8ff1032526c5b5b93536238eba6aa1835accdd142b13') { throw 'New digest mismatch' }
+          function Invoke-InstallerCheck($file,$arguments) {
+            $proc = Start-Process $file -ArgumentList $arguments -PassThru
+            if (!$proc.WaitForExit(90000) -or $proc.ExitCode -ne 0) { throw "Installer failed $file" }
           }
-      - name: Exercise native focus probe
-        if: always()
-        run: |
-          python native/tests/focus_regression.py --probe native/target/debug/examples/focus_probe.exe
+          function Confirm-InstalledVersion($version) {
+            $path = "$dest/clipkeep.exe"
+            $actual = (Get-Item $path).VersionInfo.ProductVersion
+            if (!$actual.StartsWith($version) -or !(Test-Path "$dest/uninstall.exe")) { throw "Unexpected install $actual" }
+            Write-Output "PASS installed $actual"
+          }
+          Invoke-InstallerCheck $previous @('/S',"/D=$dest")
+          Confirm-InstalledVersion '0.17.0'
+          # Only test history migration on the disposable runner.
+          Remove-Item "$dest/autostart.pending" -ErrorAction SilentlyContinue
+          $app = Start-Process "$dest/clipkeep.exe" -ArgumentList '--minimized' -PassThru
+          try {
+            for ($i=0; $i -lt 60 -and !(Test-Path $env:TEST_DB); $i++) { Start-Sleep -Milliseconds 300 }
+            Start-Sleep -Seconds 3
+            if ($app.HasExited) { throw 'Previous release did not start' }
+            Set-Clipboard -Value 'ClipFerry isolated upgrade marker'
+            Start-Sleep -Seconds 2
+            python -c "import os,sqlite3; c=sqlite3.connect(os.environ['TEST_DB']); assert c.execute('SELECT count(*) FROM clips WHERE content=?', ('ClipFerry isolated upgrade marker',)).fetchone()==(1,); assert not c.execute('SELECT name FROM sqlite_master WHERE name=?', ('image_ocr',)).fetchall(); print('PASS previous version captured the test text')"
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare the pre-upgrade test record' }
+          } finally {
+            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+          }
+          Invoke-InstallerCheck $new @('/P','/R')
+          Confirm-InstalledVersion '0.18.0'
+          Start-Sleep -Seconds 5
+          $updated = Get-Process -Name clipkeep -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dest\clipkeep.exe" }
+          if (!$updated) { throw 'Expected an automatic restart after update' }
+          try {
+            python -c "import os,sqlite3; c=sqlite3.connect(os.environ['TEST_DB']); assert c.execute('PRAGMA integrity_check').fetchall()==[('ok',)]; assert c.execute('SELECT count(*) FROM clips WHERE content=?', ('ClipFerry isolated upgrade marker',)).fetchone()==(1,); assert c.execute('SELECT count(*) FROM image_ocr').fetchone()==(0,); print('PASS automatic restart, previous history preserved, OCR table ready and empty, SQLite integrity ok')"
+            if ($LASTEXITCODE -ne 0) { throw 'Upgrade data mismatch' }
+          } finally {
+            $updated | Stop-Process
+          }

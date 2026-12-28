@@ -63,7 +63,7 @@ mockIPC(async (cmd, args = {}) => {
     if (args.revision === 'original') { qa.review='revised'; return null; }
     return {deletedCount:1,imageCount:0,freedBytes:2048,protectedCount:0};
   }
-  if (cmd === 'preview_import') return {count:12,imageCount:3,duplicateCount:4,groupCount:2};
+  if (cmd === 'preview_import') return {count:12,imageCount:3,ocrCount:2,duplicateCount:4,groupCount:2};
   if (cmd === 'confirm_import') return '已导入 8 条记录';
   if (cmd === 'cancel_import') return;
   return false;
@@ -292,6 +292,7 @@ with sync_playwright() as playwright:
     page.get_by_role('button', name='选择备份').click()
     import_dialog = page.get_by_role('dialog', name='备份导入预览')
     expect(import_dialog).to_contain_text('12 条记录，3 张图片，2 个分组')
+    expect(import_dialog).to_contain_text('2 张图片带有可搜索的文字')
     expect(import_dialog).to_contain_text('4 条已存在')
     assert calls('preview_import') == [{}]
     import_dialog.get_by_text('取消', exact=True).click()

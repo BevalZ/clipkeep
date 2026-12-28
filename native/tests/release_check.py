@@ -1,0 +1,253 @@
+"""Test the v0.18.0 portable download with Windows UI Automation in a clean CI desktop."""
+import os
+from pathlib import Path
+from contextlib import closing, contextmanager
+import ctypes as c
+import sqlite3
+import subprocess
+import sys
+import time
+from comtypes.client import GetModule, CreateObject
+from comtypes import COMError
+from focus_regression import Probe, wait_text
+from ocr_app_regression import set_test_image
+
+assert os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+exe = Path(sys.argv[1]).resolve()
+assert exe.parent.parent == Path(os.environ['RUNNER_TEMP']).resolve()
+probe = Path(sys.argv[2]).resolve()
+db = exe.parent / 'data' / 'clipkeep.db'
+log = db.with_name('hotkey-diagnostics.log')
+uia = GetModule('UIAutomationCore.dll')
+client = CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
+user32 = c.windll.user32
+user32.GetForegroundWindow.restype = c.c_void_p
+user32.GetClipboardSequenceNumber.restype = c.c_uint
+saved = '车票 Ferryticket128'
+updated = '收据 Receipt302'
+dims = '768 × 192'
+
+class Keyboard(c.Structure):
+    _fields_ = [('vk', c.c_ushort), ('scan', c.c_ushort), ('flags', c.c_uint),
+                ('time', c.c_uint), ('info', c.c_size_t)]
+
+class Input(c.Structure):
+    _fields_ = [('kind', c.c_uint), ('keyboard', Keyboard), ('padding', c.c_uint64)]
+
+assert c.sizeof(Input) == 40
+
+def wait(label, condition, timeout=12):
+    until = time.monotonic() + timeout
+    last_error = None
+    while time.monotonic() < until:
+        try:
+            result = condition()
+            if result:
+                return result
+        except (COMError, sqlite3.OperationalError, OSError) as err:
+            last_error = err
+        time.sleep(.15)
+    raise AssertionError((label, last_error))
+
+def rows(sql):
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro', uri=True)) as con:
+        return con.execute(sql).fetchall()
+
+def image():
+    return rows("SELECT id,size,content FROM clips WHERE kind='image' AND width=768 AND height=192 AND delete_at IS NULL")
+
+def body():
+    return rows('SELECT clip_id,body FROM image_ocr')
+
+def unchanged(original, expected):
+    clip_id,size,path = original
+    assert body() == ([(clip_id,expected)] if expected else []), body()
+    assert image() == [(clip_id,size+len(expected.encode()),path)], image()
+    assert not rows("SELECT id FROM clips WHERE kind='text' AND (content LIKE '%Ferryticket%' OR content LIKE '%Receipt302%' OR content LIKE '%128.00%')")
+    assert rows('PRAGMA integrity_check') == [('ok',)]
+
+def foreground():
+    return keys.call('foreground-process') == app.pid
+
+def desktop():
+    assert foreground(), 'Only inspect the tested application'
+    return client.ElementFromHandle(user32.GetForegroundWindow())
+
+def find(kind=None, name=None, focused=False):
+    terms = []
+    if name:
+        terms.append(client.CreatePropertyCondition(30005, name))
+    if kind:
+        terms.append(client.CreatePropertyCondition(30003, kind))
+    if focused:
+        terms.append(client.CreatePropertyCondition(30008, True))
+    cond = terms[0]
+    for term in terms[1:]:
+        cond = client.CreateAndCondition(cond, term)
+    return desktop().FindFirst(4, cond)
+
+def diagnose():
+    if not foreground():
+        print('No longer in foreground')
+        return
+    children = desktop().FindAll(4, client.CreateTrueCondition())
+    for i in range(min(90, children.Length)):
+        item = children.GetElement(i)
+        if item.CurrentName or item.CurrentHasKeyboardFocus:
+            print(item.CurrentControlType, (item.CurrentName or '')[:90], 'focused' if item.CurrentHasKeyboardFocus else '')
+
+def send(events):
+    assert foreground()
+    inputs = (Input*len(events))(*[Input(1,Keyboard(vk,scan,flags,0,0),0) for vk,scan,flags in events])
+    assert user32.SendInput(len(inputs),inputs,40) == len(inputs)
+    time.sleep(.14)
+
+def press(*codes):
+    send([(key,0,0) for key in codes] + [(key,0,2) for key in reversed(codes)])
+
+def value(control):
+    return control.GetCurrentPattern(10002).QueryInterface(uia.IUIAutomationValuePattern).CurrentValue
+
+def fill(content):
+    wait('focused edit field',lambda: find(50004,focused=True))
+    press(17,65)
+    send([(0,ord(char),flag) for char in content for flag in (4,6)])
+    wait('entered '+content,lambda: (item:=find(50004,focused=True)) and value(item)==content)
+
+def invoke(name):
+    def enabled():
+        el = find(50000,name)
+        return el if el and el.CurrentIsEnabled else None
+    item = wait('available button '+name,enabled)
+    print('Invoking', name)
+    item.GetCurrentPattern(10000).QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
+    time.sleep(.25)
+
+def check_text(name):
+    wait(name, lambda: find(name=name))
+
+def search(text, match=True):
+    fill(text)
+    check_text('1 条' if match else '0 条')
+    if match:
+        check_text(dims)
+        check_text('OCR')
+    else:
+        assert not find(name=dims)
+    print('PASS: query', text, 'matched' if match else 'no matches')
+
+def show():
+    target.call('focus',index=0)
+    assert target.call('hotkey')
+    wait('app in foreground', foreground)
+    wait('search ready',lambda: find(50004,focused=True))
+    check_text(dims)
+    return target.call('text')
+
+def editor():
+    return find(50004,'OCR 识别结果',True)
+
+@contextmanager
+def launch():
+    global app
+    log.unlink(missing_ok=True)
+    app = subprocess.Popen([str(exe),'--minimized'])
+    try:
+        def ready():
+            if app.poll() is not None:
+                raise RuntimeError('Portable process exited prematurely')
+            return db.exists() and b'hook-installed' in log.read_bytes()
+        wait('portable app ready', ready,30)
+        time.sleep(2)
+        yield
+    except Exception:
+        try:
+            diagnose()
+        except Exception as err:
+            print('UI Automation diagnostic error',err)
+        raise
+    finally:
+        if app.poll() is None:
+            app.terminate()
+        app.wait(timeout=10)
+        time.sleep(1)
+
+def run():
+    keys.call('clipboard',text='ClipFerry QA')
+    with launch():
+        set_test_image()
+        orig, = wait('image persisted', image)
+        seq = user32.GetClipboardSequenceNumber()
+        before = show()
+        press(32)
+        invoke('识别文字')
+        wait('English OCR captured amount',lambda: (el:=editor()) and '128' in value(el),25)
+        fill(saved)
+        unchanged(orig,'')
+        print('PASS: Windows OCR, corrections stay out of storage until opt-in')
+        invoke('加入搜索')
+        wait('saved', lambda: body()==[(orig[0],saved)])
+        unchanged(orig,saved)
+        wait('editor refocused', editor)
+        fill('Unsaved text')
+        press(27)
+        press(27)
+        unchanged(orig,saved)
+        assert user32.GetClipboardSequenceNumber()==seq and target.call('text')==before
+        print('PASS: saved opt-in text, extra draft discarded, UTF-8 quota, clipboard and controls unchanged')
+    with launch():
+        before = show()
+        seq = user32.GetClipboardSequenceNumber()
+        unchanged(orig,saved)
+        search('Ferryticket128')
+        search('/ocr missing0777',False)
+        search('/ocr Ferryticket128')
+        press(17,32)
+        invoke('查看文字')
+        wait('reopened saved text',lambda: (el:=editor()) and value(el)==saved)
+        fill(updated)
+        invoke('更新文字')
+        wait('editor refocused after update', editor)
+        wait('updated', lambda: body()==[(orig[0],updated)])
+        unchanged(orig,updated)
+        press(27)
+        press(27)
+        wait('search refocused',lambda: find(50004,focused=True))
+        check_text('0 条')
+        search('Ferryticket128',False)
+        search('/ocr Receipt302')
+        press(17,32)
+        invoke('查看文字')
+        wait('reopened updated text',lambda: (el:=editor()) and value(el)==updated)
+        invoke('移出搜索')
+        wait('removed',lambda: not body())
+        unchanged(orig,'')
+        assert user32.GetClipboardSequenceNumber()==seq and target.call('text')==before
+        print('PASS: restart, normal and /ocr search, update and removal, image and both controls preserved')
+        wait('retained local draft',lambda: (el:=editor()) and value(el)==updated)
+        press(17,13)
+        after = wait_text(target,0,'左'+updated+'右')
+        assert after[1]==before[1]
+        time.sleep(.75)
+        unchanged(orig,'')
+        print('PASS: explicit paste reached original caret without creating a text history entry')
+    with launch():
+        show()
+        unchanged(orig,'')
+        search('Receipt302',False)
+        search('/ocr Receipt302',False)
+        fill('/img')
+        check_text(dims)
+        assert not find(name='OCR')
+        print('PASS: removed text stays absent after restart, original image still available')
+
+target = Probe(probe, '--target')
+keys = Probe(probe)
+try:
+    run()
+finally:
+    try:
+        keys.call('restore-clipboard')
+    finally:
+        target.close()
+        keys.close()

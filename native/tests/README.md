@@ -49,7 +49,9 @@ python native/tests/ocr_app_regression.py --probe native/target/debug/examples/f
 
 脚本创建一张含金额的测试图，检查 Windows OCR 输出、对照原图、选区复制与剪切、全文复制和原光标粘贴。脚本会临时删除这张图片并撤销删除，检查粘贴失败后能否复制修改稿。还会验证取消固定时失焦清除草稿、固定时切换输入框阻止粘贴，以及编辑后的文字没有进入历史。测试图片会留在 QA 数据目录中。
 
-前端模拟回归可在 Vite 运行时单独执行 `python ui/tests/ocr_smoke.py`，覆盖输入法、超长文本、资源管理器重命名、定位、重试和旧请求等情况。
+脚本还会主动保存纠正后的图片文字，在普通搜索和 `/ocr` 中查找原图，验证未保存的修改随预览关闭而丢弃。最后更新并移除已保存的文字，检查原图、剪贴板和两个输入框的内容保持不变。
+
+前端模拟回归可在 Vite 运行时单独执行 `python ui/tests/ocr_smoke.py`，覆盖输入法、超长文本、资源管理器重命名、定位、重试、旧请求和保存失败等情况。
 
 交付 EXE 启动后，还可运行 `focus_release_smoke.py --exe <交付EXE> --pid <已核实的修复版进程ID> --probe <focus_probe.exe>`。该检查通过真实单实例唤起和原生按键验证 Enter、Ctrl+1、Shift+Enter、Esc，断言窗口确实属于给定进程，且返回两个原生控件各自的光标位置。
 

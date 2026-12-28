@@ -141,10 +141,42 @@ fn main() {
         assert!(count >= 100, "overlap requires at least 100 rows");
         measure_overlap(&path, &conn);
     }
+    if std::env::args().nth(3).as_deref() == Some("--ocr") {
+        measure_ocr(&conn);
+    }
     drop(conn);
     measure("open_existing", 3, || {
         black_box(db::open(&path).unwrap());
     });
+}
+
+// Start with no saved text, then add sparse and dense image annotations.
+fn measure_ocr(conn: &rusqlite::Connection) {
+    measure("ocr_empty", 21, || {
+        assert!(
+            db::list_page(conn, Scope::All, "/ocr", 0, 81)
+                .unwrap()
+                .is_empty()
+        );
+    });
+    for (stride, density) in [(1000, "sparse"), (10, "dense")] {
+        conn.execute(
+            "INSERT OR IGNORE INTO image_ocr(clip_id,body)
+             SELECT id,'票据编号 '||id FROM clips WHERE kind='image' AND (id-1)%?1=0",
+            [stride],
+        )
+        .unwrap();
+        let count = conn
+            .query_row("SELECT count(*) FROM image_ocr", [], |r| r.get::<_, i64>(0))
+            .unwrap() as usize;
+        println!("ocr_{density}_count={count}");
+        let offset = count.saturating_sub(3);
+        measure(&format!("ocr_{density}_near_end"), 21, || {
+            let rows = db::list_page(conn, Scope::All, "/ocr 票据", offset, 81).unwrap();
+            assert_eq!(rows.len(), count - offset);
+            assert!(rows.iter().all(|c| c.has_ocr && c.preview.is_empty()));
+        });
+    }
 }
 
 // Time the actual panel reader while a new clip is saved on the writer.
