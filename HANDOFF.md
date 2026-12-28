@@ -4,7 +4,23 @@
 
 ## N3 性能机制优化
 
-N2 已在 `a2a4d92` 完成并推送，先领取 C2。使用 [storage_perf](native/core-tests/src/bin/storage_perf.rs) 在 Linux x64 的 tmpfs 上复测 10 万条合成历史，重点检查 1 万张已保存文字的图片在 `/ocr 票据` 偏移 9,997 时的 p50、p95。C2 之后再进入 C1 评估，G-C1 由负责人选型。未获发布授权。
+候选版 v0.19.0。N2 已在 `a2a4d92` 完成。N3 从 `650c4cc` 开始，C2 独立完成，随后进入 C1 评估。未改产品 schema，未获发布授权。Windows 启动、常驻 / 峰值内存和实际交互仍属 N3 未完成范围。
+
+### 实际验证 · C2
+
+2026-12-28 UTC，Linux x64，代码和回归 `ad1b3ee`。原查询与新实现使用相同的扩充版 [storage_perf](native/core-tests/src/bin/storage_perf.rs)。10 万条历史、1 万张保存文字的图片，`/ocr 票据` 偏移 9,997，热 p50 / p95 从 27.363 / 27.704 ms 降至 **9.149 / 9.432 ms**，新连接 10.653 / 11.121 ms。冷热各 21 次，达到 p50 ≤15 ms。空库、稀疏和低命中场景冷 p50 额外开销至多 0.099 ms。见 [前后对照、复现及 clip-5 提案](PERFORMANCE.md#n3-c2--图片文字分页)。
+
+```sh
+cargo run --locked --release --manifest-path native/core-tests/Cargo.toml --bin storage_perf -- /tmp 100000 --ocr
+for manifest in native/core-tests/Cargo.toml native/Cargo.toml; do
+  cargo fmt --manifest-path "$manifest" --all -- --check
+  cargo clippy --manifest-path "$manifest" --locked --all-targets -- -D warnings
+  cargo test --manifest-path "$manifest" --locked
+done
+cargo clippy --locked --manifest-path native/Cargo.toml --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+```
+
+release 基准用 Rust 1.101.0，格式、严格 Clippy、测试用已配齐 Clippy 和 Windows GNU 目标的 Rust 1.100.1。核心 94 项、[OCR 分页](native/core-tests/tests/ocr_paging.rs) 4 项、Linux 桌面 132 项均通过。两套测试有重叠。Windows GNU 只做静态检查，未据此推断实机体验。
 
 ## N2 功能与界面验收清单
 
