@@ -2816,11 +2816,14 @@ fn show_main(app: &AppHandle) {
         PRESERVE_EDITOR_MODE.store(false, Ordering::Relaxed);
         if let Err(e) = w.set_focusable(true) {
             focus::cancel();
+            let _ = w.emit("window-hidden", ());
             win::log_diagnostic(&format!("set-focusable-failed {e}"));
             return;
         }
         let _ = w.unminimize();
         if let Err(e) = w.show() {
+            focus::cancel();
+            let _ = w.emit("window-hidden", ());
             win::log_diagnostic(&format!("show-main-failed {e}"));
             eprintln!("show main window failed: {e}");
             return;

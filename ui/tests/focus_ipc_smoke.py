@@ -154,6 +154,16 @@ with sync_playwright() as p:
     expect(item).to_be_visible()
     assert count('list_clips')==2
 
+    # If the native child has focus before the input element does, printable
+    # keys are captured from the document and inserted once the field mounts.
+    event('window-hidden')
+    page.evaluate('() => document.activeElement?.blur()')
+    page.keyboard.type('/img')
+    expect(search).to_have_value('/img')
+    event('window-shown',False)
+    expect(item).to_be_visible()
+    assert page.evaluate('qaCalls.filter(c=>c.cmd==="list_clips").at(-1).args.query') == '/img'
+
     # Keep an active IME composition on the same input across activation.
     event('window-hidden')
     expect(search).to_be_focused()

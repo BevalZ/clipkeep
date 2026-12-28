@@ -1779,7 +1779,35 @@ function cycleTab(dir: number) {
 }
 
 function onKey(e: KeyboardEvent) {
-  if (!windowShown.value) return;
+  if (!windowShown.value) {
+    // Windows can deliver the first key after Win+V while the WebView child is
+    // active but before the input element has received focus. Keep printable
+    // characters typed during that short interval instead of letting them land
+    // on the document body and disappear. The normal input path still handles
+    // keys when it is already the event target.
+    if (
+      windows &&
+      e.target !== searchEl.value &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.metaKey &&
+      !e.isComposing &&
+      e.keyCode !== 229 &&
+      e.key.length === 1
+    ) {
+      e.preventDefault();
+      const input = searchEl.value;
+      const start = input?.selectionStart ?? query.value.length;
+      const end = input?.selectionEnd ?? start;
+      query.value = query.value.slice(0, start) + e.key + query.value.slice(end);
+      nextTick(() => {
+        input?.focus({ preventScroll: true });
+        const caret = start + e.key.length;
+        input?.setSelectionRange(caret, caret);
+      });
+    }
+    return;
+  }
   // IME confirmation/navigation belongs to the input method, including WebView's 229 fallback.
   if (e.isComposing || e.keyCode === 229) return;
   if (details.value) {

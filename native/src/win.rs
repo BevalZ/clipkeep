@@ -13,16 +13,15 @@ use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetW
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, SetFocus,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VK_CONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_3, VK_RMENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CallNextHookEx, DispatchMessageW, EVENT_OBJECT_FOCUS,
     EVENT_SYSTEM_FOREGROUND, GA_ROOT, GetAncestor, GetForegroundWindow, GetMessageW,
-    GetWindow, GetWindowThreadProcessId, HC_ACTION, HHOOK, IsHungAppWindow, IsWindow, IsWindowVisible,
+    GetWindowThreadProcessId, HC_ACTION, HHOOK, IsHungAppWindow, IsWindow, IsWindowVisible,
     KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, OBJID_WINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
     SetForegroundWindow, SetTimer, SetWindowsHookExW, ShowWindow, TranslateMessage,
-    GW_CHILD,
     UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
     WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
@@ -524,18 +523,36 @@ pub fn force_foreground(hwnd: HWND) {
         let fg = GetForegroundWindow();
         if fg == hwnd {
             log_diagnostic("panel already foreground");
-            let child = GetWindow(hwnd, GW_CHILD);
-            if !child.is_null() {
-                SetFocus(child);
-            }
             return;
         }
+        if SetForegroundWindow(hwnd) != 0 {
+            log_diagnostic("direct foreground");
+            return;
+        }
+        if std::env::var_os("QA_SEPARATE_QUEUE").is_some() {
+            let target = hwnd as usize;
+            let previous = fg as usize;
+            let _ = thread::spawn(move || {
+                let hwnd = target as HWND;
+                let fg = previous as HWND;
+                if GetForegroundWindow() != fg || fg.is_null() || IsHungAppWindow(fg) != 0 {
+                    return;
+                }
+                let fg_thread = GetWindowThreadProcessId(fg, null_mut());
+                let me = GetCurrentThreadId();
+                if fg_thread != 0 && AttachThreadInput(me, fg_thread, 1) != 0 {
+                    let ok = SetForegroundWindow(hwnd);
+                    AttachThreadInput(me, fg_thread, 0);
+                    log_diagnostic(&format!("independent activation {ok}"));
+                } else {
+                    log_diagnostic("independent attachment failed");
+                }
+            }).join();
+            return;
+        }
+        log_diagnostic("attach fallback");
         let fg_thread = GetWindowThreadProcessId(fg, null_mut());
         let me = GetCurrentThreadId();
-        // Attach before activation and focus the WebView child while both queues are
-        // joined. This makes the browser input target ready before GetForegroundWindow
-        // reports the panel, avoiding a race where the first characters arrive while
-        // WebView2 is still moving focus from its parent window.
         let attached = !fg.is_null()
             && IsHungAppWindow(fg) == 0
             && fg_thread != 0
@@ -543,9 +560,6 @@ pub fn force_foreground(hwnd: HWND) {
             && AttachThreadInput(me, fg_thread, 1) != 0;
         BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
-        let child = GetWindow(hwnd, GW_CHILD);
-        let focused = if child.is_null() { SetFocus(hwnd) } else { SetFocus(child) };
-        log_diagnostic(&format!("foreground focused={} child={:?}", !focused.is_null(), child));
         if attached {
             AttachThreadInput(me, fg_thread, 0);
         }
