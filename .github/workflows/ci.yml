@@ -139,7 +139,9 @@ jobs:
             if ! kill -0 "$emulator_pid" || (( SECONDS > 360 )); then tail -60 /tmp/emulator.log; exit 1; fi
             sleep 3
           done
-          adb shell input keyevent 82
+          adb shell svc power stayon true
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
           for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$setting" 0
           done
@@ -152,10 +154,17 @@ jobs:
             'StorageTest#testQuotaTrimmingAndDeletingImagesStillRemoveFiles'
             'PreviewLifecycleTest#locateAcrossPageBoundaryAndCenterVariableHeightCards'
             'PreviewLifecycleTest#returnAfterReceiveStopAndRecreate'
+            'PreviewLifecycleTest#queuedPreviewDoesNotReappearAfterBackgroundAndReturn'
           )
           for test in "${tests[@]}"; do
+            echo "Running $test"
             adb shell am instrument -w -e class "$pkg.$test" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/location-test.log
-            grep -F 'OK (1 test)' /tmp/location-test.log || { adb logcat -d -t 100 AndroidRuntime:E TestRunner:E '*:S'; exit 1; }
+            if ! grep -Fq 'OK (1 test)' /tmp/location-test.log; then
+              adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
+              adb shell dumpsys power | grep 'mWakefulness=' || true
+              adb logcat -d AndroidRuntime:E TestRunner:E '*:S' | tail -100
+              exit 1
+            fi
           done
       - uses: actions/upload-artifact@v4
         with:

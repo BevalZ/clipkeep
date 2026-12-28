@@ -2,6 +2,7 @@ package com.clipkeep.android;
 
 import android.app.*;
 import android.content.*;
+import android.graphics.Rect;
 import android.os.ParcelFileDescriptor;
 import android.view.*;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -11,6 +12,7 @@ import android.widget.TextView;
 import androidx.lifecycle.Lifecycle;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
+import org.junit.Before;
 import org.junit.Test;
 import static org.junit.Assert.*;
 import java.io.*;
@@ -18,10 +20,19 @@ import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 
 public class PreviewLifecycleTest {
+    private UiAutomation ui;
+
+    @Before public void connectBeforeOpeningWindows() {
+        // Observe the Activity and dialog focus events from the start.
+        ui = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+    }
+
     private void await(BooleanSupplier condition) throws Exception {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!condition.getAsBoolean() && System.nanoTime() < until) Thread.sleep(50);
-        assertTrue(condition.getAsBoolean());
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() >= until) fail("Timed out waiting for history state");
+            Thread.sleep(50);
+        }
     }
     private ListView list(View view) {
         if (view instanceof ListView) return (ListView)view;
@@ -30,23 +41,36 @@ public class PreviewLifecycleTest {
         }
         return null;
     }
-    private boolean visible(UiAutomation ui, String text) {
+    private boolean visible(String text, Rect bounds) {
         AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-        return root != null && root.findAccessibilityNodeInfosByText(text).stream().anyMatch(node -> text.contentEquals(node.getText()));
-    }
-    private void click(UiAutomation ui, String text) throws Exception {
-        await(() -> visible(ui, text));
-        for (AccessibilityNodeInfo node : ui.getRootInActiveWindow().findAccessibilityNodeInfosByText(text)) {
-            if (!text.contentEquals(node.getText())) continue;
-            android.graphics.Rect bounds = new android.graphics.Rect(); node.getBoundsInScreen(bounds);
-            long now = android.os.SystemClock.uptimeMillis();
-            MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, bounds.centerX(), bounds.centerY(), 0);
-            MotionEvent up = MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, bounds.centerX(), bounds.centerY(), 0);
-            try { assertTrue(ui.injectInputEvent(down, true)); assertTrue(ui.injectInputEvent(up, true)); }
-            finally { down.recycle(); up.recycle(); }
-            return;
+        if (root == null) return false;
+        for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText(text)) {
+            if (!node.isVisibleToUser() || !text.contentEquals(node.getText())) continue;
+            node.getBoundsInScreen(bounds);
+            if (!bounds.isEmpty()) return true;
         }
-        fail("Missing " + text);
+        return false;
+    }
+    private Rect awaitText(String text) throws Exception {
+        Rect bounds = new Rect();
+        try {
+            await(() -> visible(text, bounds));
+        } catch (AssertionError error) {
+            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            throw new AssertionError("Missing " + text + ", active window: " +
+                (root == null ? "none" : root.getPackageName() + "/" + root.getClassName()), error);
+        }
+        return bounds;
+    }
+    private void click(String text) throws Exception {
+        Rect bounds = awaitText(text);
+        long now = android.os.SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, bounds.centerX(), bounds.centerY(), 0);
+        MotionEvent up = MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, bounds.centerX(), bounds.centerY(), 0);
+        down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try { assertTrue(ui.injectInputEvent(down, true)); assertTrue(ui.injectInputEvent(up, true)); }
+        finally { down.recycle(); up.recycle(); }
     }
     @Test public void locateAcrossPageBoundaryAndCenterVariableHeightCards() throws Exception {
         Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
@@ -80,15 +104,17 @@ public class PreviewLifecycleTest {
                 instrumentation.runOnMainSync(() -> search.setText(i == 79 ? "图片" : "record-" + i + "!"));
                 await(() -> {
                     boolean[] ready = {false};
-                    instrumentation.runOnMainSync(() -> ready[0] = history.getCount() == 1 && history.getItemIdAtPosition(0) == ids[i]);
+                    instrumentation.runOnMainSync(() -> ready[0] = activity.hasWindowFocus() && history.isShown()
+                        && history.getCount() == 1 && history.getItemIdAtPosition(0) == ids[i]
+                        && history.getChildAt(0) != null && history.getChildAt(0).isLaidOut());
                     return ready[0];
                 });
                 instrumentation.runOnMainSync(() -> history.getOnItemLongClickListener().onItemLongClick(history, history.getChildAt(0), 0, ids[i]));
                 if (i == 80 || i == 79) {
-                    click(instrumentation.getUiAutomation(), "预览");
-                    await(() -> visible(instrumentation.getUiAutomation(), i == 79 ? "图片预览" : "文本预览"));
+                    click("预览");
+                    awaitText(i == 79 ? "图片预览" : "文本预览");
                 }
-                click(instrumentation.getUiAutomation(), "定位到历史记录");
+                click("定位到历史记录");
                 String[] details = {""};
                 long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
                 do {
@@ -159,15 +185,15 @@ public class PreviewLifecycleTest {
         long target = app.store.save("查找的记录");
         app.store.toggle(target, true);
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            click(instrumentation.getUiAutomation(), "收藏");
+            click("收藏");
             scenario.onActivity(activity -> search(activity).setText("查找"));
-            await(() -> visible(instrumentation.getUiAutomation(), "查找的记录"));
+            awaitText("查找的记录");
             scenario.onActivity(activity -> {
                 ListView list = list(activity.getWindow().getDecorView());
                 assertEquals(1, list.getCount());
                 list.getOnItemLongClickListener().onItemLongClick(list, list.getChildAt(0), 0, target);
             });
-            click(instrumentation.getUiAutomation(), "定位到历史记录");
+            click("定位到历史记录");
             awaitTarget(scenario, target, 7, "");
             app.store.save("查找的记录（未收藏）");
             scenario.onActivity(activity -> app.notifyChanged(null));
@@ -178,10 +204,10 @@ public class PreviewLifecycleTest {
             awaitTarget(scenario, target, 9, "");
             scenario.recreate();
             awaitTarget(scenario, target, 9, "");
-            click(instrumentation.getUiAutomation(), "返回搜索结果");
+            click("返回搜索结果");
             awaitTarget(scenario, target, 1, "查找");
-            assertTrue(visible(instrumentation.getUiAutomation(), "全部"));
-            assertFalse(visible(instrumentation.getUiAutomation(), "返回搜索结果"));
+            awaitText("全部");
+            assertFalse(visible("返回搜索结果", new Rect()));
             // A reused SQLite row ID must not transfer the highlight to a
             // different record, even if the replacement also matches.
             app.store.delete(target);
@@ -189,7 +215,7 @@ public class PreviewLifecycleTest {
             app.store.getWritableDatabase().execSQL("UPDATE clips SET _id=?,favorite=1 WHERE _id=?",
                 new Object[]{target, other});
             scenario.onActivity(activity -> app.notifyChanged(null));
-            await(() -> visible(instrumentation.getUiAutomation(), "查找替代项"));
+            awaitText("查找替代项");
             scenario.onActivity(activity -> {
                 ListView list = list(activity.getWindow().getDecorView());
                 assertEquals(1, list.getCount());
@@ -228,29 +254,29 @@ public class PreviewLifecycleTest {
             instrumentation.runOnMainSync(() -> target[0] = list(activity.getWindow().getDecorView()));
             await(() -> {
                 boolean[] ready = {false};
-                instrumentation.runOnMainSync(() -> ready[0] = target[0].getCount() > 0);
+                instrumentation.runOnMainSync(() -> ready[0] = activity.hasWindowFocus() && target[0].getChildAt(0) != null);
                 return ready[0];
             });
             app.worker.execute(() -> { blocked.countDown(); try { release.await(10, TimeUnit.SECONDS); } catch (InterruptedException error) { Thread.currentThread().interrupt(); } });
             assertTrue(blocked.await(3, TimeUnit.SECONDS));
             instrumentation.runOnMainSync(() -> target[0].getOnItemLongClickListener().onItemLongClick(target[0], target[0].getChildAt(0), 0, id));
-            click(instrumentation.getUiAutomation(), "预览");
+            click("预览");
             // Wait for the click to queue its work before leaving the activity.
             instrumentation.waitForIdleSync();
             assertTrue(app.worker.getQueue().size() > 0);
-            try (ParcelFileDescriptor command = instrumentation.getUiAutomation().executeShellCommand("input keyevent KEYCODE_HOME");
+            try (ParcelFileDescriptor command = ui.executeShellCommand("input keyevent KEYCODE_HOME");
                  InputStream output = new FileInputStream(command.getFileDescriptor())) { while (output.read() != -1) { } }
             assertTrue(stopped.await(3, TimeUnit.SECONDS));
             context.startActivity(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             await(activity::hasWindowFocus);
             release.countDown(); app.worker.submit(() -> { }).get(5, TimeUnit.SECONDS);
             instrumentation.waitForIdleSync();
-            assertFalse(visible(instrumentation.getUiAutomation(), "图片预览"));
+            assertFalse(visible("图片预览", new Rect()));
             // A fresh request still works after the stale request was discarded.
             instrumentation.runOnMainSync(() -> target[0].getOnItemLongClickListener().onItemLongClick(target[0], target[0].getChildAt(0), 0, id));
-            click(instrumentation.getUiAutomation(), "预览");
-            await(() -> visible(instrumentation.getUiAutomation(), "图片预览"));
-            click(instrumentation.getUiAutomation(), "关闭");
+            click("预览");
+            awaitText("图片预览");
+            click("关闭");
         } finally {
             release.countDown(); app.unregisterActivityLifecycleCallbacks(callbacks);
             instrumentation.runOnMainSync(activity::finish); instrumentation.waitForIdleSync();
