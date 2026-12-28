@@ -10,6 +10,8 @@ pub mod db;
 pub mod images;
 #[path = "../../src/lan_wire.rs"]
 mod lan_wire;
+#[path = "../../src/ocr.rs"]
+mod ocr;
 
 #[path = "../../src/lan_address.rs"]
 mod lan_address;

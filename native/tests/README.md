@@ -39,7 +39,17 @@ Remove-Item Env:TAURI_CONFIG
 python native/tests/focus_app_regression.py --probe native/target/debug/examples/focus_probe.exe
 ```
 
-该脚本检查独立数据目录后才进行操作，使用真实 IPC、Ctrl+Alt+V 钩子、鼠标、Enter、Ctrl+1、Shift+Enter、Esc 和关闭按钮；还覆盖外部隐藏、4096×4096 图片准备及取消后快速唤起。不要同时运行两组桌面测试。
+该脚本检查独立数据目录后才进行操作，使用真实 IPC、Ctrl+Alt+V 钩子、鼠标、Enter、Ctrl+1、Shift+Enter、Esc 和关闭按钮。还会验证外部隐藏、4096×4096 图片准备及取消后快速唤起。不要同时运行两组桌面测试。
+
+如需验证图片文字预览，在单独的 QA 实例中确保启用图片采集、关闭固定窗口，并安装 Windows 英语 OCR 组件。保持上面的 Vite 和调试配置，运行以下命令。
+
+```powershell
+python native/tests/ocr_app_regression.py --probe native/target/debug/examples/focus_probe.exe
+```
+
+脚本创建一张含金额的测试图，检查 Windows OCR 输出、对照原图、选区复制与剪切、全文复制和原光标粘贴。脚本会临时删除这张图片并撤销删除，检查粘贴失败后能否复制修改稿。还会验证取消固定时失焦清除草稿、固定时切换输入框阻止粘贴，以及编辑后的文字没有进入历史。测试图片会留在 QA 数据目录中。
+
+前端模拟回归可在 Vite 运行时单独执行 `python ui/tests/ocr_smoke.py`，覆盖输入法、超长文本、资源管理器重命名、定位、重试和旧请求等情况。
 
 交付 EXE 启动后，还可运行 `focus_release_smoke.py --exe <交付EXE> --pid <已核实的修复版进程ID> --probe <focus_probe.exe>`。该检查通过真实单实例唤起和原生按键验证 Enter、Ctrl+1、Shift+Enter、Esc，断言窗口确实属于给定进程，且返回两个原生控件各自的光标位置。
 

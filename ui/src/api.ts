@@ -29,6 +29,12 @@ export interface TemplatePreview {
   masked: boolean;
 }
 
+export interface OcrDraft {
+  text: string;
+  imageKey: string;
+  session: number;
+}
+
 export interface Group {
   id: number;
   name: string;
@@ -143,6 +149,9 @@ export const api = {
     invoke<CleanOutcome | null>("clean_clips", { scope, groupId, query, revision }),
   getClipText: (id: number) => invoke<string>("get_clip_text", { id }),
   getClipImagePath: (id: number) => invoke<string>("get_clip_image_path", { id }),
+  ocrImageText: (id: number) => invoke<OcrDraft>("ocr_image_text", { id }),
+  transferOcrText: (id: number, draft: OcrDraft, paste: boolean) =>
+    invoke<void>("transfer_ocr_text", { id, draft, paste }),
   writeClipboardText: (text: string) => invoke<void>("write_clipboard_text", { text }),
   updateClipText: (id: number, text: string) => invoke<void>("update_clip_text", { id, text }),
   getCapturePaused: () => invoke<number>("get_capture_paused"),

@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, applyTheme, loadUi, saveUi, type BatchAction, type CleanPreview, type Clip, type Density, type Group, type LanPeer, type Scope, type TemplatePreview } from "./api";
+import { api, applyTheme, loadUi, saveUi, type BatchAction, type CleanPreview, type Clip, type Density, type Group, type LanPeer, type OcrDraft, type Scope, type TemplatePreview } from "./api";
 import {
   applySuggestion,
   filterSuggestions,
@@ -198,6 +198,7 @@ const variables = ["{{date}}", "{{time}}", "{{datetime}}", "{{clipboard}}", "{{c
 
 let noticeTimer: number | undefined;
 const previewClip = ref<Clip | null>(null);
+const previewPanel = ref<HTMLElement | null>(null);
 const previewImageSrc = ref("");
 const fullText = ref("");
 const draftText = ref("");
@@ -206,6 +207,21 @@ const jsonFormatted = ref(false);
 const previewBusy = ref(false);
 const previewError = ref("");
 const editorEl = ref<HTMLTextAreaElement | null>(null);
+const ocrDraft = ref<OcrDraft | null>(null);
+const showOcr = ref(false);
+const ocrBusy = ref(false);
+const ocrError = ref("");
+const ocrCopyStatus = ref("");
+const ocrValidation = computed(() => {
+  if (!showOcr.value || !ocrDraft.value) return "";
+  const text = ocrDraft.value.text;
+  if (!text.trim()) return "请输入要复制或粘贴的文字";
+  if (text.includes("\0")) return "请移除文字中的空字符";
+  if (text.length * 3 > MAX_TEXT_BYTES && new Blob([text]).size > MAX_TEXT_BYTES) {
+    return "识别结果超过 2 MiB，请缩短文字";
+  }
+  return "";
+});
 let previewGeneration = 0;
 const previewJsonValue = computed(() =>
   previewClip.value?.kind === "text" && fullText.value ? tryParseJsonContainer(fullText.value) : null,
@@ -330,9 +346,10 @@ function resetLocation() {
 }
 
 function locateClip(clip: Clip) {
-  if (picked.value.length || editing.value || cleanBusy.value) return;
+  if (picked.value.length || editing.value || cleanBusy.value || transferBusy.value) return;
   closeMenus();
-  if (previewClip.value) closePreview();
+  // Keep the edited text available if the original has disappeared.
+  if (previewClip.value && !ocrDraft.value) closePreview();
   window.clearTimeout(searchTimer);
   pendingLocation = clip.id;
   void reload(true);
@@ -396,15 +413,19 @@ function centerLocation() {
 }
 
 async function showLocation(id: number, seq: number, request: string) {
+  const preview = previewGeneration;
   const limit = PAGE_SIZE * 2;
   const result = await api.locateClip(id, limit + 1, request);
   if (seq !== loadSeq) return;
   pendingLocation = null;
   const index = result?.rows.findIndex((row) => row.id === id) ?? -1;
+  if (preview !== previewGeneration) return;
   if (!result || index < 0 || index >= limit) {
-    flash("这条记录已不存在");
+    if (ocrDraft.value) ocrError.value = "这条记录已不存在";
+    else flash("这条记录已不存在");
     return;
   }
+  if (previewClip.value?.id === id) discardPreview();
 
   // Commit the new view only after finding the exact ID. The query and scope
   // watchers must not replace this window with the first page of history.
@@ -522,7 +543,8 @@ async function reload(keepScroll = false) {
     if (windowShown.value && seq === loadSeq) {
       pendingLocation = null;
       resultsPending.value = false;
-      flash(`读取历史失败：${error}`);
+      if (ocrDraft.value) ocrError.value = `读取历史失败：${error}`;
+      else flash(`读取历史失败：${error}`);
     }
   } finally {
     finishRead(request);
@@ -1056,15 +1078,11 @@ async function copyPlainText(text: string, label: string) {
 }
 
 async function openPreview(c: Clip) {
-  const generation = ++previewGeneration;
+  discardPreview();
+  const generation = previewGeneration;
   previewClip.value = c;
-  previewImageSrc.value = "";
-  fullText.value = "";
-  draftText.value = "";
-  previewError.value = "";
-  editing.value = false;
-  jsonFormatted.value = false;
   previewBusy.value = true;
+  nextTick(() => previewPanel.value?.focus());
   try {
     if (c.kind === "image") {
       const path = await api.getClipImagePath(c.id);
@@ -1083,18 +1101,96 @@ async function openPreview(c: Clip) {
   }
 }
 
+async function recognizePreviewImage() {
+  const target = previewClip.value;
+  if (!target || target.kind !== "image" || previewBusy.value || previewError.value ||
+      ocrBusy.value || transferBusy.value) return;
+  const generation = previewGeneration;
+  ocrBusy.value = true;
+  ocrError.value = "";
+  try {
+    const result = ocrDraft.value ?? await api.ocrImageText(target.id);
+    if (generation !== previewGeneration || previewClip.value?.id !== target.id) return;
+    ocrDraft.value = result;
+    showOcr.value = true;
+    if (!preserveExplorerRename.value) nextTick(() => editorEl.value?.focus());
+  } catch (e) {
+    if (generation === previewGeneration) ocrError.value = String(e);
+  } finally {
+    if (generation === previewGeneration) ocrBusy.value = false;
+  }
+}
+
+function transferOcrResult(paste: boolean, selection?: "copy" | "cut") {
+  const target = previewClip.value;
+  const draft = ocrDraft.value;
+  const editor = editorEl.value;
+  if (!target || !draft || !editor || !showOcr.value || transferBusy.value) return;
+  const start = editor.selectionStart;
+  const end = editor.selectionEnd;
+  if (selection === "cut" && editor.readOnly) return;
+  if (selection ? start === end : !!ocrValidation.value) return;
+  // Native WebView copy/cut would bypass the clipboard writeback guard.
+  const payload = selection ? { ...draft, text: editor.value.slice(start, end) } : draft;
+  const generation = previewGeneration;
+  ocrCopyStatus.value = "";
+  ocrError.value = "";
+  void runTransfer(async () => {
+    try {
+      await api.transferOcrText(target.id, payload, paste);
+      if (generation !== previewGeneration) return;
+      if (paste) discardPreview();
+      else {
+        if (selection === "cut") {
+          editor.setRangeText("", start, end, "start");
+          draft.text = editor.value;
+        }
+        ocrCopyStatus.value = selection === "cut" ? "已剪切选区" : selection ? "已复制选区" : "已复制 OCR 结果";
+      }
+    } catch (error) {
+      if (generation !== previewGeneration) throw error;
+      ocrError.value = String(error);
+      nextTick(() => editorEl.value?.focus());
+    }
+  });
+}
+
+function discardPreview() {
+  previewGeneration++;
+  previewClip.value = null;
+  previewImageSrc.value = "";
+  previewBusy.value = false;
+  previewError.value = "";
+  editing.value = false;
+  ocrDraft.value = null;
+  showOcr.value = false;
+  ocrCopyStatus.value = "";
+  ocrBusy.value = false;
+  ocrError.value = "";
+  jsonFormatted.value = false;
+  fullText.value = "";
+  draftText.value = "";
+}
+
+function exitPreview() {
+  discardPreview();
+  nextTick(() => searchEl.value?.focus());
+}
+
 function closePreview() {
+  if (showOcr.value) {
+    if (transferBusy.value) return;
+    showOcr.value = false;
+    ocrError.value = "";
+    ocrCopyStatus.value = "";
+    nextTick(() => previewPanel.value?.focus());
+    return;
+  }
   if (editing.value) {
     editing.value = false;
     draftText.value = fullText.value;
   } else {
-    previewGeneration++;
-    previewClip.value = null;
-    previewImageSrc.value = "";
-    jsonFormatted.value = false;
-    fullText.value = "";
-    draftText.value = "";
-    nextTick(() => searchEl.value?.focus());
+    exitPreview();
   }
 }
 
@@ -1635,12 +1731,44 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   if (previewClip.value) {
+    if (e.key === "Tab" && previewPanel.value) {
+      const controls = Array.from(previewPanel.value.querySelectorAll<HTMLElement>("button:enabled, textarea"));
+      const index = controls.indexOf(document.activeElement as HTMLElement);
+      const next = index < 0 ? (e.shiftKey ? controls.length - 1 : 0) : index + (e.shiftKey ? -1 : 1);
+      controls[(next + controls.length) % controls.length]?.focus();
+      e.preventDefault();
+      return;
+    }
     if (!editing.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
       if (!e.repeat) locateClip(previewClip.value);
       e.preventDefault();
-    } else if (e.key === "Escape") {
-      closePreview();
+      return;
+    }
+    // Ctrl+Enter belongs to OCR text only. While comparing the original,
+    // never fall through to pasting the image or activating a focused button.
+    if (previewClip.value.kind === "image" && e.ctrlKey && e.key === "Enter") {
+      if (showOcr.value && !preserveExplorerRename.value && !e.repeat && !e.altKey && !e.shiftKey) {
+        transferOcrResult(true);
+      }
       e.preventDefault();
+      return;
+    }
+    if (showOcr.value) {
+      if (e.key === "Escape") {
+        if (!e.repeat) closePreview();
+        e.preventDefault();
+      } else if (e.repeat && e.key === "Enter" && e.target instanceof HTMLButtonElement) {
+        e.preventDefault();
+      }
+      return;
+    }
+    if (e.key === "Escape") {
+      if (!e.repeat) closePreview();
+      e.preventDefault();
+    } else if (e.target instanceof HTMLButtonElement && e.target.closest(".preview-panel") &&
+               (e.key === "Enter" || e.key === " ")) {
+      // Let a focused preview button perform its own keyboard action.
+      if (e.repeat) e.preventDefault();
     } else if (!editing.value && e.key === "Delete" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       requestDelete(previewClip.value, true);
       e.preventDefault();
@@ -1648,9 +1776,9 @@ function onKey(e: KeyboardEvent) {
       closePreview();
       e.preventDefault();
     } else if (!editing.value && e.key === "Enter" && previewClip.value.kind === "image") {
-      const target = previewClip.value;
-      closePreview();
-      e.shiftKey ? copyOnly(target) : paste(target);
+      if (!e.repeat && !ocrBusy.value && !previewBusy.value && !previewError.value && !transferBusy.value) {
+        transferFromPreview(!e.shiftKey);
+      }
       e.preventDefault();
     } else if (editing.value && e.ctrlKey && e.key === "Enter") {
       savePreview();
@@ -1915,15 +2043,7 @@ function onHidden() {
   closeMenus();
   paletteDismissed.value = false;
   paletteIndex.value = 0;
-  previewGeneration++;
-  previewClip.value = null;
-  previewImageSrc.value = "";
-  jsonFormatted.value = false;
-  editing.value = false;
-  previewBusy.value = false;
-  previewError.value = "";
-  fullText.value = "";
-  draftText.value = "";
+  discardPreview();
   groupFilter.value = "";
   moveFilter.value = "";
   notice.value = "";
@@ -2456,36 +2576,59 @@ onUnmounted(() => {
       </div>
     </form>
 
-    <section v-if="previewClip" class="preview-panel" :aria-label="previewClip.kind === 'image' ? '图片预览' : '文本全文预览'">
+    <section v-if="previewClip" ref="previewPanel" tabindex="-1" class="preview-panel" :aria-label="showOcr ? 'OCR 文字预览' : previewClip.kind === 'image' ? '图片预览' : '文本全文预览'">
       <header class="preview-head">
-        <button class="icon-btn" title="返回 (Esc / Space)" @click="closePreview"><ClipIcon name="back" /></button>
+        <button class="icon-btn" :title="showOcr ? '返回原图 (Esc)' : '返回 (Esc / Space)'" :disabled="showOcr && transferBusy" @click="closePreview"><ClipIcon name="back" /></button>
         <div class="preview-title">
-          <ClipIcon :name="previewClip.kind === 'image' ? 'image' : editing ? 'edit' : 'file-text'" />
-          <span class="preview-title-text">{{ previewClip.kind === 'image' ? (previewClip.source || '剪贴板图片') : editing ? '编辑文本' : '文本全文' }}</span>
+          <ClipIcon :name="showOcr ? 'file-text' : previewClip.kind === 'image' ? 'image' : editing ? 'edit' : 'file-text'" />
+          <span class="preview-title-text">{{ showOcr ? '识别结果' : previewClip.kind === 'image' ? (previewClip.source || '剪贴板图片') : editing ? '编辑文本' : '文本全文' }}</span>
         </div>
-        <button v-if="!editing" class="icon-btn" title="定位到历史记录 (Ctrl+J)" aria-label="定位到历史记录" @click="locateClip(previewClip)"><ClipIcon name="locate" /></button>
-        <button v-if="previewClip.kind === 'image'" class="icon-btn" title="另存为 PNG" :disabled="previewBusy || transferBusy" @click="saveSelection(previewClip)"><ClipIcon name="download" /></button>
+        <button v-if="!editing" class="icon-btn" title="定位到历史记录 (Ctrl+J)" aria-label="定位到历史记录" :disabled="transferBusy" @click="locateClip(previewClip)"><ClipIcon name="locate" /></button>
+        <button v-if="previewClip.kind === 'image' && !showOcr" class="icon-btn" title="另存为 PNG" :disabled="previewBusy || transferBusy" @click="saveSelection(previewClip)"><ClipIcon name="download" /></button>
         <span class="preview-size">
-          <template v-if="previewClip.kind === 'image'">
+          <template v-if="showOcr">仅本次预览</template>
+          <template v-else-if="previewClip.kind === 'image'">
             {{ previewClip.width && previewClip.height ? `${previewClip.width}×${previewClip.height}` : '' }}{{ previewClip.size ? ` · ${formatBytes(previewClip.size)}` : '' }}
           </template>
           <template v-else>{{ (editing ? draftText.length : fullText.length).toLocaleString() }} 字符</template>
         </span>
-        <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" @click="closePreview"><ClipIcon name="close" /></button>
+        <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" :disabled="showOcr && transferBusy" @click="showOcr ? exitPreview() : closePreview()"><ClipIcon name="close" /></button>
       </header>
       <div v-if="previewError" class="preview-error">{{ previewError }}</div>
+      <div v-if="ocrError || ocrValidation" class="preview-error" role="alert">{{ ocrError || ocrValidation }}</div>
       <template v-if="previewClip.kind === 'image'">
-        <div v-if="previewBusy && !previewImageSrc" class="preview-loading">正在加载原图…</div>
-        <div v-else-if="previewImageSrc" class="preview-image-stage">
-          <img class="preview-image" :src="previewImageSrc" :alt="previewClip.source || '剪贴板图片'" draggable="false" />
-        </div>
-        <footer class="preview-foot">
-          <span>Enter 粘贴 · Shift+Enter 仅复制 · Space / Esc 关闭</span>
-          <div class="preview-actions">
-            <button class="preview-action secondary" :disabled="previewBusy || !!previewError" @click="transferFromPreview(false)">仅复制</button>
-            <button class="preview-action" :disabled="previewBusy || !!previewError" @click="transferFromPreview(true)">粘贴</button>
+        <template v-if="showOcr && ocrDraft">
+          <div v-if="preserveExplorerRename" class="preview-loading" role="note">资源管理器正在重命名，键盘仍由它接收。识别结果暂时只读。</div>
+          <textarea ref="editorEl" v-model="ocrDraft.text" class="preview-editor" aria-label="OCR 识别结果"
+                    :aria-invalid="!!ocrValidation" :readonly="transferBusy || preserveExplorerRename" spellcheck="false"
+                    @copy.prevent="transferOcrResult(false, 'copy')" @cut.prevent="transferOcrResult(false, 'cut')"
+                    @input="ocrError = ''; ocrCopyStatus = ''"></textarea>
+          <footer class="preview-foot">
+            <span v-if="ocrCopyStatus" class="ocr-copied" role="status">{{ ocrCopyStatus }}</span>
+            <span v-else-if="preserveExplorerRename">仅可点击操作</span>
+            <span v-else>Esc 查看原图</span>
+            <div class="preview-actions">
+              <button class="preview-action secondary" :disabled="!!ocrValidation || transferBusy" @click="transferOcrResult(false)">仅复制</button>
+              <button class="preview-action" :title="preserveExplorerRename ? '粘贴到原输入框' : '粘贴 (Ctrl+Enter)'" :disabled="!!ocrValidation || transferBusy" @click="transferOcrResult(true)">粘贴<kbd v-if="!preserveExplorerRename" aria-hidden="true">Ctrl+Enter</kbd></button>
+            </div>
+          </footer>
+        </template>
+        <template v-else>
+          <div v-if="previewBusy && !previewImageSrc" class="preview-loading">正在加载原图…</div>
+          <div v-else-if="previewImageSrc" class="preview-image-stage">
+            <img class="preview-image" :src="previewImageSrc" :alt="previewClip.source || '剪贴板图片'" draggable="false" />
           </div>
-        </footer>
+          <footer class="preview-foot">
+            <span title="Enter 粘贴 · Shift+Enter 仅复制 · Space / Esc 关闭">Esc 关闭</span>
+            <div class="preview-actions">
+              <button v-if="windows" class="preview-action secondary" :disabled="previewBusy || !!previewError || ocrBusy || transferBusy" @click="recognizePreviewImage">
+                <ClipIcon name="file-text" class="tiny" />{{ ocrBusy ? '识别中…' : ocrDraft ? '继续编辑' : '识别文字' }}
+              </button>
+              <button class="preview-action secondary" title="仅复制图片 (Shift+Enter)" :disabled="previewBusy || !!previewError || ocrBusy || transferBusy" @click="transferFromPreview(false)">仅复制</button>
+              <button class="preview-action" title="粘贴图片 (Enter)" :disabled="previewBusy || !!previewError || ocrBusy || transferBusy" @click="transferFromPreview(true)">粘贴</button>
+            </div>
+          </footer>
+        </template>
       </template>
       <template v-else>
         <div v-if="previewColorVariants && !editing" class="color-bar">
@@ -3276,6 +3419,7 @@ onUnmounted(() => {
 .group-editor-actions { margin-top: 10px; }
 .preview-panel {
   position: absolute;
+  outline: none;
   inset: 0;
   z-index: 40;
   display: flex;
@@ -3412,6 +3556,11 @@ onUnmounted(() => {
   color: var(--accent);
 }
 .preview-action:disabled { opacity: .5; }
+.preview-action kbd { font: inherit; font-size: var(--fs-xs); font-weight: 400; }
+.ocr-copied { color: var(--accent); }
+@media (max-width: 370px) {
+  .preview-action { padding-inline: 9px; }
+}
 .preview-error,
 .preview-loading {
   margin: 10px 10px 0;
