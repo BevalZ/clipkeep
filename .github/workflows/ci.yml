@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   browser-paste-check:
-    name: compare-public-v0.18.1-${{ matrix.browser }}
+    name: early-input-win-v-${{ matrix.browser }}
     strategy:
       fail-fast: false
       matrix:
@@ -21,6 +21,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -34,16 +37,16 @@ jobs:
         run: |
           python -m pip install playwright==1.65.2 comtypes Pillow
           python -m playwright install chromium
-          cargo build --manifest-path native/Cargo.toml --locked --example focus_probe
-      - name: Measure early keyboard input in the public v0.18.1 release for comparison
+          npm --prefix ui ci
+          npm --prefix ui run build
+          if ($LASTEXITCODE -ne 0) { throw 'UI build failed' }
+          cargo build --manifest-path native/Cargo.toml --locked --bin clipkeep --example focus_probe --features tauri/custom-protocol
+      - name: Type as soon as the candidate panel owns foreground in Chromium and Edge
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
-          $name = 'clipkeep-0.18.1-windows-x64-portable.exe'
-          $download = "$env:RUNNER_TEMP/$name"
-          Invoke-WebRequest "https://github.com/BevalZ/clipkeep/releases/download/v0.18.1/$name" -OutFile $download
-          $digest = 'ad3eaafe8e877dbbe285a177ce620d1932e5a4f86b54de7e353e09fde94a0f2d'
-          if ((Get-FileHash $download -Algorithm SHA256).Hash -ne $digest) { throw 'Release digest mismatch' }
-          if (!(Get-Item $download).VersionInfo.ProductVersion.StartsWith('0.18.1')) { throw 'Unexpected portable version' }
+          $name = 'clipkeep-0.18.2-windows-x64-portable.exe'
+          $download = 'native/target/debug/clipkeep.exe'
+          $digest = (Get-FileHash $download -Algorithm SHA256).Hash
           $lost = $false
           foreach ($browser in @('${{ matrix.browser }}')) {
             $env:TEST_BROWSER = $browser
@@ -62,5 +65,80 @@ jobs:
               elseif ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
             }
           }
-          if ($lost) { Write-Host 'Reproduced early input loss in v0.18.1' }
-          exit 0
+          if ($lost) { throw 'Early input lost after Win+V' }
+  native-ocr-check:
+    runs-on: windows-latest
+    timeout-minutes: 22
+    env:
+      PYTHONUTF8: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: ocr-focus-016
+          cache-on-failure: true
+      - name: Prepare isolated desktop
+        run: |
+          whoami
+          Get-Process -Id $pid | Select-Object SessionId
+          Get-WindowsCapability -Online -Name 'Language.OCR*en-US*' -ErrorAction Continue
+          npm --prefix ui ci
+          python -m pip install playwright==1.65.2
+          python -m playwright install chromium
+      - name: Build the test executable and native controls
+        run: |
+          $qaConfig = Get-Content native/tauri.conf.json -Raw | ConvertFrom-Json
+          $qaConfig.identifier = 'com.clipkeep.clipboard.focus-qa'
+          $qaConfig.productName = 'clipkeep Focus QA'
+          $qaConfig.app.windows[0].title = 'clipkeep Focus QA'
+          $qaConfig.app.windows[0] | Add-Member additionalBrowserArgs '--remote-debugging-port=9224'
+          $env:TAURI_CONFIG = $qaConfig | ConvertTo-Json -Depth 12 -Compress
+          cargo build --manifest-path native/Cargo.toml --locked --bin clipkeep --example focus_probe
+          if ($LASTEXITCODE -ne 0) { throw 'Debug build failed' }
+          cargo test --manifest-path native/Cargo.toml --locked --lib clipboard::paste::tests
+          if ($LASTEXITCODE -ne 0) { throw 'Paste tests failed' }
+      - name: Exercise real paste, clipboard replacement, OCR and focus on an isolated desktop
+        run: |
+          $dir = "$env:APPDATA/com.clipkeep.clipboard.focus-qa"
+          New-Item -ItemType Directory $dir -Force
+          '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/settings.json"
+          'enabled' | Set-Content -Encoding utf8NoBOM "$dir/hotkey-diagnostics.enabled"
+          $vite = Start-Process node -ArgumentList 'node_modules/vite/bin/vite.js' -WorkingDirectory (Resolve-Path ui) -PassThru -NoNewWindow
+          try {
+            for ($i=0; $i -lt 30; $i++) {
+              try { Invoke-WebRequest http://localhost:1420/ -TimeoutSec 1 -UseBasicParsing | Out-Null; break } catch { Start-Sleep 1 }
+            }
+            $app = Start-Process native/target/debug/clipkeep.exe -PassThru -NoNewWindow
+            for ($i=0; $i -lt 30; $i++) {
+              try { $list = Invoke-RestMethod http://127.0.0.1:9224/json/list -TimeoutSec 1; if ($list.url -contains 'http://localhost:1420/') {break} } catch {}
+              Start-Sleep 1
+            }
+            $list | Select-Object url,title
+            Start-Sleep 2
+            python -u native/tests/paste_guard_regression.py --probe native/target/debug/examples/focus_probe.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Native clipboard guard integration failed' }
+            python -u native/tests/ocr_app_regression.py --probe native/target/debug/examples/focus_probe.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Native OCR integration failed' }
+            python -u native/tests/focus_app_regression.py --probe native/target/debug/examples/focus_probe.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Native focus integration failed' }
+          } finally {
+            if ($app -and !$app.HasExited) { $app.Kill() }
+            if (!$vite.HasExited) { $vite.Kill() }
+            if (Test-Path "$dir/hotkey-diagnostics.log") {Get-Content "$dir/hotkey-diagnostics.log" -Tail 30}
+          }
+      - name: Exercise native focus probe
+        if: always()
+        run: |
+          python native/tests/focus_regression.py --probe native/target/debug/examples/focus_probe.exe

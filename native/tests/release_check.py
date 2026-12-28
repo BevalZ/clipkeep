@@ -1,4 +1,4 @@
-"""Test the v0.18.1 public Windows portable app with Windows UI Automation in a clean CI desktop."""
+"""Test the Windows candidate with Windows UI Automation in a clean CI desktop."""
 import os
 from pathlib import Path
 from contextlib import closing, contextmanager
@@ -321,8 +321,13 @@ def rapid_search(page, delays=(0,0,5,5,15,15,30,30,60,60,120,120,240,240,0,0,0,0
             else: wait('text row',lambda:find(50000,'查看全文 / 编辑 (Space)'))
         else:
             failures+=1
-        # Toggle to dismiss even when no query reached the text box.
-        assert panel() and toggle()
+        if actual==query and focused and i%4 in (0,1):
+            press(27)
+            wait('clear search without hiding', lambda: (field:=find(50004,focused=True)) and value(field)=='')
+            assert panel()
+            press(27)
+        else:
+            assert panel() and toggle()
         wait('same browser foreground',lambda:user32.GetForegroundWindow()==browser)
         page.wait_for_function("document.hasFocus() && document.activeElement.id==='src'")
         assert page.evaluate('''() => {

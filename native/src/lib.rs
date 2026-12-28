@@ -2815,21 +2815,26 @@ fn show_main(app: &AppHandle) {
         NOACTIVATE_VISIBLE.store(false, Ordering::Relaxed);
         PRESERVE_EDITOR_MODE.store(false, Ordering::Relaxed);
         if let Err(e) = w.set_focusable(true) {
-            focus::cancel();
-            let _ = w.emit("window-hidden", ());
+            hide_main(app);
             win::log_diagnostic(&format!("set-focusable-failed {e}"));
             return;
         }
         let _ = w.unminimize();
+        // Finish handing keyboard focus to WebView2 before the panel becomes
+        // visible. Detaching input queues while the first keys are arriving
+        // can lose or reorder characters. Explorer's rename path skips this.
+        let activated = w
+            .hwnd()
+            .is_ok_and(|hwnd| win::force_foreground(hwnd.0 as _));
         if let Err(e) = w.show() {
-            focus::cancel();
-            let _ = w.emit("window-hidden", ());
+            // Even a hidden window may already have taken focus.
+            dismiss_main(app);
             win::log_diagnostic(&format!("show-main-failed {e}"));
             eprintln!("show main window failed: {e}");
             return;
         }
-        // show_main already runs on the main thread (dispatched by the hook dispatcher).
-        if let Ok(hwnd) = w.hwnd() {
+        // Some windows can only be activated after showing.
+        if !activated && let Ok(hwnd) = w.hwnd() {
             win::force_foreground(hwnd.0 as _);
         }
         WINDOW_VISIBLE.store(true, Ordering::Relaxed);

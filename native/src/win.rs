@@ -516,20 +516,17 @@ unsafe extern "system" fn on_foreground_changed(
         crate::focus::foreground_changed();
     }
 }
-/// Windows only lets the process that owns the foreground window hand focus away, so borrow its
-/// input queue for the switch. Skipped for a hung app, whose queue could stall ours. UI thread only.
-pub fn force_foreground(hwnd: HWND) {
+/// Try normal activation first. Only borrow another process's input queue if
+/// Windows refuses, and never attach to a hung window. UI thread only.
+pub fn force_foreground(hwnd: HWND) -> bool {
     unsafe {
+        if GetForegroundWindow() == hwnd || SetForegroundWindow(hwnd) != 0 {
+            return true;
+        }
         let fg = GetForegroundWindow();
         if fg == hwnd {
-            log_diagnostic("panel already foreground");
-            return;
+            return true;
         }
-        if SetForegroundWindow(hwnd) != 0 {
-            log_diagnostic("direct foreground");
-            return;
-        }
-        log_diagnostic("attach fallback");
         let fg_thread = GetWindowThreadProcessId(fg, null_mut());
         let me = GetCurrentThreadId();
         let attached = !fg.is_null()
@@ -542,6 +539,7 @@ pub fn force_foreground(hwnd: HWND) {
         if attached {
             AttachThreadInput(me, fg_thread, 0);
         }
+        GetForegroundWindow() == hwnd
     }
 }
 
