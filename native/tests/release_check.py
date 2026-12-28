@@ -86,7 +86,11 @@ def find(kind=None, name=None, focused=False):
 def diagnose():
     print('Test image and OCR data:',image(),body())
     if not foreground():
-        print('No longer in foreground')
+        from ctypes import wintypes as wt
+        current = user32.GetForegroundWindow()
+        cls = c.create_unicode_buffer(120)
+        user32.GetClassNameW(wt.HWND(current), cls, len(cls))
+        print('No longer in foreground', cls.value, 'pid', keys.call('foreground-process'))
         return
     children = desktop().FindAll(4, client.CreateTrueCondition())
     for i in range(min(90, children.Length)):

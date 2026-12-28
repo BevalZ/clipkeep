@@ -86,7 +86,11 @@ def find(kind=None, name=None, focused=False):
 def diagnose():
     print('Test image and OCR data:',image(),body())
     if not foreground():
-        print('No longer in foreground')
+        from ctypes import wintypes as wt
+        current = user32.GetForegroundWindow()
+        cls = c.create_unicode_buffer(120)
+        user32.GetClassNameW(wt.HWND(current), cls, len(cls))
+        print('No longer in foreground', cls.value, 'pid', keys.call('foreground-process'))
         return
     children = desktop().FindAll(4, client.CreateTrueCondition())
     for i in range(min(90, children.Length)):
@@ -245,8 +249,20 @@ def keyboard_search(page):
         document.addEventListener("paste", () => window.pastes++);
     }''')
     page.wait_for_function("document.hasFocus()")
-    browser_hwnd = user32.GetForegroundWindow()
-    assert browser_hwnd and not foreground()
+    # Wait for the newly launched browser to settle on its offline test
+    # page before any shortcut. Keep all post-hotkey timing unchanged.
+    from ctypes import wintypes as wt
+    def browser_handle():
+        current = user32.GetForegroundWindow()
+        cls = c.create_unicode_buffer(120)
+        if not current or foreground():
+            return None
+        user32.GetClassNameW(wt.HWND(current), cls, len(cls))
+        return current if cls.value.startswith('Chrome_WidgetWin') else None
+    browser_hwnd = wait('test browser foreground', browser_handle)
+    page.wait_for_timeout(1200)
+    assert browser_handle() == browser_hwnd
+    assert page.evaluate("document.hasFocus() && document.activeElement.id==='source'")
     seq = user32.GetClipboardSequenceNumber()
     # Reproduce the previous Ctrl+A / Unicode path as well as ordinary scancodes.
     # Each method takes the first opening of two clean portable instances.
