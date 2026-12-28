@@ -112,8 +112,22 @@ def value(control):
     return control.GetCurrentPattern(10002).QueryInterface(uia.IUIAutomationValuePattern).CurrentValue
 
 def fill(content):
-    wait('focused edit field',lambda: find(50004,focused=True))
-    press(17,65)
+    # The WebView can report focus before its search field accepts input.
+    # Wait for the history to render and click inside the actual search field.
+    def ready():
+        item=find(50004,focused=True)
+        if (item and '空格组合关键词' in (item.CurrentName or '') and item.CurrentIsEnabled
+                and not item.CurrentIsOffscreen and find(50007)):
+            return item
+    box=wait('rendered search and history',ready).CurrentBoundingRectangle
+    assert box.right>box.left and box.bottom>box.top
+    assert foreground() and user32.SetCursorPos((box.left+box.right)//2,(box.top+box.bottom)//2)
+    time.sleep(.1)
+    assert foreground()
+    user32.mouse_event(2,0,0,0,0)
+    time.sleep(.05)
+    user32.mouse_event(4,0,0,0,0)
+    wait('empty focused search',lambda: (item:=ready()) and value(item)=='')
     send([(0,ord(char),flag) for char in content for flag in (4,6)])
     print('Checking input', content)
     wait('entered '+content,lambda: (item:=find(50004,focused=True)) and value(item)==content)
