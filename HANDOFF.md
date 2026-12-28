@@ -2,6 +2,10 @@
 
 更新于 2026-12-28（UTC）。Windows x64 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
 
+## N3 性能机制优化
+
+N2 已在 `a2a4d92` 完成并推送，先领取 C2。使用 [storage_perf](native/core-tests/src/bin/storage_perf.rs) 在 Linux x64 的 tmpfs 上复测 10 万条合成历史，重点检查 1 万张已保存文字的图片在 `/ocr 票据` 偏移 9,997 时的 p50、p95。C2 之后再进入 C1 评估，G-C1 由负责人选型。未获发布授权。
+
 ## N2 功能与界面验收清单
 
 范围是 Windows 历史面板。依据 v0.17.0 的跨页筛选、v0.18.0 的图片文字入口、v0.18.2 的快速输入，以及当前搜索和空列表行为。每项在主分支独立提交，候选版保持 v0.19.0。未获发布授权。
