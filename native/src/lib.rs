@@ -11,6 +11,7 @@ mod images;
 mod lan;
 mod lan_address;
 mod lan_wire;
+mod ocr;
 #[cfg(any(windows, test))]
 mod paste_files;
 #[cfg(windows)]
@@ -1276,15 +1277,76 @@ async fn paste_text_file(app: AppHandle, id: i64) -> CmdResult<()> {
     }
 }
 
-#[cfg(not(windows))]
-#[tauri::command]
-async fn ocr_and_paste_image(_app: AppHandle, _id: i64) -> CmdResult<()> {
-    Err("图片 OCR 目前仅支持 Windows".into())
+#[cfg(windows)]
+fn recognize_clip(core: &Core, id: i64, session: u64) -> CmdResult<ocr::Draft> {
+    // Serialize large decodes with normal image operations. Do not hold the
+    // database mutex while Windows OCR works or while the user edits.
+    let _work = images::IMAGE_WORK.lock().map_err(to_err)?;
+    let image_key = ocr::image_key(&*core.conn()?, id)?;
+    let text = recognize_image_text(core.images.load(&image_key)?)?;
+    if text.trim().is_empty() {
+        return Err("没有识别到文字".into());
+    }
+    Ok(ocr::Draft {
+        text,
+        image_key,
+        session,
+    })
 }
 
 #[tauri::command]
-#[cfg(windows)]
+async fn ocr_image_text(app: AppHandle, id: i64) -> CmdResult<ocr::Draft> {
+    #[cfg(windows)]
+    {
+        let session = focus::session_id()?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let core = app.state::<Core>();
+            let draft = recognize_clip(&core, id, session)?;
+            ocr::check_source(&*core.conn()?, &core.images, id, &draft.image_key)?;
+            Ok(draft)
+        })
+        .await
+        .map_err(to_err)?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id);
+        Err("图片 OCR 目前仅支持 Windows".into())
+    }
+}
+
+#[tauri::command]
 async fn ocr_and_paste_image(app: AppHandle, id: i64) -> CmdResult<()> {
+    transfer_ocr(app, id, None, true).await
+}
+
+#[tauri::command]
+async fn transfer_ocr_text(
+    app: AppHandle,
+    id: i64,
+    draft: ocr::Draft,
+    paste: bool,
+) -> CmdResult<()> {
+    transfer_ocr(app, id, Some(draft), paste).await
+}
+
+#[cfg(not(windows))]
+async fn transfer_ocr(
+    _app: AppHandle,
+    _id: i64,
+    _draft: Option<ocr::Draft>,
+    _paste: bool,
+) -> CmdResult<()> {
+    Err("图片 OCR 目前仅支持 Windows".into())
+}
+
+#[cfg(windows)]
+async fn transfer_ocr(
+    app: AppHandle,
+    id: i64,
+    draft: Option<ocr::Draft>,
+    paste: bool,
+) -> CmdResult<()> {
     let pinned = panel_pinned(&app);
     let action = focus::claim()?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -1293,22 +1355,25 @@ async fn ocr_and_paste_image(app: AppHandle, id: i64) -> CmdResult<()> {
                 return Err(focus::CANCELLED.into());
             }
             let core = app.state::<Core>();
-            let (kind, content) = db::get(&*core.conn()?, id)
-                .map_err(to_err)?
-                .ok_or("条目不存在")?;
-            if kind != db::KIND_IMAGE {
-                return Err("只能识别图片记录".into());
-            }
-            let image = core.images.load(&content)?;
-            let text = recognize_image_text(&image)?;
-            if text.trim().is_empty() {
-                return Err("没有识别到文字".into());
-            }
-            if !focus::current(action) {
+            let draft = match draft {
+                Some(draft) => draft,
+                None => recognize_clip(&core, id, action.session_id())?,
+            };
+            ocr::validate_text(&draft.text)?;
+            if !WINDOW_VISIBLE.load(Ordering::Relaxed) || !focus::current(action) {
                 return Err(focus::CANCELLED.into());
             }
-            clipboard::write_text(&text).map_err(to_err)?;
-            db::touch(&*core.conn()?, id, !core.settings().keep_on_blur).map_err(to_err)?;
+            if !paste {
+                // Copy remains available for recovery if the destination or source vanished.
+                return clipboard::write_text(&draft.text).map_err(to_err);
+            }
+            {
+                let conn = core.conn()?;
+                ocr::check_source(&conn, &core.images, id, &draft.image_key)?;
+                action.check_destination(draft.session)?;
+                clipboard::write_text(&draft.text).map_err(to_err)?;
+                db::touch(&conn, id, !pinned).map_err(to_err)?;
+            }
             changed(&app);
             return_to_input(&app, action, true, pinned, 0)
         })();
@@ -1320,7 +1385,7 @@ async fn ocr_and_paste_image(app: AppHandle, id: i64) -> CmdResult<()> {
 }
 
 #[cfg(windows)]
-fn recognize_image_text(image: &images::Rgba) -> CmdResult<String> {
+fn recognize_image_text(image: images::Rgba) -> CmdResult<String> {
     use windows::Graphics::Imaging::BitmapDecoder;
     use windows_sys::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
     struct Apartment;
@@ -1338,7 +1403,7 @@ fn recognize_image_text(image: &images::Rgba) -> CmdResult<String> {
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(
-        image::RgbaImage::from_raw(image.width, image.height, image.pixels.clone())
+        image::RgbaImage::from_raw(image.width, image.height, image.pixels)
             .ok_or("图片数据无效")?,
     )
     .write_to(&mut png, image::ImageFormat::Png)
@@ -3224,10 +3289,12 @@ pub fn run() {
             clean_clips,
             get_clip_text,
             get_clip_image_path,
+            ocr_image_text,
             write_clipboard_text,
             merge_clips,
             paste_text_file,
             ocr_and_paste_image,
+            transfer_ocr_text,
             update_clip_text,
             get_capture_paused,
             set_capture_pause,

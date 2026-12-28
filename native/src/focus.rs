@@ -211,6 +211,31 @@ pub fn claim() -> Result<Action, String> {
     SESSION.lock().map_err(|e| e.to_string())?.claim()
 }
 
+/// Snapshot the destination without reserving the busy guard while the user edits.
+pub fn session_id() -> Result<u64, String> {
+    Ok(SESSION.lock().map_err(|e| e.to_string())?.generation)
+}
+
+impl Action {
+    pub fn session_id(self) -> u64 {
+        self.generation
+    }
+
+    /// Unlike an ordinary pinned-panel click, a delayed confirmation must never
+    /// switch to a different destination than the one the user started with.
+    pub fn check_destination(self, expected: u64) -> Result<(), String> {
+        if self.generation != expected || !current(self) {
+            return Err("输入位置已变化，请仅复制文字或重新识别".into());
+        }
+        let target = self.target.ok_or("未找到原输入窗口，请仅复制文字")?;
+        validate(target)?;
+        if !owns_foreground() && !(target.preserve_editor && target_is_focused(target)) {
+            return Err("已切换到其他窗口，自动粘贴已取消".into());
+        }
+        Ok(())
+    }
+}
+
 pub fn dismiss() -> Result<Action, String> {
     let mut session = SESSION.lock().map_err(|e| e.to_string())?;
     let target = session.target;
