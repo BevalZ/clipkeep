@@ -3,6 +3,9 @@ use clipkeep_core_tests::db::{self, NewClip, RawClip, Scope};
 use rusqlite::{Connection, OpenFlags};
 use std::{hint::black_box, path::Path, time::Instant};
 
+#[path = "storage_perf/search.rs"]
+mod search;
+
 fn measure(name: &str, repeats: usize, mut run: impl FnMut()) {
     run(); // Warm statement/page caches; report steady-state operation latency.
     let mut samples = Vec::with_capacity(repeats);
@@ -40,6 +43,11 @@ fn main() {
         .nth(2)
         .map(|v| v.parse().unwrap())
         .unwrap_or(10_000);
+    let mode = std::env::args().nth(3);
+    let evaluate_search = mode.as_deref() == Some("--search");
+    if evaluate_search {
+        assert!(count >= 100, "--search requires at least 100 rows");
+    }
     let directory = tempfile::Builder::new()
         .prefix("clipkeep-perf-")
         .tempdir_in(root)
@@ -52,16 +60,21 @@ fn main() {
         let tx = conn.transaction().unwrap();
         for index in 0..count {
             let image = index % 10 == 0;
-            let content = if image {
+            let mut content = if image {
                 format!("{:064x}.png", index)
             } else {
                 body(index)
+            };
+            let meta = if evaluate_search {
+                search::fixture(index, image, &mut content)
+            } else {
+                Default::default()
             };
             let hash = db::text_hash(&content);
             db::import_clip(
                 &tx,
                 &RawClip {
-                    meta: Default::default(),
+                    meta,
                     kind: if image { "image" } else { "text" }.into(),
                     size: content.len() as i64,
                     content,
@@ -84,6 +97,11 @@ fn main() {
         rusqlite::version(),
         start.elapsed().as_secs_f64()
     );
+    if evaluate_search {
+        // No timestamp-changing duplicate saves before the fixed search corpus.
+        drop(conn);
+        return search::run(&path, count);
+    }
     let deep = db::list_page(&conn, Scope::All, "", count.saturating_sub(3), 1).unwrap()[0].id;
     measure("locate_near_end", 21, || {
         let page = db::locate_clip(&conn, deep, 161).unwrap().unwrap();
@@ -147,11 +165,11 @@ fn main() {
     conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
         .unwrap();
     println!("database_bytes={}", std::fs::metadata(&path).unwrap().len());
-    if std::env::args().nth(3).as_deref() == Some("--overlap") {
+    if mode.as_deref() == Some("--overlap") {
         assert!(count >= 100, "overlap requires at least 100 rows");
         measure_overlap(&path, &conn);
     }
-    if std::env::args().nth(3).as_deref() == Some("--ocr") {
+    if mode.as_deref() == Some("--ocr") {
         measure_ocr(&path, &conn);
     }
     drop(conn);
@@ -174,7 +192,7 @@ const SAMPLES: usize = 21;
 
 fn measure_reads<T>(
     name: &str,
-    path: &Path,
+    open: impl Fn() -> Connection,
     warm: &Connection,
     read: impl Fn(&Connection) -> T,
     check: impl Fn(T),
@@ -185,7 +203,7 @@ fn measure_reads<T>(
             check(read(warm));
         }
         for _ in 0..SAMPLES {
-            let cold = (cache == "cold").then(|| cold_reader(path));
+            let cold = (cache == "cold").then(&open);
             let reader = cold.as_ref().unwrap_or(warm);
             let start = Instant::now();
             let result = read(reader);
@@ -200,7 +218,7 @@ fn measure_ocr(path: &Path, conn: &Connection) {
     let page = |name: &str, query: &str, offset: usize, expected: &[i64]| {
         measure_reads(
             name,
-            path,
+            || cold_reader(path),
             conn,
             |reader| db::list_page(reader, Scope::All, query, offset, 81).unwrap(),
             |rows| {
