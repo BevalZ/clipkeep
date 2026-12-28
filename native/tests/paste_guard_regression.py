@@ -72,9 +72,14 @@ def run(probe_path):
             count = target.call("paste-count")
             assert target.call("selection", index=index) == [1, 1]
             time.sleep(.15)
+            previous = user.GetForegroundWindow()
             assert target.call("hotkey")
+            # The WebView can prepare its input before the native window is
+            # active. Sample the owner only once the panel is actually shown.
+            page.wait_for_function('document.hasFocus() && !!document.querySelector(".list")')
             expect(page.locator(".search input")).to_be_focused()
             owner = user.GetForegroundWindow()
+            assert owner and owner != previous
             if method == "transferOcrText":
                 draft = page.evaluate("id => api.ocrImageText(id)", args[0])
                 assert "128" in draft["text"]

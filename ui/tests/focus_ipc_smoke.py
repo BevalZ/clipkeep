@@ -12,7 +12,10 @@ window.qaCalls=[];
 window.qaPending=[];
 mockIPC(async (cmd,args={}) => {
   window.qaCalls.push({cmd,args});
-  if(cmd==='plugin:window|is_visible') return true;
+  if(cmd==='plugin:window|is_visible') {
+    if(location.search.includes('holdVisibility')) return new Promise(resolve=>window.finishVisibility=resolve);
+    return true;
+  }
   if(cmd==='list_groups') return [];
   if(cmd==='list_clips') return [{id:1,kind:'text',contentType:'text',preview:'焦点回归测试记录',size:24,
     truncated:false,width:null,height:null,favorite:false,pinned:false,updatedAt:Date.now(),source:null,groupId:null,thumb:null}];
@@ -29,7 +32,7 @@ mockIPC(async (cmd,args={}) => {
 
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, executable_path=os.environ.get('CLIPKEEP_QA_BROWSER_EXE'))
-    page = browser.new_page(viewport={'width': 400, 'height': 600})
+    page = browser.new_page(viewport={'width': 400, 'height': 600},user_agent='Windows NT 10.0')
     errors=[]
     page.on('pageerror', lambda error: errors.append(str(error)))
     def intercept(route):
@@ -115,10 +118,141 @@ with sync_playwright() as p:
     out.mkdir(parents=True,exist_ok=True)
     page.screenshot(path=str(out/'focus-error-ui.png'))
     assert not errors, errors
+
+    # Native activation and the final window-shown notification can straddle
+    # the first few keystrokes. Never read history or act on it until shown.
+    event('window-hidden')
+    page.evaluate("""() => {
+        localStorage.setItem('clipkeep.ui', JSON.stringify({scrollTop: 36000}));
+        qaCalls.length=0;
+    }""")
+    expect(search).to_be_focused()
+    expect(page.locator('.list, .topbar')).to_have_count(0)
+    page.keyboard.type('/img')
+    page.keyboard.press('ArrowLeft')
+    page.keyboard.press('Control+1')
+    event('clips-changed')
+    event('groups-changed')
+    assert count('list_clips')==count('list_groups')==count('paste_clip')==0
+    event('window-shown',False)
+    expect(search).to_have_value('/img')
+    expect(search).to_be_focused()
+    assert search.evaluate('el=>el.selectionStart')==3
+    expect(item).to_be_visible()
+    assert page.evaluate('qaCalls.filter(c=>c.cmd==="list_clips").map(c=>[c.args.query,c.args.offset])')==[['/img',0]]
+
+    # A slash typed during activation opens suggestions without querying
+    # partial text or letting Ctrl+number paste from the previous list.
+    event('window-hidden')
+    expect(search).to_be_focused()
+    page.keyboard.type('/')
+    event('window-shown',False)
+    expect(page.get_by_role('listbox',name='搜索指令')).to_be_visible()
+    page.keyboard.press('Control+1')
+    assert count('list_clips')==1 and count('paste_clip')==0
+    page.keyboard.type('img')
+    expect(item).to_be_visible()
+    assert count('list_clips')==2
+
+    # If WebView2 initially focuses the page, let the browser edit the
+    # actual input. Manually appending the key bypasses beforeinput and undo.
+    event('window-hidden')
+    search.evaluate("""el => {
+        window.inserted=[];
+        el.addEventListener('beforeinput',e=>inserted.push(e.data));
+        el.blur();
+    }""")
+    page.keyboard.press('Control+1')
+    assert page.evaluate('document.activeElement===document.body')
+    page.keyboard.type('/img')
+    expect(search).to_have_value('/img')
+    assert page.evaluate('inserted')==['/','i','m','g']
+    expect(page.locator('.shell button, .shell [role="listbox"]')).to_have_count(0)
+    search.evaluate("el => { el.setSelectionRange(1,3); el.blur(); }")
+    page.keyboard.type('z')
+    expect(search).to_have_value('/zg')
+    page.keyboard.press('Control+z')
+    expect(search).to_have_value('/img')
+    event('window-shown',False)
+    expect(item).to_be_visible()
+    assert page.evaluate('qaCalls.filter(c=>c.cmd==="list_clips").at(-1).args.query') == '/img'
+
+    # Keep an active IME composition on the same input across activation.
+    event('window-hidden')
+    expect(search).to_be_focused()
+    session=page.context.new_cdp_session(page)
+    session.send('Input.imeSetComposition',{'text':'shi','selectionStart':3,'selectionEnd':3})
+    expect(search).to_have_value('shi')
+    event('window-shown',False)
+    expect(search).to_have_value('shi')
+    session.send('Input.insertText',{'text':'拾'})
+    session.detach()
+    expect(search).to_have_value('拾')
+    page.wait_for_function('qaCalls.some(c=>c.cmd==="list_clips" && c.args.query==="拾")')
+    assert not page.evaluate('qaCalls.some(c=>c.cmd==="list_clips" && c.args.query==="shi")')
+
+    # A cancelled show drops all early text. A rename must never adopt it.
+    event('window-hidden')
+    expect(search).to_be_focused()
+    page.keyboard.type('cancelled')
+    expect(search).to_have_value('cancelled')
+    event('window-hidden')
+    expect(search).to_have_value('')
+    expect(page.locator('.list, .topbar')).to_have_count(0)
+    page.keyboard.press('Control+z')
+    expect(search).to_have_value('')
+    page.keyboard.type('discard')
+    expect(search).to_have_value('discard')
+    event('window-shown',True)
+    expect(search).to_be_disabled()
+    expect(search).to_have_value('')
+
+    # Direct launch can show the native window before subscriptions exist.
+    page.goto('http://127.0.0.1:1420/?holdVisibility')
+    page.wait_for_function('!!window.finishVisibility')
+    expect(search).to_be_focused()
+    page.keyboard.type('ferry')
+    assert count('list_clips')==0
+    page.evaluate('finishVisibility(true)')
+    expect(item).to_be_visible()
+    expect(search).to_have_value('ferry')
+    assert count('list_clips')==1
+
+    # Window events can arrive while the initial visibility request is still in flight.
+    for scenario in ('typed', 'hidden', 'rename'):
+        page.goto('http://127.0.0.1:1420/?holdVisibility')
+        page.wait_for_function('!!window.finishVisibility')
+        event('window-shown', scenario=='rename')
+        expect(item).to_be_visible()
+        if scenario=='typed':
+            expect(search).to_be_focused()
+            page.keyboard.type('/img')
+            expect(search).to_have_value('/img')
+            page.wait_for_function('qaCalls.some(c=>c.cmd==="list_clips" && c.args.query==="/img")')
+        elif scenario=='hidden':
+            event('window-hidden')
+            expect(item).to_have_count(0)
+        else:
+            expect(search).to_be_disabled()
+        before=count('list_clips')
+        page.evaluate('finishVisibility(true)')
+        page.wait_for_function('qaCalls.some(c=>c.cmd==="get_settings")')
+        if scenario=='typed':
+            expect(search).to_have_value('/img')
+            expect(search).to_be_focused()
+        elif scenario=='hidden':
+            expect(item).to_have_count(0)
+        else:
+            expect(search).to_be_disabled()
+        assert count('list_clips')==before
+    assert not errors, errors
     report={'result':'PASS','checks':['duplicate click/Enter/Ctrl+number suppressed','failure retry','hidden error shown next time','clipboard changed warning on reopen',
        'stale request cannot release new busy guard','Shift+Enter copy-only','Escape clears search before hide',
        'Escape closes submenu before hide','native close error visible on next show',
-       'rename-safe mode disables search and leaves normal-mode autofocus intact'],'pageErrors':errors}
+       'rename-safe mode disables search and leaves normal-mode autofocus intact',
+       'early search preserves text, caret and IME without reading hidden history',
+       'cancelled activation and Explorer rename discard early text',
+       'late startup visibility cannot clear input, reload hidden history or exit rename mode'],'pageErrors':errors}
     (out/'focus-ipc-smoke.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(report,ensure_ascii=False))
     browser.close()

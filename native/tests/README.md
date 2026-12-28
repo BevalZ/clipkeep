@@ -20,7 +20,17 @@ python ui/tests/focus_ipc_smoke.py
 
 `focus_regression.py` 直接引用生产 `focus.rs` 和 `win.rs`：两个 EDIT 各粘贴 20 次，浏览器 input、textarea、contenteditable 各 20 次，另验证固定面板在同一窗口切换输入框后的 4 次连续粘贴；覆盖原光标、控件隔离、500ms 修饰键超时、释放等待、外部切换、旧会话、控件销毁和窗口关闭。`focus_ipc_smoke.py` 使用官方 Tauri mock 验证前端并发与提示，不代表原生验收。
 
-完整 Tauri 验收需要独立标识和数据目录。以下配置只用于测试，不能用于交付：
+## 快捷键唤起后直接搜索
+
+在隔离的 Windows 桌面上，准备一张图片和一条能用独有关键词找到的文字，在浏览器输入框中选好光标位置。按 `Win+V`，确认拾贴窗口在前台后立即输入 `/img` 或该关键词。首次唤起和重复唤起都应保留完整搜索词，且只选中对应记录。按两次 `Esc` 后，原输入框、光标和系统剪贴板应保持原样。资源管理器重命名时应继续由文件名输入框接收键盘输入。
+
+检查快速输入时只等 Windows 前台窗口切换，不要先点击搜索框或等待历史加载。核对粘贴时的剪贴板所属窗口则需要等到页面获得焦点并显示列表。Windows 隐藏面板会保留一个空的搜索框，前台切换期间落在页面上的首个字符也会转入搜索框。
+
+`focus_ipc_smoke.py` 模拟显示通知延迟，覆盖输入法组词、光标、筛选指令、取消显示和过期的启动状态。`history_location_smoke.py` 检查上次浏览深层记录后直接搜索，再按回车时选中的是新结果。
+
+## 完整 Tauri 验收
+
+完整 Tauri 验收需要独立标识和数据目录。以下配置只用于测试，不能用于交付。
 
 ```powershell
 $qaConfig = Get-Content native/tauri.conf.json -Raw | ConvertFrom-Json

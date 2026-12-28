@@ -168,6 +168,12 @@ const batchMenu = reactive({ open: false, confirming: false, x: 0, y: 0 });
 const pauseMenu = reactive({ open: false, x: 0, y: 0 });
 const smartMenu = ref(false);
 const windows = navigator.userAgent.includes("Windows");
+// A new DOM input on each hide also drops the previous selection and undo stack.
+const searchGeneration = ref(0);
+watch(searchEl, input => {
+  // Keep just a fresh empty field ready in the hidden Windows WebView.
+  if (windows && !windowShown.value) input?.focus({ preventScroll: true });
+}, { flush: "post" });
 const hotkey = ref("");
 const picked = shallowRef<number[]>([]);
 let anchor: number | undefined;
@@ -1773,6 +1779,15 @@ function cycleTab(dir: number) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (!windowShown.value) {
+    // WebView2 can focus the page just before the prepared input. Redirect
+    // focus during keydown so the browser itself inserts the character once.
+    if (windows && e.target === document.body && !e.ctrlKey && !e.altKey && !e.metaKey &&
+        !e.isComposing && e.keyCode !== 229 && e.key.length === 1) {
+      searchEl.value?.focus({ preventScroll: true });
+    }
+    return;
+  }
   // IME confirmation/navigation belongs to the input method, including WebView's 229 fallback.
   if (e.isComposing || e.keyCode === 229) return;
   if (details.value) {
@@ -2100,6 +2115,7 @@ function onHidden() {
   page.value = "list"; // Unmount settings listeners while the window is hidden.
   scrollTop.value = 0;
   windowShown.value = false;
+  ++searchGeneration.value;
   groups.value = [];
   query.value = "";
   showBackToTop.value = false;
@@ -2164,20 +2180,25 @@ function backToList() {
 }
 
 async function onShown(renameSafeMode = false) {
-  onHidden();
+  // A normal show can already have received text in the prepared input.
+  // Keep that same DOM node (including its IME composition and caret).
+  if (windowShown.value || renameSafeMode) onHidden();
   refreshUndo();
-  const generation = visibilityGeneration;
+  const generation = ++visibilityGeneration;
   ++transferGeneration;
   transferBusy.value = false;
   windowShown.value = true;
   preserveExplorerRename.value = renameSafeMode;
-  query.value = "";
   if (pendingFocusError) { flash(pendingFocusError); pendingFocusError = ""; }
   if (!renameSafeMode) nextTick(() => {
     if (windowShown.value && generation === visibilityGeneration) searchEl.value?.focus();
   });
   const ui = loadUi();
-  restoreScroll = ui.scrollTop;
+  restoreScroll = query.value ? 0 : ui.scrollTop;
+  if (query.value) {
+    resumeCard = null;
+    resultsPending.value = true;
+  }
   selected.value = 0;
   // Restore the saved ID immediately. Fresh groups correct a deleted group below.
   restoring = true;
@@ -2188,7 +2209,7 @@ async function onShown(renameSafeMode = false) {
   if (!windowShown.value || generation !== visibilityGeneration) return;
   window.clearTimeout(searchTimer);
   try {
-    await Promise.all([reloadGroups(), reload(), refreshPause()]);
+    await Promise.all([reloadGroups(), paletteOpen.value ? undefined : reload(), refreshPause()]);
   } catch (error) {
     if (windowShown.value && generation === visibilityGeneration) flash(`读取状态失败：${error}`);
   }
@@ -2199,24 +2220,27 @@ function preventNativeContextMenu(event: MouseEvent) {
 }
 
 onMounted(async () => {
+  const initialGeneration = visibilityGeneration;
   window.addEventListener("keydown", onKey);
   window.addEventListener("click", closeMenus);
   if (import.meta.env.PROD) document.addEventListener("contextmenu", preventNativeContextMenu);
   unlisteners.push(
     await listen<string | null>("clips-changed", (e) => historyChanged(e.payload)),
     await listen("groups-changed", () => { if (windowShown.value) void reloadGroups(); }),
+    await listen("window-hidden", onHidden),
     await listen<boolean>("window-shown", (e) => onShown(e.payload ?? false)),
     await listen<boolean>("rename-safe-mode-changed", (e) => { preserveExplorerRename.value = e.payload; }),
     await listen<string>("focus-error", (e) => reportFocusError(e.payload)),
     await listen("open-about", () => openSettings(true)),
-    await listen("window-hidden", onHidden),
     await listen("settings-changed", syncSettings),
     await listen<string>("lan-sync-error", (e) => { if (windowShown.value) flash(`自动发送失败：${e.payload}`); }),
     await listen<number>("capture-paused-changed", (e) => { if (windowShown.value) showPause(e.payload); }),
     await listen("sequence-next", () => pasteNext()),
   );
   const [visible, rename] = await Promise.all([api.isMainVisible(), api.getRenameSafeMode()]);
-  if (visible || rename) await onShown(rename);
+  // Startup is a fallback for a show that happened before we subscribed.
+  // Replaying it after a show/hide event resets the live query and focus.
+  if (initialGeneration === visibilityGeneration && (visible || rename)) await onShown(rename);
   await syncSettings();
 });
 
@@ -2248,11 +2272,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="windowShown" class="shell" :class="density" :style="{ '--row-height': rowHeight + 'px' }">
+  <div v-if="windows || windowShown" class="shell" :class="[density, { preparing: !windowShown }]" :style="{ '--row-height': rowHeight + 'px' }">
     <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" />
 
     <template v-else>
-      <header class="topbar" @mousedown.self.left="startWindowDrag">
+      <header v-if="windowShown" class="topbar" @mousedown.self.left="startWindowDrag">
         <nav class="tabs" aria-label="剪贴板视图">
           <button class="tab primary-tab" :class="{ active: scope === 'all' }" aria-label="剪贴板" title="拾贴 ClipFerry · 剪贴板" @click="selectScope('all')"><img src="/brand/clipferry.svg" alt="" draggable="false" /><span>剪贴板</span></button>
           <button class="tab primary-tab" :class="{ active: scope === 'fav' }" aria-label="收藏" title="收藏" @click="selectScope('fav')"><ClipIcon name="star" /><span>收藏</span></button>
@@ -2285,9 +2309,10 @@ onUnmounted(() => {
             title="返回搜索结果 (Alt+←)" aria-label="返回搜索结果" @click="returnToResults">
             <ClipIcon name="back" />返回搜索结果
           </button>
-          <ClipIcon v-else name="search" />
+          <ClipIcon v-else-if="windowShown" name="search" />
           <input
             ref="searchEl"
+            :key="`search-${searchGeneration}`"
             :disabled="preserveExplorerRename"
             v-model="query"
             placeholder="搜索内容或备注，输入 / 筛选…" title='空格组合关键词，-排除，双引号匹配短语，=精确匹配'
@@ -2297,11 +2322,11 @@ onUnmounted(() => {
             @focus="searchFocused = true"
             @blur="searchFocused = false"
           />
-          <span v-if="resultCountLabel" class="search-count" aria-live="polite">{{ resultCountLabel }}</span>
-          <button v-if="query" class="icon-btn clear" title="清除" @click="query = ''"><ClipIcon name="close" /></button>
+          <span v-if="windowShown && resultCountLabel" class="search-count" aria-live="polite">{{ resultCountLabel }}</span>
+          <button v-if="windowShown && query" class="icon-btn clear" title="清除" @click="query = ''"><ClipIcon name="close" /></button>
         </div>
 
-        <div v-if="searchState.active.length" class="active-filters" aria-label="已启用的筛选指令">
+        <div v-if="windowShown && searchState.active.length" class="active-filters" aria-label="已启用的筛选指令">
           <span v-for="(token, idx) in searchState.active" :key="`${token.start}-${idx}`" class="filter-chip" :title="token.raw">
             <ClipIcon :name="token.icon" class="tiny" />
             <span>{{ token.label }}</span>
@@ -2341,7 +2366,7 @@ onUnmounted(() => {
         </div>
 
         <div
-          v-if="paletteOpen && !tagsOpen"
+          v-if="windowShown && paletteOpen && !tagsOpen"
           ref="paletteEl"
           class="menu-surface command-palette"
           role="listbox"
@@ -2400,7 +2425,7 @@ onUnmounted(() => {
           <button :disabled="transferBusy || sendBusy" @click="mergePicked">合并复制</button>
         </div>
       </div>
-      <div v-if="searchState.clean && !paletteOpen" class="clean-banner" :class="{ empty: cleanSummary && cleanSummary.count === 0 }" role="region" aria-label="批量清理确认">
+      <div v-if="windowShown && searchState.clean && !paletteOpen" class="clean-banner" :class="{ empty: cleanSummary && cleanSummary.count === 0 }" role="region" aria-label="批量清理确认">
         <div class="clean-banner-info">
           <ClipIcon name="trash" class="tiny" />
           <span v-if="cleanLoading && !cleanSummary">正在统计待清理条目…</span>
@@ -2425,15 +2450,15 @@ onUnmounted(() => {
           </button>
         </div>
       </div>
-      <div v-if="latestDelete" class="notice-banner undo" role="status">
+      <div v-if="windowShown && latestDelete" class="notice-banner undo" role="status">
         已删除 {{ latestDelete.count }} 条记录
         <button @click="undoDelete" title="撤销最近一次删除 (Ctrl+Z)">撤销 · 5 秒内</button>
       </div>
-      <div v-if="notice" class="notice-banner" role="status">{{ notice }}</div>
-      <div v-else-if="transferBusy" class="notice-banner" role="status">正在准备内容…</div>
+      <div v-if="windowShown && notice" class="notice-banner" role="status">{{ notice }}</div>
+      <div v-else-if="windowShown && transferBusy" class="notice-banner" role="status">正在准备内容…</div>
       <div v-else-if="preserveExplorerRename" class="notice-banner" role="status">资源管理器正在重命名，点击记录粘贴；键盘仍由资源管理器接收</div>
 
-      <ul ref="listEl" class="list" @scroll="onScroll">
+      <ul v-if="windowShown" ref="listEl" class="list" @scroll="onScroll">
         <li v-if="startRow || spaceAbove" aria-hidden="true" :style="{ height: `${spaceAbove + startRow * rowHeight}px` }"></li>
         <li
           v-for="{ c, i } in visibleClips"
@@ -2779,6 +2804,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* Keep the input focusable without painting a partially mounted panel. */
+.preparing { opacity: 0; pointer-events: none; }
 .topbar {
   display: flex;
   align-items: center;
