@@ -332,6 +332,23 @@ with sync_playwright() as p:
         assert page.evaluate('qa.calls.filter(c=>c.cmd==="paste_clip").map(c=>c.args.id)') == [5101]
         page.evaluate('qa.historyRows.shift()')
 
+    # Typing before the show completes supersedes the previous card as well
+    # as its deep scroll offset. Enter must act on the new match.
+    page.evaluate('() => qa.emit("window-hidden")')
+    first = page.evaluate('() => { qa.calls=[]; return qa.historyRows[0]; }')
+    expect(search).to_be_focused()
+    page.keyboard.insert_text('开头')
+    page.evaluate('() => qa.emit("window-shown")')
+    expect(page.locator('.item.selected')).to_contain_text(first['preview'])
+    assert page.evaluate('qa.calls.filter(c=>c.cmd==="list_clips").map(c=>[c.args.query,c.args.offset])') == [['开头',0]]
+    page.keyboard.press('Enter')
+    assert page.evaluate('qa.calls.filter(c=>c.cmd==="paste_clip").map(c=>c.args.id)') == [first['id']]
+
+    search.fill('早期')
+    expect(rows).to_have_count(2)
+    page.keyboard.press('ArrowDown')
+    page.keyboard.press('Control+j')
+    centered('记录-1899')
     page.evaluate('() => qa.emit("window-hidden")')
     page.evaluate('qa.historyRows = qa.historyRows.filter(row => row.id !== 5101); qa.calls=[]')
     page.evaluate('() => qa.emit("window-shown")')

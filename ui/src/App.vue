@@ -142,8 +142,7 @@ const moveMenu = reactive({ open: false, clipId: 0, x: 0, y: 0 });
 const sendMenu = reactive({ open: false, clipId: 0, x: 0, y: 0 });
 const clipMenu = reactive({ open: false, clipId: 0, x: 0, y: 0 });
 let menuGeneration = 0;
-const windowPhase = ref<"hidden" | "preparing" | "shown">("hidden");
-const windowShown = computed(() => windowPhase.value === "shown");
+const windowShown = ref(false);
 const menuClip = computed(() => clips.value.find((c) => c.id === clipMenu.clipId));
 const menuClipUrl = computed(() =>
   menuClip.value?.kind === "text" ? extractHttpUrl(menuClip.value.preview) : null,
@@ -169,10 +168,11 @@ const batchMenu = reactive({ open: false, confirming: false, x: 0, y: 0 });
 const pauseMenu = reactive({ open: false, x: 0, y: 0 });
 const smartMenu = ref(false);
 const windows = navigator.userAgent.includes("Windows");
+// A new DOM input on each hide also drops the previous selection and undo stack.
 const searchGeneration = ref(0);
 watch(searchEl, input => {
   // Keep just a fresh empty field ready in the hidden Windows WebView.
-  if (windows && windowPhase.value === "hidden") input?.focus({ preventScroll: true });
+  if (windows && !windowShown.value) input?.focus({ preventScroll: true });
 }, { flush: "post" });
 const hotkey = ref("");
 const picked = shallowRef<number[]>([]);
@@ -2106,7 +2106,7 @@ function onHidden() {
   deleteDialog.busy = false;
   page.value = "list"; // Unmount settings listeners while the window is hidden.
   scrollTop.value = 0;
-  windowPhase.value = "hidden";
+  windowShown.value = false;
   ++searchGeneration.value;
   groups.value = [];
   query.value = "";
@@ -2171,24 +2171,15 @@ function backToList() {
   });
 }
 
-function prepareSearch() {
-  if (windowPhase.value !== "hidden") return;
-  ++visibilityGeneration;
-  windowPhase.value = "preparing";
-  nextTick(() => {
-    if (windowPhase.value === "preparing") searchEl.value?.focus();
-  });
-}
-
 async function onShown(renameSafeMode = false) {
   // A normal show can already have received text in the prepared input.
   // Keep that same DOM node (including its IME composition and caret).
-  if (windowPhase.value !== "preparing" || renameSafeMode) onHidden();
+  if (windowShown.value || renameSafeMode) onHidden();
   refreshUndo();
-  const generation = visibilityGeneration;
+  const generation = ++visibilityGeneration;
   ++transferGeneration;
   transferBusy.value = false;
-  windowPhase.value = "shown";
+  windowShown.value = true;
   preserveExplorerRename.value = renameSafeMode;
   if (pendingFocusError) { flash(pendingFocusError); pendingFocusError = ""; }
   if (!renameSafeMode) nextTick(() => {
@@ -2230,7 +2221,6 @@ onMounted(async () => {
     await listen("groups-changed", () => { if (windowShown.value) void reloadGroups(); }),
     await listen("window-hidden", onHidden),
     await listen<boolean>("window-shown", (e) => onShown(e.payload ?? false)),
-    await listen("prepare-search", prepareSearch),
     await listen<boolean>("rename-safe-mode-changed", (e) => { preserveExplorerRename.value = e.payload; }),
     await listen<string>("focus-error", (e) => reportFocusError(e.payload)),
     await listen("open-about", () => openSettings(true)),
@@ -2274,7 +2264,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="windows || windowPhase !== 'hidden'" class="shell" :class="[density, { preparing: !windowShown }]" :style="{ '--row-height': rowHeight + 'px' }">
+  <div v-if="windows || windowShown" class="shell" :class="[density, { preparing: !windowShown }]" :style="{ '--row-height': rowHeight + 'px' }">
     <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" />
 
     <template v-else>

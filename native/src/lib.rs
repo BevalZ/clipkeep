@@ -2786,11 +2786,6 @@ fn show_main(app: &AppHandle) {
         return;
     };
     set_low_memory(&w, false);
-    // Let WebView2 mount the search box before Windows starts routing keys
-    // to this window. Explorer rename keeps the keyboard in Explorer.
-    if !preserve_editor {
-        let _ = w.emit("prepare-search", ());
-    }
     place_window(app, &w);
     // Showing and focusing the WebView can emit a transient blur event.
     SUPPRESS_HIDE_UNTIL.store(db::now_ms() + SHOW_BLUR_GRACE_MS, Ordering::Relaxed);
@@ -2821,14 +2816,11 @@ fn show_main(app: &AppHandle) {
         PRESERVE_EDITOR_MODE.store(false, Ordering::Relaxed);
         if let Err(e) = w.set_focusable(true) {
             focus::cancel();
-            let _ = w.emit("window-hidden", ());
             win::log_diagnostic(&format!("set-focusable-failed {e}"));
             return;
         }
         let _ = w.unminimize();
         if let Err(e) = w.show() {
-            focus::cancel();
-            let _ = w.emit("window-hidden", ());
             win::log_diagnostic(&format!("show-main-failed {e}"));
             eprintln!("show main window failed: {e}");
             return;

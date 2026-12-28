@@ -32,7 +32,7 @@ mockIPC(async (cmd,args={}) => {
 
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True, executable_path=os.environ.get('CLIPKEEP_QA_BROWSER_EXE'))
-    page = browser.new_page(viewport={'width': 400, 'height': 600})
+    page = browser.new_page(viewport={'width': 400, 'height': 600},user_agent='Windows NT 10.0')
     errors=[]
     page.on('pageerror', lambda error: errors.append(str(error)))
     def intercept(route):
@@ -126,8 +126,8 @@ with sync_playwright() as p:
         localStorage.setItem('clipkeep.ui', JSON.stringify({scrollTop: 36000}));
         qaCalls.length=0;
     }""")
-    event('prepare-search')
     expect(search).to_be_focused()
+    expect(page.locator('.list, .topbar')).to_have_count(0)
     page.keyboard.type('/img')
     page.keyboard.press('ArrowLeft')
     page.keyboard.press('Control+1')
@@ -144,7 +144,6 @@ with sync_playwright() as p:
     # A slash typed during activation opens suggestions without querying
     # partial text or letting Ctrl+number paste from the previous list.
     event('window-hidden')
-    event('prepare-search')
     expect(search).to_be_focused()
     page.keyboard.type('/')
     event('window-shown',False)
@@ -157,7 +156,6 @@ with sync_playwright() as p:
 
     # Keep an active IME composition on the same input across activation.
     event('window-hidden')
-    event('prepare-search')
     expect(search).to_be_focused()
     session=page.context.new_cdp_session(page)
     session.send('Input.imeSetComposition',{'text':'shi','selectionStart':3,'selectionEnd':3})
@@ -172,16 +170,30 @@ with sync_playwright() as p:
 
     # A cancelled show drops all early text. A rename must never adopt it.
     event('window-hidden')
-    event('prepare-search')
+    expect(search).to_be_focused()
     page.keyboard.type('cancelled')
+    expect(search).to_have_value('cancelled')
     event('window-hidden')
-    expect(search).to_have_count(0)
-    event('prepare-search')
+    expect(search).to_have_value('')
+    expect(page.locator('.list, .topbar')).to_have_count(0)
+    page.keyboard.press('Control+z')
     expect(search).to_have_value('')
     page.keyboard.type('discard')
+    expect(search).to_have_value('discard')
     event('window-shown',True)
     expect(search).to_be_disabled()
     expect(search).to_have_value('')
+
+    # Direct launch can show the native window before subscriptions exist.
+    page.goto('http://127.0.0.1:1420/?holdVisibility')
+    page.wait_for_function('!!window.finishVisibility')
+    expect(search).to_be_focused()
+    page.keyboard.type('ferry')
+    assert count('list_clips')==0
+    page.evaluate('finishVisibility(true)')
+    expect(item).to_be_visible()
+    expect(search).to_have_value('ferry')
+    assert count('list_clips')==1
 
     # Window events can arrive while the initial visibility request is still in flight.
     for scenario in ('typed', 'hidden', 'rename'):
