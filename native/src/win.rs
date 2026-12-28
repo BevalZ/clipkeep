@@ -521,6 +521,15 @@ unsafe extern "system" fn on_foreground_changed(
 pub fn force_foreground(hwnd: HWND) {
     unsafe {
         let fg = GetForegroundWindow();
+        if fg == hwnd {
+            log_diagnostic("panel already foreground");
+            return;
+        }
+        if SetForegroundWindow(hwnd) != 0 {
+            log_diagnostic("direct foreground");
+            return;
+        }
+        log_diagnostic("attach fallback");
         let fg_thread = GetWindowThreadProcessId(fg, null_mut());
         let me = GetCurrentThreadId();
         let attached = !fg.is_null()
