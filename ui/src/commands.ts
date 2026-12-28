@@ -499,6 +499,46 @@ export function parseSearchState(query: string): SearchState {
   return { active, pending, keyword, escaped: false, clean, cleanToken: clean ? cleanToken : null };
 }
 
+// A sort alone doesn't enable clean. Check what the same raw input would mean
+// after adding a real filter, including a previously literal /clean prefix.
+export function quickFilterBlock(query: string, state: SearchState): string {
+  if (state.clean) return "请先取消清理预览";
+  if (/(?:^|[\s\u0085])\/?clean(?=$|[\s\u0085])/i.test(query) &&
+      (/^\s*\/clean(?:\s|$)/i.test(query) || parseSearchState(`/img ${query}`).clean ||
+       /[\u0085\uFEFF]/.test(query))) {
+    // Rust and JS disagree on NEL and BOM as token separators.
+    return '添加筛选可能开启清理，请用双引号包住要搜索的 clean 或 /clean';
+  }
+  return state.pending ? "请先补全指令，或用 // 搜索以 / 开头的文字" : "";
+}
+
+const QUICK_FILTERS = ["/img", "/ocr", "/text", "/note", "/link", "/template", "/fav", "/pin"]
+  .map(cmd => STATIC_LOOKUP.get(cmd)!);
+
+function isTextFilter(cmd: string) {
+  return cmd === "/text" || cmd === "/template" || cmd === "/color" || STATIC_LOOKUP.get(cmd)?.group === "content";
+}
+
+function conflicts(a: string, b: string) {
+  return ((a === "/img" || a === "/ocr") && isTextFilter(b)) ||
+    ((b === "/img" || b === "/ocr") && isTextFilter(a)) ||
+    (a === "/note" && b === "/ocr") || (a === "/ocr" && b === "/note");
+}
+
+export function quickFilterOptions(query: string, state: SearchState) {
+  return QUICK_FILTERS.map(item => {
+    const matches = state.active.filter(token => token.canonical === item.cmd);
+    const active = matches.length > 0;
+    const conflict = !active && state.active.find(token => conflicts(item.cmd, token.canonical));
+    // Edit only the prefix. Rebuilding from keyword would lose //, quotes,
+    // spelling of aliases and the user's spacing. Remove duplicate aliases together.
+    const next = active
+      ? matches.reduceRight((raw, token) => raw.slice(0, token.start) + raw.slice(token.end).trimStart(), query)
+      : `${item.cmd} ${query}`;
+    return { item, active, conflict: conflict ? conflict.raw : "", next };
+  });
+}
+
 export function filterSuggestions(state: SearchState): SlashCommand[] {
   if (!state.pending) return [];
   const needle = state.pending.text.toLowerCase();

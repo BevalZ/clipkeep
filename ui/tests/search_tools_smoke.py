@@ -8,7 +8,7 @@ import {emit} from '/node_modules/@tauri-apps/api/event.js';
 mockWindows('main');
 window.qa = {emit, calls: [], theme: 'light'};
 const row = id => ({id, kind:'text', preview:'记录-' + id, favorite:false, pinned:false,
-    size:100, updatedAt:Date.now(), groupId:null, truncated:false});
+    note:id===1?'#项目':null, size:100, updatedAt:Date.now(), groupId:null, truncated:false});
 mockIPC(async (cmd,args={}) => {
   qa.calls.push({cmd,args});
   if(cmd==='plugin:window|is_visible') return true;
@@ -16,7 +16,11 @@ mockIPC(async (cmd,args={}) => {
   if(cmd==='get_settings') return {settings:{theme:qa.theme,density:'standard'},hotkeys:[]};
   if(cmd==='get_update_state') return {kind:'idle'};
   if(cmd==='get_capture_paused') return 0;
-  if(cmd==='preview_clean_clips') return {rows:[],preview:{count:0,protectedCount:2}};
+  if(cmd==='preview_clean_clips') {
+    if(args.query==='/ocr clean') return {rows:[row(1)],preview:{
+      count:1,imageCount:1,totalBytes:100,protectedCount:0,revision:'original'}};
+    return {rows:[],preview:{count:0,protectedCount:2}};
+  }
   if(cmd==='list_clips') {
     const {scope,groupId,query,offset,limit}=args;
     if(limit===1 && qa.hold) return new Promise(resolve=>qa.resolve=()=>resolve([row(77)]));
@@ -136,6 +140,227 @@ with sync_playwright() as p:
     press('Control+Enter')
     assert not page.evaluate('qa.calls.some(c=>c.cmd==="clean_clips")')
     assert pastes() == []
+    # Never turn a reviewed clean preview or an ordinary word into a new cleanup.
+    trigger = button('快速筛选')
+    panel = page.get_by_role('dialog', name='快速筛选')
+    shortcut = 'Control+Shift+f'
+
+    def option(name):
+        return panel.get_by_role('button', name=name, exact=True)
+
+    def check_closed(value):
+        expect(panel).to_have_count(0)
+        expect(trigger).to_have_attribute('aria-expanded', 'false')
+        expect(search).to_be_focused()
+        expect(search).to_have_value(value)
+
+    expect(trigger).to_be_disabled()
+    press(shortcut)
+    check_closed('/img clean')
+    press('Escape')
+    expect(search).to_have_value('/img')
+    button('剪贴板').click()
+    search.fill('/ocr clean')
+    expect(page.locator('.clean-confirm')).to_be_enabled()
+    expect(trigger).to_be_disabled()
+    press(shortcut)
+    check_closed('/ocr clean')
+    press('Escape')
+    expect(search).to_have_value('/ocr')
+    assert not page.evaluate('qa.calls.some(c=>c.cmd==="clean_clips")')
+    page.evaluate('qa.calls=[]; qa.hold=false; qa.empty=false')
+    for literal in ('clean', ' /CLEAN', '发票  /Clean ', '发票　clean', '/clean /fav 票',
+                    '/freq clean', '/old /CLEAN 票', '/large 发票 /clean', '票\u0085clean'):
+        search.fill(literal)
+        expect(trigger).to_be_disabled()
+        press(shortcut)
+        check_closed(literal)
+        expect(page.locator('.clean-banner')).to_have_count(0)
+    for literal in ('//img -草稿', '//clean', '//ocr clean', '"clean"', 'clean.png', '票 -clean', '/api/v1'):
+        search.fill(literal)
+        trigger.click()
+        option('图片').click()
+        check_closed('/img ' + literal)
+        expect(page.locator('.filter-chip')).to_have_count(1)
+        trigger.click()
+        expect(option('图片')).to_have_attribute('aria-pressed', 'true')
+        option('图片').click()
+        check_closed(literal)
+    assert not page.evaluate('qa.calls.some(c=>c.cmd.includes("clean_clips"))')
+
+    # Keep the original spelling, whitespace, quoted terms, exclusions, scope and sort.
+    phrase = '/STAR  /app:Edge /size>1kb /14d /large "车 票" -退票 =编号'
+    search.fill(phrase)
+    press('Shift+Tab')
+    expect(empty).to_contain_text('当前分组没有匹配')
+    search.evaluate('el=>el.setSelectionRange(4,7)')
+    backgrounds = set()
+    for theme in ('light', 'dark'):
+        page.evaluate('t=>{qa.theme=t;qa.emit("settings-changed")}', theme)
+        expect(page.locator('html')).to_have_attribute('data-theme', theme)
+        press(shortcut)
+        expect(trigger).to_have_attribute('aria-expanded', 'true')
+        expect(option('图片')).to_be_focused()
+        expect(option('收藏')).to_have_attribute('aria-pressed', 'true')
+        backgrounds.add(panel.evaluate('el=>getComputedStyle(el).backgroundColor'))
+        assert panel.evaluate('''el=>[el,...el.querySelectorAll("button")].every(node=>{
+          const r=node.getBoundingClientRect();
+          return r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=innerHeight &&
+            node.scrollWidth<=node.clientWidth && node.scrollHeight<=node.clientHeight;
+        })''')
+        assert search.evaluate('el=>el.clientWidth >= 100')
+        press('ArrowRight')
+        expect(option('图片文字')).to_be_focused()
+        press('ArrowDown')
+        expect(option('备注')).to_be_focused()
+        press('Shift+Tab')
+        expect(option('文本')).to_be_focused()
+        press('End')
+        press('Tab')
+        expect(option('图片')).to_be_focused()
+        press('Escape' if theme == 'light' else shortcut)
+        check_closed(phrase)
+        assert search.evaluate('el=>[el.selectionStart,el.selectionEnd]') == [4,7]
+    assert len(backgrounds) == 2
+    page.evaluate('qa.calls=[]')
+    press(shortcut)
+    press('ArrowRight')
+    press('Control+Enter')
+    press('Control+1')
+    press('Delete')
+    expect(option('图片文字')).to_be_focused()
+    press('Enter')
+    check_closed('/ocr ' + phrase)
+    expect(empty).to_contain_text('当前分组没有匹配')
+    assert page.evaluate('''qa.calls.filter(c=>c.cmd==="list_clips").map(c=>
+        [c.args.scope,c.args.groupId,c.args.query,c.args.offset])''') == [['group',9,'/ocr '+phrase,0]]
+
+    trigger.click()
+    for name in ('文本','链接','文本模板','备注'):
+        expect(option(name)).to_be_disabled()
+    option('备注').focus()
+    press('Enter')
+    expect(panel).to_contain_text('与 /ocr 冲突')
+    expect(search).to_have_value('/ocr ' + phrase)
+    option('图片').click()
+    check_closed('/img /ocr ' + phrase)
+    trigger.click()
+    option('图片文字').click()
+    check_closed('/img ' + phrase)
+    trigger.click()
+    option('备注').click()
+    check_closed('/note /img ' + phrase)
+    trigger.click()
+    expect(option('图片文字')).to_be_disabled()
+    option('收藏').click()
+    check_closed('/note /img ' + phrase.split('  ',1)[1])
+    for prefix in ('/txt', '/url', '/hex', '/template', '/json'):
+        search.fill(prefix + ' 词')
+        trigger.click()
+        expect(option('图片')).to_be_disabled()
+        expect(option('图片文字')).to_be_disabled()
+        expect(option('文本')).to_be_focused()
+        press('Escape')
+        check_closed(prefix + ' 词')
+    search.fill('/IMAGE /pin /img //img  -旧')
+    press(shortcut)
+    press('Space')
+    check_closed('/pin //img  -旧')
+
+    # The menu must not compete with slash/tag completion or perform a row action.
+    button('剪贴板').click()
+    search.fill('/oc')
+    expect(trigger).to_be_disabled()
+    press(shortcut)
+    expect(page.get_by_role('listbox', name='搜索指令')).to_be_visible()
+    press('Tab')
+    expect(search).to_have_value('/ocr ')
+    expect(rows.first).to_be_visible()
+    search.fill('#项')
+    tags = page.get_by_role('listbox', name='标签建议')
+    expect(tags).to_be_visible()
+    press(shortcut)
+    expect(tags).to_have_count(0)
+    option('备注').click()
+    check_closed('/note #项')
+    expect(tags).to_be_visible()
+    press('Enter')
+    check_closed('/note #项目 ')
+    search.fill('票')
+    expect(rows.first).to_be_visible()
+    trigger.focus()
+    press('Enter')
+    expect(option('图片')).to_be_focused()
+    trigger.click()
+    check_closed('票')
+    press(shortcut)
+    page.keyboard.down('Enter')
+    expect(rows.first).to_be_visible()
+    page.keyboard.down('Enter')
+    page.keyboard.up('Enter')
+    check_closed('/img 票')
+    assert not pastes()
+    press(shortcut)
+    page.keyboard.down('Escape')
+    page.keyboard.down('Escape')
+    page.keyboard.up('Escape')
+    check_closed('/img 票')
+    trigger.click()
+    page.locator('.search-count').click()
+    check_closed('/img 票')
+    search.fill('票')
+    expect(rows.first).to_be_visible()
+    press(shortcut)
+    press('Control+f')
+    check_closed('票')
+    assert search.evaluate('el=>[el.selectionStart,el.selectionEnd]') == [0,1]
+    trigger.click()
+    # The bottom card extends below the popover in the minimum-size panel.
+    page.mouse.click(80, 345)
+    check_closed('票')
+    assert not page.evaluate('qa.calls.some(c=>["paste_clip","copy_clip","delete_clip","clean_clips"].includes(c.cmd))')
+    rows.first.click(modifiers=['Control'])
+    expect(trigger).to_be_disabled()
+    press(shortcut)
+    expect(panel).to_have_count(0)
+    press('Escape')
+    search.fill('')
+
+    # Both WebView IME event conventions, plus an actual Chromium composition.
+    for flags in ({'isComposing': True}, {'keyCode': 229}):
+        assert search.evaluate('''(el,flags)=>el.dispatchEvent(new KeyboardEvent('keydown',
+          {key:'F',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true,...flags}))''', flags)
+        check_closed('')
+    session = page.context.new_cdp_session(page)
+    session.send('Input.imeSetComposition', {'text':'piao','selectionStart':4,'selectionEnd':4})
+    expect(trigger).to_be_disabled()
+    # Send a real pointer click despite the disabled state. Losing focus on
+    # pointerdown would commit the unfinished syllable and re-enable the click.
+    trigger.click(force=True)
+    press(shortcut)
+    check_closed('piao')
+    session.send('Input.insertText', {'text':'票'})
+    session.detach()
+    expect(trigger).to_be_enabled()
+    press(shortcut)
+    press('Enter')
+    check_closed('/img 票')
+    press(shortcut)
+    page.evaluate('qa.emit("window-hidden")')
+    expect(panel).to_have_count(0)
+    expect(trigger).to_have_count(0)
+    page.evaluate('qa.emit("window-shown",true)')
+    expect(trigger).to_be_disabled()
+    press(shortcut)
+    expect(panel).to_have_count(0)
+    page.evaluate('qa.emit("window-shown",false)')
+    check_closed('')
+    trigger.click()
+    option('图片文字').click()
+    check_closed('/ocr ')
+    page.keyboard.insert_text('发票')
+    check_closed('/ocr 发票')
+    assert not page.evaluate('qa.calls.some(c=>c.cmd.includes("clean_clips"))')
     assert not errors, errors
-    print('PASS: deep scoped number shortcuts, delayed results, keyboard refocus, empty states and retry')
+    print('PASS: scoped shortcuts, empty states, retry, quick filters, focus, themes, IME and cleanup safety')
     browser.close()

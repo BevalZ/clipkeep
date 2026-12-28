@@ -7,6 +7,7 @@ import {
   applySuggestion,
   filterSuggestions,
   parseSearchState,
+  quickFilterBlock,
   removeActiveToken,
   type ActiveFilterToken,
   type SlashCommand,
@@ -24,6 +25,7 @@ import { textActions } from "./smartPaste";
 import { useUpdate } from "./update";
 import EmptyHistory from "./components/EmptyHistory.vue";
 import HighlightText from "./components/HighlightText.vue";
+import QuickFilters from "./components/QuickFilters.vue";
 import ClipIcon from "./components/ClipIcon.vue";
 
 const { newer: newerVersion } = useUpdate();
@@ -52,6 +54,8 @@ const activeKeyword = computed(() => highlightPattern(searchState.value.keyword)
 const commandSuggestions = computed(() => filterSuggestions(searchState.value));
 const knownTags = shallowRef<string[]>([]);
 const searchFocused = ref(false);
+const composingSearch = ref(false);
+const quickFiltersOpen = ref(false);
 const tagQuery = computed(() => {
   const keyword = searchState.value.keyword;
   const match = keyword.match(/(?:^|\s)(#[^\s"]*)$/u);
@@ -274,6 +278,13 @@ const groupName = (id: number | null) => groups.value.find((g) => g.id === id)?.
 const cleanSummary = ref<CleanPreview | null>(null);
 const cleanLoading = ref(false);
 const cleanBusy = ref(false);
+const filterBlock = computed(() => {
+  if (preserveExplorerRename.value || composingSearch.value) return "请先结束输入";
+  if (picked.value.length) return "请先退出多选";
+  if (cleanBusy.value) return "正在清理";
+  return quickFilterBlock(query.value, searchState.value);
+});
+watch(filterBlock, reason => { if (reason) quickFiltersOpen.value = false; });
 const deleteDialog = reactive({
   open: false,
   clip: null as Clip | null,
@@ -741,6 +752,25 @@ function removeFilterChip(token: ActiveFilterToken) {
     window.clearTimeout(searchTimer);
     void reload();
   });
+}
+
+function toggleQuickFilters() {
+  if (filterBlock.value) return;
+  if (quickFiltersOpen.value) {
+    quickFiltersOpen.value = false;
+    searchEl.value?.focus({ preventScroll: true });
+    return;
+  }
+  closeMenus();
+  quickFiltersOpen.value = true;
+}
+
+function applyQuickFilter(next: string) {
+  if (!quickFiltersOpen.value || filterBlock.value || parseSearchState(next).clean) return;
+  quickFiltersOpen.value = false;
+  query.value = next;
+  // Use the normal query watcher to invalidate the previous rows and read once.
+  nextTick(() => searchEl.value?.focus({ preventScroll: true }));
 }
 
 function movePalette(delta: number) {
@@ -1539,14 +1569,16 @@ function openMoveMenu(c: Clip | null, e: MouseEvent) {
 }
 
 function dismissMenuBeforeItemClick(e: MouseEvent) {
-  if (!batchMenu.open && !pauseMenu.open && !paletteOpen.value && !clipMenu.open && !moveMenu.open && !sendMenu.open && !groupMenu.open && !groupEditor.open && !groupPicker.open) return;
+  if (!quickFiltersOpen.value && !batchMenu.open && !pauseMenu.open && !paletteOpen.value && !clipMenu.open && !moveMenu.open && !sendMenu.open && !groupMenu.open && !groupEditor.open && !groupPicker.open) return;
   e.preventDefault();
   e.stopImmediatePropagation();
+  if (quickFiltersOpen.value) searchEl.value?.focus({ preventScroll: true });
   closeMenus();
 }
 
 function closeMenus() {
   menuGeneration++;
+  quickFiltersOpen.value = false;
   batchMenu.open = false;
   batchMenu.confirming = false;
   pauseMenu.open = false;
@@ -1804,7 +1836,7 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   // IME confirmation/navigation belongs to the input method, including WebView's 229 fallback.
-  if (e.isComposing || e.keyCode === 229) return;
+  if (e.isComposing || e.keyCode === 229 || composingSearch.value) return;
   if (details.value) {
     if (e.key === "Escape") {
       closeDetails();
@@ -1941,11 +1973,32 @@ function onKey(e: KeyboardEvent) {
     }
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f" &&
+  // A held key may outlive the popup and reach freshly loaded rows.
+  if (e.repeat && (e.key === "Enter" || e.key === "Escape")) {
+    e.preventDefault();
+    return;
+  }
+  if (e.target instanceof HTMLButtonElement && e.target.classList.contains("filter-trigger") &&
+      (e.key === "Enter" || e.key === " ")) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f" &&
       !picked.value.length && !preserveExplorerRename.value) {
     e.preventDefault();
+    if (e.shiftKey) {
+      if (e.repeat) return;
+      if (filterBlock.value) flash(filterBlock.value);
+      else toggleQuickFilters();
+      return;
+    }
+    quickFiltersOpen.value = false;
     searchEl.value?.focus({ preventScroll: true });
     searchEl.value?.select();
+    return;
+  }
+  if (quickFiltersOpen.value) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      toggleQuickFilters();
+    }
     return;
   }
   if (tagsOpen.value) {
@@ -2099,6 +2152,7 @@ function backToTop() {
 
 function onHidden() {
   historyError.value = "";
+  composingSearch.value = false;
   searchOrigin.value = null;
   knownTags.value = [];
   sequenceIndex.value = -1;
@@ -2316,7 +2370,7 @@ onUnmounted(() => {
         </div>
       </header>
 
-      <div class="search-wrap" @click.stop>
+      <div class="search-wrap" @click.stop="quickFiltersOpen && toggleQuickFilters()">
         <div class="search">
           <button v-if="searchOrigin && !picked.length" type="button" class="return-results"
             title="返回搜索结果 (Alt+←)" aria-label="返回搜索结果" @click="returnToResults">
@@ -2332,11 +2386,21 @@ onUnmounted(() => {
             spellcheck="false"
             aria-autocomplete="list"
             :aria-expanded="paletteOpen || tagsOpen"
-            @focus="searchFocused = true"
+            @compositionstart="composingSearch = true"
+            @compositionend="composingSearch = false"
+            @focus="searchFocused = true; quickFiltersOpen = false"
             @blur="searchFocused = false"
           />
           <span v-if="windowShown && resultCountLabel" class="search-count" aria-live="polite">{{ resultCountLabel }}</span>
           <button v-if="windowShown && query" class="icon-btn clear" title="清除" @click="query = ''"><ClipIcon name="close" /></button>
+          <button v-if="windowShown" type="button" class="filter-trigger"
+            aria-label="快速筛选" aria-haspopup="dialog" aria-keyshortcuts="Control+Shift+F"
+            :aria-expanded="quickFiltersOpen" :aria-controls="quickFiltersOpen ? 'quick-filters' : undefined"
+            :disabled="!!filterBlock" :title="filterBlock || '快速筛选 (Ctrl+Shift+F)'"
+            @pointerdown.prevent @click.stop="toggleQuickFilters">
+            <ClipIcon name="filter" />筛选
+          </button>
+          <QuickFilters v-if="quickFiltersOpen" :query="query" :state="searchState" @apply="applyQuickFilter" />
         </div>
 
         <div v-if="windowShown && searchState.active.length" class="active-filters" aria-label="已启用的筛选指令">
@@ -2894,6 +2958,7 @@ onUnmounted(() => {
   position: relative;
 }
 .search {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2922,6 +2987,19 @@ onUnmounted(() => {
   width: 24px;
   height: 24px;
 }
+.filter-trigger {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.filter-trigger svg { width: 14px; height: 14px; }
+.filter-trigger:enabled:hover, .filter-trigger[aria-expanded=true] { background: var(--accent-soft); color: var(--accent); }
+.filter-trigger:disabled { opacity: .55; cursor: not-allowed; }
 .return-results {
   display: inline-flex;
   align-items: center;
@@ -2950,6 +3028,8 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 5px;
   padding: 0 10px 4px;
+  max-height: 80px;
+  overflow-y: auto;
 }
 .filter-chip {
   display: inline-flex;
@@ -2968,7 +3048,9 @@ onUnmounted(() => {
   width: 12px;
   height: 12px;
 }
+.filter-chip > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .filter-chip-remove {
+  flex: none;
   display: grid;
   place-items: center;
   width: 15px;
