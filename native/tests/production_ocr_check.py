@@ -5,12 +5,14 @@ import sys
 import time
 import sqlite3
 
+from ready import observe, diagnose, wait_card
 from focus_regression import Probe, wait_text
 from ocr_app_regression import set_test_image, clipboard_text
 
 
 def check(probe, app_id, database):
     assert os.environ.get('GITHUB_ACTIONS') == 'true'
+    page = observe()
     fixture = Probe(probe, '--target')
     keyboard = Probe(probe)
     def key(method):
@@ -37,12 +39,15 @@ def check(probe, app_id, database):
         end = time.monotonic() + 5
         while keyboard.call('foreground-process') != app_id and time.monotonic() < end:
             time.sleep(.025)
-        time.sleep(.6)
+        wait_card(page,'image')
         key('space')
-        time.sleep(.5)
+        page.wait_for_function("document.querySelector('.preview-image')?.naturalWidth > 0",timeout=10000)
+        diagnose(page,'image preview')
         for step in range(5):
             key('tab')
         key('enter')
+        page.wait_for_function("document.querySelector('.preview-editor')?.value.includes('128')",timeout=18000)
+        diagnose(page,'after OCR')
         end=time.monotonic()+15
         while time.monotonic()<end:
             time.sleep(.5)
@@ -75,6 +80,7 @@ def check(probe, app_id, database):
         print('PASS: original image stored, OCR and correction absent in the test database',flush=True)
         print('PASS: compared image, resumed correction and pasted only the correction to the original control',flush=True)
     finally:
+        diagnose(page, "OCR end")
         try:
             keyboard.call('restore-clipboard')
         finally:

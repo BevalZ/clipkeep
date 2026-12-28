@@ -8,6 +8,7 @@ import subprocess
 import time
 import sqlite3
 from pathlib import Path
+from ready import observe, diagnose, wait_card
 from focus_regression import Probe, wait_text
 
 
@@ -16,6 +17,7 @@ def run(executable, pid, probe_path, out):
     clipboard = Probe(probe_path)
     marker = "【修复版EXE验收】"
     passed = []
+    page = observe()
     try:
         clipboard.call("clipboard", text=marker)
         database=executable.parent / "data" / "clipkeep.db"
@@ -40,7 +42,7 @@ def run(executable, pid, probe_path, out):
                     time.sleep(.01)
                 assert clipboard.call("foreground-process") == pid, "Release popup not in foreground"
                 # Let the real WebView's window-shown handler restore search focus and records.
-                time.sleep(.15)
+                wait_card(page, 'text')
                 assert clipboard.call("submit", method=method)
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:
@@ -55,6 +57,7 @@ def run(executable, pid, probe_path, out):
             passed.append(method + ":both-controls-pass")
             print(passed[-1], flush=True)
     finally:
+        diagnose(page, "focus end")
         try:
             clipboard.call("restore-clipboard")
         finally:
