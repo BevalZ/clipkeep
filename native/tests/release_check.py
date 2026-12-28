@@ -1,6 +1,5 @@
-"""Test the v0.18.0 portable download with Windows UI Automation in a clean CI desktop."""
+"""Test the v0.18.1 portable EXE with Windows UI Automation in a clean CI desktop."""
 import os
-import hashlib
 from pathlib import Path
 from contextlib import closing, contextmanager
 import ctypes as c
@@ -10,7 +9,7 @@ import sys
 import time
 from comtypes.client import GetModule, CreateObject
 from comtypes import COMError
-from focus_regression import Probe, wait_text
+from focus_regression import Probe
 from ocr_app_regression import set_test_image
 
 
@@ -26,8 +25,6 @@ user32 = c.windll.user32
 user32.SetProcessDPIAware()
 user32.GetForegroundWindow.restype = c.c_void_p
 user32.GetClipboardSequenceNumber.restype = c.c_uint
-saved = '车票 Ferryticket128'
-updated = '收据 Receipt302'
 dims = '768×192'
 mode = os.environ.get('TEST_INPUT','keyboard')
 assert mode in ('keyboard','mouse')
@@ -64,13 +61,6 @@ def image():
 
 def body():
     return rows('SELECT clip_id,body FROM image_ocr')
-
-def unchanged(original, expected):
-    clip_id,size,path = original
-    assert body() == ([(clip_id,expected)] if expected else []), body()
-    assert image() == [(clip_id,size+len(expected.encode()),path)], image()
-    assert not rows("SELECT id FROM clips WHERE kind='text' AND (content LIKE '%Ferryticket%' OR content LIKE '%Receipt302%' OR content LIKE '%128.00%' OR content LIKE '%Paste check%' OR content LIKE '%Unsaved text%')")
-    assert rows('PRAGMA integrity_check') == [('ok',)]
 
 def foreground():
     return keys.call('foreground-process') == app.pid
@@ -166,41 +156,9 @@ def wait_card():
     wait('image card for '+dims, image_card)
     print('PASS: expected dimensions on the image history card')
 
-def search(text, match=True):
-    wait('search view before query',search_box)
-    fill(text)
-    time.sleep(.55)
-    if match:
-        wait('exactly one result',lambda: find(name='1 条'))
-        wait_card()
-        assert body(), 'This result should contain saved OCR text'
-    else:
-        # The empty-state message itself is an accessible ListItem in WebView2.
-        wait('zero results', lambda: find(name='0 条') and not find(50000,'查看大图 (Space)'))
-        assert not image_card()
-    print('PASS: query', text, 'matched' if match else 'no matches')
-
-def show(index=0):
-    target.call('focus',index=index)
-    assert target.call('status')=={'foreground':True,'field':index}
-    time.sleep(.3)
-    assert target.call('hotkey')
-    wait('app in foreground', foreground)
-    wait('search ready',search_box)
-    wait_card()
-    return target.call('text')
-
 def search_box():
     item = find(50004,focused=True)
     return item and '空格组合关键词' in (item.CurrentName or '') and not find(50026,'OCR 文字预览') and not find(50026,'图片预览')
-
-def close_editor():
-    wait('editor focused before Esc',editor)
-    press(27)
-    wait('comparison view after Esc', lambda: find(50000,'继续编辑') and not find(50004,'OCR 识别结果'))
-    press(27)
-    wait('focused search field after second Esc',search_box)
-    print('PASS: Esc returned to image, then search')
 
 def editor():
     return find(50004,'OCR 识别结果',True)
@@ -234,8 +192,29 @@ def launch():
         app.wait(timeout=10)
         time.sleep(1)
 
+def check_clipboard(expected):
+    # Only sample CF_UNICODETEXT from this disposable desktop after our write.
+    kernel = c.windll.kernel32
+    user32.GetClipboardData.restype = c.c_void_p
+    kernel.GlobalLock.restype = c.c_void_p
+    wait('clipboard read', lambda: user32.OpenClipboard(None))
+    try:
+        handle = c.c_void_p(user32.GetClipboardData(13))
+        assert handle
+        data = kernel.GlobalLock(handle)
+        assert data
+        try:
+            assert c.wstring_at(data) == expected, 'unexpected clipboard text'
+        finally:
+            kernel.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
 def restore_wait(index, when, expected, replacement):
+    assert target.call('selection', index=index) == [1, 1]
     before=target.call('text')
+    received=target.call('paste-count')
     seq=user32.GetClipboardSequenceNumber()
     assert keys.call('modifier',down=True)
     try:
@@ -262,15 +241,24 @@ def restore_wait(index, when, expected, replacement):
     time.sleep(.8)
     after=target.call('text')
     assert user32.GetClipboardSequenceNumber()==held_seq
+    assert target.call('status')=={'foreground':True,'field':index}
+    check_clipboard(replacement or expected)
     assert after[1-index]==before[1-index]
     outcome=('unchanged' if after==before else 'substituted' if replacement and after[index]=='左'+replacement+'右' else 'selected' if after[index]=='左'+expected+'右' else 'other')
     print('PROBE',when, 'field',index,'replacement',bool(replacement),'held ms',elapsed,'result',outcome,flush=True)
-    if not replacement:
-        assert outcome=='selected'
-    elif os.environ.get('EXPECT_GUARD')=='true':
+    if replacement:
         assert outcome=='unchanged'
+        assert target.call('paste-count') == received
+        assert target.call('selection',index=index) == [1,1]
+        assert target.call('hotkey')
+        wait('app displaying cancellation', foreground)
+        wait('cancelled warning',lambda:find(name='剪贴板已变化，已取消自动粘贴，请重新选择'))
+        print('PASS: guard warning on reopen, no Ctrl+V and replacement preserved',flush=True)
+        press(27)
+        wait('original control',lambda:target.call('status')=={'foreground':True,'field':index})
     else:
-        assert outcome=='substituted'
+        assert outcome=='selected'
+        assert target.call('paste-count') == received+1
 
 def run():
     keys.call('clipboard',text='ClipFerry QA')
@@ -288,7 +276,7 @@ def run():
         marker='ClipFerrySample284'
         keys.call('clipboard',text=marker)
         wait('text persisted',lambda:rows("SELECT id FROM clips WHERE content='ClipFerrySample284'"))
-        for index in (0,1):
+        for index, replacement in ((0, None), (1, 'ExternalNewText1'), (0, marker), (1, None)):
             target.call('focus',index=index)
             time.sleep(.3)
             assert target.call('hotkey')
@@ -296,8 +284,8 @@ def run():
             wait('search',search_box)
             fill(marker)
             wait('one row',lambda:find(name='1 条') and find(name=marker))
-            restore_wait(index,'text',marker,('ExternalNewText'+str(index)) if index else None)
-        for index in (0,1):
+            restore_wait(index,'same-text' if replacement==marker else 'text',marker,replacement)
+        for index, replacement in ((0, 'ExternalOCR0'), (1, None), (1, 'ExternalOCR1'), (0, None)):
             target.call('focus',index=index)
             time.sleep(.3)
             assert target.call('hotkey')
@@ -310,8 +298,10 @@ def run():
             assert '128' in value(wait('editor',editor,25))
             text='ClipFerryOCR'+str(index)
             fill(text)
-            restore_wait(index,'OCR',text,('ExternalOCR'+str(index)) if not index else None)
+            restore_wait(index,'OCR',text,replacement)
         assert not rows("SELECT id FROM clips WHERE kind='text' AND content LIKE 'ClipFerryOCR%'")
+        assert body()==[], 'OCR draft was saved'
+        assert rows('PRAGMA integrity_check')==[('ok',)]
         print('PASS: paired control and replacement cases, no captured OCR')
 
 target = Probe(probe, '--target')
