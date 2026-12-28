@@ -234,7 +234,7 @@ def launch():
         app.wait(timeout=10)
         time.sleep(1)
 
-def attempt(mode, index, text, before):
+def attempt(mode, index, text, before, *, assistive_sequence=None):
     print('Attempting',mode,'to field',index)
     if mode=='keyboard':
         press(17,13)
@@ -246,14 +246,26 @@ def attempt(mode, index, text, before):
     except AssertionError:
         if not foreground():
             raise
-        blocked=find(name='无法激活原输入窗口，请手动粘贴')
-        if not blocked: raise
+        activation_error=find(name='无法激活原输入窗口，请手动粘贴')
+        changed=find(name='输入位置已变化，请仅复制文字或重新识别')
+        if not activation_error and not (changed and assistive_sequence is not None):
+            raise
         assert target.call('text')==before
         assert value(editor())==text
+        if changed:
+            assert user32.GetClipboardSequenceNumber()==assistive_sequence
+            print('UIA: destination changed, both fields, clipboard and draft unchanged')
+            activate('仅复制')
+            wait('explicit copy of draft', lambda: find(name='已复制 OCR 结果'))
+            assert user32.GetClipboardSequenceNumber()!=assistive_sequence
         cb = subprocess.check_output(['powershell.exe','-NoProfile','-STA','-Command',
             '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Write((Get-Clipboard -Raw))'],creationflags=subprocess.CREATE_NO_WINDOW).decode('utf-8-sig')
         assert cb==text,repr(cb)
-        print('BLOCKED: activation unavailable, both controls untouched, draft and clipboard retained',mode)
+        assert target.call('text')==before
+        if changed:
+            print('UIA: explicit copy recovered draft after destination changed')
+        else:
+            print('UIA: unable to activate, both fields untouched, clipboard and draft retained')
         return False
     assert after[1-index]==before[1-index]
     assert target.call('status')=={'foreground':True,'field':index}
@@ -284,7 +296,7 @@ def assistive_check(orig):
         wait('confirmed removal and focus',lambda: find(name='已移出搜索') and not body() and (el:=editor()) and value(el)==text)
         assert user32.GetClipboardSequenceNumber()==seq and target.call('text')==before
         time.sleep(.25)
-        if attempt('keyboard',index,text,before):
+        if attempt('keyboard',index,text,before,assistive_sequence=seq):
             print('UIA: direct paste to original caret after invoking remove',index)
         else:
             # The refusal checks in attempt() must first confirm all values.
