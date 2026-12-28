@@ -1,6 +1,37 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-28（UTC）。Windows x64 [v0.18.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.1) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-28（UTC）。Windows x64 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+
+## C0 发布复核
+
+2026-12-28 在 Linux x64 复核时，[v0.18.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.1) 已于 11:58:54 UTC 发布，[v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 于 14:59:42 UTC 发布。两版均为正式版，发布正文与各自标签内的发行说明一致。远端标签与主分支历史一致。v0.18.1 安装版和便携版的 SHA-256 分别为 `2dfc8e948536298cd9501d8743197298067c857bd413987093994b56bcbf1a22` 和 `ad3eaafe8e877dbbe285a177ce620d1932e5a4f86b54de7e353e09fde94a0f2d`。两版均从公开 URL 和 GitHub CLI 各下载三份文件，逐字节比对、严格校验和 Actions 构建比对都通过。未创建标签或触发发布。
+
+```sh
+git ls-remote origin refs/heads/main refs/tags/v0.18.1 refs/tags/v0.18.2
+git merge-base --is-ancestor 'v0.18.1^{commit}' origin/main
+gh release view v0.18.1 --json tagName,publishedAt,isDraft,isPrerelease,assets
+gh run list --branch main --commit "$(git rev-parse 'v0.18.1^{commit}')"
+verify_dir=$(mktemp -d) && (
+  set -e
+  gh release download v0.18.1 --dir "$verify_dir"
+  cd "$verify_dir"
+  sha256sum --strict -c SHA256SUMS
+)
+```
+
+## v0.18.2 · Windows 快速搜索
+
+- **问题复现**　v0.18.1 的早期键盘验收等到搜索框报告聚焦才输入，遗漏了前台切换期间的丢字。[旧版公开 EXE 补测](https://github.com/BevalZ/clipkeep/actions/runs/52317591462)改为按下 `Win+V` 后，只等面板可见且在前台就开始计时。152 次里有 66 次丢字或错序，包括 `/img` 变为 `img`。该轮用于测量基线，工作流成功只表示完成采样。
+- **修复**　[Windows 激活](native/src/lib.rs)提前到显示面板之前，[前台切换](native/src/win.rs)优先使用正常激活，资源管理器重命名仍走不激活窗口的路径。[搜索框](ui/src/App.vue)在收起时换成空白输入框，显示时沿用同一控件，保留已输入的文字、光标和输入法组词。新词从第一条匹配记录开始，过期的启动状态不再覆盖后来的窗口事件。没有修改数据库、备份或局域网协议。
+- **交付**　[标签 v0.18.2](https://github.com/BevalZ/clipkeep/tree/v0.18.2) 指向 `8f601db`。[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52318919495) 和 [Release](https://github.com/BevalZ/clipkeep/actions/runs/52320154918) 均通过，Windows 各通过 144 项 Rust 测试。公开链接与 GitHub CLI 下载的安装版、便携版及 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.18.2/SHA256SUMS) 逐字节一致。两个 EXE 均通过严格校验，并与 Actions 构建产物相同。
+- **前端与原生回归**　[候选版 Windows 验收](https://github.com/BevalZ/clipkeep/actions/runs/52318301993)通过快速搜索、原生输入框、重命名模拟窗口、OCR 和剪贴板改写检查。本地通过 94 项核心测试、132 项 Linux 桌面测试和五组浏览器回归。以 Windows 换行符从标签重建前端，10 个 JS 和 CSS 文件都与公开 EXE 内的资源逐字节一致。使用内嵌资源模拟启动状态延迟返回，已输入的 `/img`、收起的面板和重命名保护均保持原状，未发起额外列表读取。
+
+### v0.18.2 公开下载验收
+
+- **快速输入**　[第一轮](https://github.com/BevalZ/clipkeep/actions/runs/52321060990)和[复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)在 [Chromium](https://github.com/BevalZ/clipkeep/actions/runs/52321715905/job/161817894999) 和 [Edge](https://github.com/BevalZ/clipkeep/actions/runs/52321715905/job/161817894578) 每轮各通过 76 次，共 304 次。按 `Win+V` 后，面板可见且在前台就可开始输入，无需等搜索框聚焦。每轮含 28 次首次唤起、64 次不额外等待，两组有重叠。关闭后原输入框、光标与剪贴板均未变。另有 8 次先翻页再搜索，按回车都只粘贴第一条新结果一次。[测试脚本](https://github.com/BevalZ/clipkeep/blob/2a2db9272dd0b56461af60d71370e9812d497d63/native/tests/release_check.py)
+- **安装升级**　[公开安装包从 v0.18.1 升级至 v0.18.2](https://github.com/BevalZ/clipkeep/actions/runs/52321715905/job/161817894962)后自动重启，旧记录的 ID、内容和更新时间都未变，能采集新文字，SQLite 完整性检查通过。
+- **粘贴与焦点**　[浏览器](https://github.com/BevalZ/clipkeep/actions/runs/52321715905/job/161817894349)另通过 32 次纯键盘搜索。网页 12 次和[原生文字、OCR](https://github.com/BevalZ/clipkeep/actions/runs/52321715905/job/161817894790) 8 次剪贴板改写都取消粘贴，20 次对照和重试都成功。两个模拟重命名输入框保持焦点。首次验收中升级和网页任务分别在旧版采集与前台检查时中断，补齐就绪检查后五项作业全部通过。两轮使用同一公开 EXE。
+- **边界**　输入法组词通过浏览器模拟，资源管理器重命名使用原生模拟控件。未覆盖真实中文输入法、实际资源管理器或面板进入前台前已经发送的按键。复测见 [Windows 焦点说明](native/tests/README.md)。
 
 ## v0.18.1 发布核验
 
@@ -43,25 +74,26 @@
 
 ## 续接
 
-三个推荐项、剪贴板改写修复和 v0.18.1 发布验收均已完成。主分支后续的交接文档提交不改变交付版本。复核时按标签对应的提交查看工作流，不要重复发布或移动已有标签。独立 QA 分支的工作流仅用于临时 Windows 桌面验收，保留在分支上。
+三个推荐项、剪贴板改写保护和快速搜索修复均已交付。按 [SPEC 分块表](SPEC.md) 推进，任何新发布均需负责人单独授权。恢复工作时先核对主分支、标签和进行中的工作流，避免漏掉比本文更新的提交。不要重复发布或移动已有标签。独立 QA 分支仅用于隔离的 Windows 桌面验收，工作流和脚本保留在该分支上。
 
 ```sh
 git status --short --branch
-git ls-remote origin refs/heads/main refs/tags/v0.18.1
+git ls-remote origin refs/heads/main refs/tags/v0.18.2
+gh run list --branch main --limit 5
 gh run list --branch qa/paste-guard-z4taqtdl --limit 3
-gh run view 52301521436 --json headSha,conclusion,jobs,url
-gh run list --branch main --commit "$(git rev-parse 'v0.18.1^{commit}')"
-gh release view v0.18.1 --json url,tagName,isDraft,isPrerelease,assets
+gh run view 52321715905 --json headSha,conclusion,jobs,url
+gh run list --branch main --commit "$(git rev-parse 'v0.18.2^{commit}')"
+gh release view v0.18.2 --json url,tagName,isDraft,isPrerelease,assets
 verify_dir=$(mktemp -d) && (
   set -e
-  gh release download v0.18.1 --dir "$verify_dir"
+  gh release download v0.18.2 --dir "$verify_dir"
   (cd "$verify_dir" && sha256sum --strict -c SHA256SUMS)
-  gh run download 52284653945 --name release-windows-x64 --dir "$verify_dir/build"
+  gh run download 52320154918 --name release-windows-x64 --dir "$verify_dir/build"
   for kind in setup portable; do
-    file="clipkeep-0.18.1-windows-x64-$kind.exe"
+    file="clipkeep-0.18.2-windows-x64-$kind.exe"
     cmp "$verify_dir/$file" "$verify_dir/build/$file"
   done
 )
 ```
 
-下载中断可在新的临时目录重试。Actions 构建产物有保留期限，过期后仍可用公开下载和 `SHA256SUMS` 复核。下一次仅发布 Windows 时，用 `python3 scripts/release.py version --windows-only` 核对版本及锁文件。仅当新版本尚未发布、无进行中的发布且检查已通过时，用 `publish=true`、`include_android=false` 跑 Release。
+下载中断可在新的临时目录重试。Actions 构建产物有保留期限，过期后仍可用公开下载和 `SHA256SUMS` 复核。下一次仅发布 Windows 时，用 `python3 scripts/release.py version --windows-only` 核对版本及锁文件。未获负责人本次发布授权前，不运行发布工作流、不创建或移动版本标签。

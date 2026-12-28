@@ -22,7 +22,13 @@
 
 本次 Linux 环境验证：桌面 Rust 测试 54 项、便携核心测试 35 项（两者有重叠）通过，两个目标的 Clippy 及前端构建通过；浏览器可靠性和虚拟列表检查通过。Android 主程序与测试 APK 构建、10 项单元测试及 Lint 通过。
 
-后续性能优化中已完成 Android 15 独立模拟器的 20 项存储回归，包含新增 URI 复用检查：软件模拟启动超时的问题通过延长系统启动超时、关闭模拟器蓝牙并预编译测试代码绕过。最新验证结果见 [性能优化与基准](PERFORMANCE.md)。Windows 原生剪贴板和 WebView2 尚未实测。
+后续性能优化中已完成 Android 15 独立模拟器的 20 项存储回归，包含新增 URI 复用检查：软件模拟启动超时的问题通过延长系统启动超时、关闭模拟器蓝牙并预编译测试代码绕过。最新验证结果见 [性能优化与基准](PERFORMANCE.md)。Android 的 `PreviewLifecycleTest` 曾出现超时，单独跟踪运行环境与复测结果。
+
+## Windows 桌面验收
+
+Windows 原生剪贴板和 WebView2 已有手工和独立 QA 分支验收。[v0.18.1 公开版测试](https://github.com/BevalZ/clipkeep/actions/runs/52298519163)和 [v0.18.2 复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)覆盖焦点恢复、输入与粘贴。拾贴在发送 Ctrl+V 前检查剪贴板是否变化，不能控制接收程序实际读取的时机。中文输入法组词和资源管理器重命名分别使用浏览器模拟与原生模拟窗口，待补实机覆盖。[脚本与步骤](native/tests/README.md)独立于主分支常规 CI。见 [验收记录](HANDOFF.md)。
+
+## 复现命令
 
 ```sh
 cargo test --manifest-path native/Cargo.toml --locked
