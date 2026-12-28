@@ -25,22 +25,22 @@ mockIPC(async (cmd, args={}) => {
     if (query === '持续刷新') return new Promise(resolve => {
       qa.wake ??= [];
       const index = qa.snapshots = (qa.snapshots || 0) + 1;
-      qa.wake.push(() => resolve([{...historyRows[0], preview:'快照-' + index}]));
+      qa.wake.push(() => resolve([{...qa.historyRows[0], preview:'快照-' + index}]));
     });
-    if (query === '大量') return historyRows.slice(offset, Math.min(offset + limit, 1000));
-    if (query === '延迟') return new Promise(resolve => { qa.finish = () => resolve([historyRows[500]]); });
+    if (query === '大量') return qa.historyRows.slice(offset, offset + limit);
+    if (query === '延迟') return new Promise(resolve => { qa.finish = () => resolve([qa.historyRows[500]]); });
     if (query === '失败') throw '无法读取';
-    const rows = query === '早期' ? historyRows.filter(c => [5200,5101].includes(c.id))
-      : query === '末尾' ? [historyRows.at(-1)] : query === '开头' ? [historyRows[0]]
-      : scope === 'group' ? [historyRows[320]]
-      : scope === 'fav' || query ? [historyRows[160]] : historyRows;
+    const rows = query === '早期' ? qa.historyRows.filter(c => [5200,5101].includes(c.id))
+      : query === '末尾' ? [qa.historyRows.at(-1)] : query === '开头' ? [qa.historyRows[0]]
+      : scope === 'group' ? [qa.historyRows[320]]
+      : scope === 'fav' || query ? [qa.historyRows[160]] : qa.historyRows;
     return rows.slice(offset, offset + limit);
   }
   if (cmd === 'locate_clip') {
-    const index = historyRows.findIndex(c => c.id === args.id);
+    const index = qa.historyRows.findIndex(c => c.id === args.id);
     if (qa.missing || index < 0) return null;
     const offset = Math.max(0, index - Math.floor(args.limit / 2));
-    const result = {offset, rows:historyRows.slice(offset, offset + args.limit)};
+    const result = {offset, rows:qa.historyRows.slice(offset, offset + args.limit)};
     if (qa.hold) return new Promise(resolve => { qa.resume = () => resolve(result); });
     return result;
   }
@@ -236,8 +236,8 @@ with sync_playwright() as p:
     page.evaluate('qa.wake.shift()();qa.wake.shift()()')
     expect(rows.first).to_contain_text('快照-4')
 
-    # Unfiltered history slides past the old 1000-row boundary both ways.
-    # A filtered view stops at the original limit.
+    # Unfiltered and filtered history slide past the old 1000-row boundary
+    # both ways.
     search.fill('')
     expect(rows.first).to_contain_text('记录-0')
     def scroll_until(edge, expected):
@@ -262,15 +262,16 @@ with sync_playwright() as p:
     go_back.click()
     expect(page.locator('.item.selected')).to_contain_text('记录-0')
     page.evaluate('qa.historyRows.splice(0,87);qa.emit("clips-changed")')
-    page.get_by_role('button', name='回到列表顶部').click()
+    if page.get_by_role('button', name='回到列表顶部').count():
+        page.get_by_role('button', name='回到列表顶部').click()
     expect(rows.first).to_contain_text('记录-0')
-    scroll_until('bottom', '记录-999')
+    scroll_until('bottom', '记录-2499')
     rows.last.hover()
     page.keyboard.press('Control+j')
-    centered('记录-999')
+    centered('记录-2499')
     go_back.click()
     expect(search).to_have_value('大量')
-    expect(page.locator('.item.selected')).to_contain_text('记录-999')
+    expect(page.locator('.item.selected')).to_contain_text('记录-2499')
     page.mouse.move(1,1)
     # If the match went away while browsing, do not act on another card.
     search.fill('早期')
@@ -287,6 +288,28 @@ with sync_playwright() as p:
     page.evaluate('qa.historyRows.splice(1899,0,qa.removed)')
     search.fill('')
     expect(rows.first).to_contain_text('记录-0')
+
+    # Search results use the same bounded sliding window as ordinary history.
+    # A new match above the window keeps the selected record by ID, and a
+    # removed record clears the selection instead of acting on a neighbor.
+    search.fill('大量')
+    expect(rows.first).to_contain_text('记录-0')
+    scroll_until('bottom', '记录-2499')
+    rows.last.hover()
+    selected_text = '记录-2499'
+    expect(page.locator('.item.selected')).to_contain_text(selected_text)
+    page.evaluate('''() => {
+        qa.historyRows.unshift({...qa.historyRows[0], id:9998, preview:'新增大量'});
+        qa.emit('clips-changed');
+    }''')
+    expect(page.locator('.item.selected')).to_contain_text(selected_text)
+    page.evaluate('''() => {
+        const id = document.querySelector('.item.selected')?.dataset.id;
+        qa.historyRows = qa.historyRows.filter(row => String(row.id) !== id);
+        qa.emit('clips-changed');
+    }''')
+    expect(page.get_by_role('status')).to_contain_text('原记录已变化，请重新选择')
+    expect(page.locator('.item.selected')).to_have_count(0)
 
     # Reopen the deep history window. Both highlight and keyboard target must
     # follow the reviewed ID, including changes above it while hidden.
@@ -310,7 +333,7 @@ with sync_playwright() as p:
         page.evaluate('qa.historyRows.shift()')
 
     page.evaluate('() => qa.emit("window-hidden")')
-    page.evaluate('qa.historyRows.splice(1899,1); qa.calls=[]')
+    page.evaluate('qa.historyRows = qa.historyRows.filter(row => row.id !== 5101); qa.calls=[]')
     page.evaluate('() => qa.emit("window-shown")')
     expect(page.get_by_role('status')).to_contain_text('重新选择')
     page.keyboard.press('Enter')

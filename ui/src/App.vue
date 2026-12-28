@@ -107,6 +107,9 @@ const scrollTop = ref(0);
 const viewportHeight = ref(600);
 const historyOffset = ref(0);
 const fullHistory = computed(() => scope.value === "all" && !query.value);
+// Normal lists use the same bounded sliding window, including searches,
+// favorites, and groups. Clean previews remain a single reviewed result set.
+const pagedHistory = computed(() => !searchState.value.clean);
 const locatedId = ref<number | null>(null);
 let pendingLocation: number | null = null;
 let centeredTop: number | null = null;
@@ -247,7 +250,7 @@ let resumeCard: { id: number; top: number; located: boolean } | null = null;
 // Remember the filter and the chosen ID only while this panel is open.
 // Always read fresh rows (and a fresh cleanup review) on the way back.
 const searchOrigin = shallowRef<{
-  query: string; scope: Scope; group: number | null; id: number; index: number; top: number;
+  query: string; scope: Scope; group: number | null; id: number; offset: number; index: number; top: number;
 } | null>(null);
 
 function visibleSelection() {
@@ -326,6 +329,9 @@ function historyChanged(reason: string | null) {
   }
   // Do not bypass the debounce or reopen a dismissed view on a capture.
   if (paletteOpen.value || (resultsPending.value && !activeRead)) return;
+  // Capture the visible record before the refresh. A new match can push it
+  // across a page boundary, so the selected ID must travel with the request.
+  rememberCard();
   if (activeRead && reason !== "edit") {
     // Let the first result reach the screen even under continuous capture.
     // A cleanup confirmation must wait for a fresh review.
@@ -369,7 +375,7 @@ async function returnToResults() {
   query.value = origin.query;
   paletteDismissed.value = true;
   resumeCard = { id: origin.id, top: origin.top, located: false };
-  restoreScroll = Math.max(0, origin.index * rowHeight.value - origin.top);
+  restoreScroll = Math.max(0, (origin.offset + origin.index) * rowHeight.value - origin.top);
   const seq = loadSeq;
   await nextTick();
   restoring = false;
@@ -433,7 +439,7 @@ async function showLocation(id: number, seq: number, request: string) {
     const index = clips.value.findIndex((clip) => clip.id === id);
     searchOrigin.value = {
       query: query.value, scope: scope.value, group: activeGroup.value, id, index,
-      top: index * rowHeight.value - localTop.value,
+      offset: historyOffset.value, top: index * rowHeight.value - localTop.value,
     };
   }
   restoring = true;
@@ -464,7 +470,7 @@ async function reload(keepScroll = false) {
   const request = startRead();
   const prev = keepScroll ? (listEl.value?.scrollTop ?? 0) : 0;
   const restoreRow = Math.floor(restoreScroll / rowHeight.value);
-  const offset = !fullHistory.value ? 0 : keepScroll ? historyOffset.value : Math.max(0, restoreRow - PAGE_SIZE);
+  let offset = !pagedHistory.value ? 0 : keepScroll ? historyOffset.value : Math.max(0, restoreRow - PAGE_SIZE);
   let restoreTop = restoreScroll - offset * rowHeight.value;
   const desiredRows = keepScroll
     ? Math.max(PAGE_SIZE, clips.value.length)
@@ -486,17 +492,39 @@ async function reload(keepScroll = false) {
       : { rows: await api.listClips(scope.value, activeGroup.value, query.value, offset, limit, request), preview: null };
     let result = await readPage(Math.min(pageLimit + 1, MAX_LIST_ROWS));
     if (seq !== loadSeq) return;
-    // The chosen result may have moved onto a later page while browsing.
-    // Expand only when needed, keeping the existing filtered-view limit.
+    // The chosen result may have crossed a page boundary while new matching
+    // records arrived. Re-read one bounded neighborhood by ID instead of
+    // loading every match from the beginning.
     const resume = resumeCard;
-    if (resume && !fullHistory.value && result.rows.length > pageLimit &&
+    if (resume && pagedHistory.value &&
         !result.rows.slice(0, pageLimit).some((c) => c.id === resume.id)) {
+      const originalOffset = offset;
+      const originalPageLimit = pageLimit;
+      const candidates = [...new Set([
+        Math.max(0, offset - PAGE_SIZE),
+        offset + MAX_LIST_ROWS - PAGE_SIZE,
+      ])];
       pageLimit = MAX_LIST_ROWS;
-      result = await readPage(pageLimit);
+      let found = false;
+      for (const candidate of candidates) {
+        offset = candidate;
+        restoreTop = restoreScroll - offset * rowHeight.value;
+        result = await readPage(pageLimit);
+        if (result.rows.some((c) => c.id === resume.id)) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        offset = originalOffset;
+        pageLimit = originalPageLimit;
+        restoreTop = restoreScroll - offset * rowHeight.value;
+        result = await readPage(pageLimit);
+      }
     }
     if (seq !== loadSeq) return;
     const { rows, preview } = result;
-    if (offset && !rows.length) {
+    if (offset && !rows.length && !resume) {
       restoreScroll = 0;
       void reload();
       return;
@@ -506,7 +534,7 @@ async function reload(keepScroll = false) {
     if (!keepScroll) resetLocation();
     cleanSummary.value = preview;
     const selectedId = clips.value[selected.value]?.id;
-    hasMore.value = rows.length > pageLimit || (fullHistory.value && rows.length === MAX_LIST_ROWS);
+    hasMore.value = !wantsClean && (rows.length > pageLimit || (pagedHistory.value && rows.length === MAX_LIST_ROWS));
     clips.value = rows.length > pageLimit ? rows.slice(0, pageLimit) : rows;
     resumeCard = null;
     if (resume) {
@@ -557,8 +585,8 @@ async function reload(keepScroll = false) {
 async function loadMore(before = false) {
   if (!windowShown.value || page.value !== "list" || sequencing.value || activeRead) return;
   const start = historyOffset.value;
-  if (before ? !start || !fullHistory.value : !hasMore.value) return;
-  const canSlide = fullHistory.value && !picked.value.length;
+  if (before ? !start || !pagedHistory.value : !hasMore.value) return;
+  const canSlide = pagedHistory.value && !picked.value.length;
   const capacity = canSlide ? PAGE_SIZE : MAX_LIST_ROWS - clips.value.length;
   const limit = Math.min(capacity, before ? start : PAGE_SIZE, PAGE_SIZE);
   if (limit <= 0) return;

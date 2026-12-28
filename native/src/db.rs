@@ -868,14 +868,10 @@ pub(crate) fn list_at_page(
     limit: usize,
 ) -> rusqlite::Result<Vec<Clip>> {
     let parsed = crate::search::parse_query(query);
-    let max_rows = LIST_LIMIT as usize;
-    // A located history window can start beyond the first 1000 records. Keep
-    // both the response size and the existing search/filtered views bounded.
-    let page_limit = if matches!(scope, Scope::All) && query.is_empty() {
-        limit.min(max_rows)
-    } else {
-        limit.min(max_rows.saturating_sub(offset))
-    };
+    // A page stays bounded even when its offset is deep in a search, favorite,
+    // or group result. The caller can walk those pages without loading every
+    // matching row into one response.
+    let page_limit = limit.min(LIST_LIMIT as usize);
     if parsed.impossible || page_limit == 0 {
         return Ok(Vec::new());
     }
@@ -2731,6 +2727,45 @@ mod tests {
         assert_eq!(page_ids("/link", 2, 2), links[2..4]);
         assert!(page_ids("/link", 4, 2).is_empty());
         assert_eq!(page_ids("/old /link", 1, 2), [links[2], links[1]]);
+    }
+
+    #[test]
+    fn filtered_favorite_and_group_pages_continue_after_the_thousandth_row() {
+        let conn = mem();
+        let group = create_group(&conn, "深层记录").unwrap();
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (
+                 VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 2500
+             )
+             INSERT INTO clips(
+                 kind, content, preview, hash, size, favorite, fav_at, group_id,
+                 created_at, updated_at
+             )
+             SELECT 'text', 'needle-' || i, 'needle-' || i, 'needle-hash-' || i,
+                    10, 1, i, ?1, 1, 10000000 - i
+             FROM n",
+            [group.id],
+        )
+        .unwrap();
+
+        let ids = |scope: Scope, query: &str, offset: usize| {
+            list_page(&conn, scope, query, offset, 1)
+                .unwrap()
+                .into_iter()
+                .map(|clip| clip.id)
+                .collect::<Vec<_>>()
+        };
+        for (scope, query) in [
+            (Scope::All, "needle"),
+            (Scope::Favorites, ""),
+            (Scope::Group(group.id), ""),
+        ] {
+            assert_eq!(ids(scope, query, 999), [1000]);
+            assert_eq!(ids(scope, query, 1000), [1001]);
+            assert_eq!(ids(scope, query, 1001), [1002]);
+            assert_eq!(ids(scope, query, 2499), [2500]);
+            assert!(ids(scope, query, 2500).is_empty());
+        }
     }
 
     #[test]
