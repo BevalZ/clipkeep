@@ -15,14 +15,22 @@
 - 本地 93 项可移植核心测试、131 项 Linux 桌面测试、Rust 格式和严格 Clippy（含 Windows GNU 目标）、前端构建、五组浏览器回归均通过。用 v0.17.0 与 v0.18.0 的实际存储代码交替打开临时数据库，旧版删除图片后新版重新打开，容量与引用一致，SQLite 完整性检查通过。
 - [基准](PERFORMANCE.md) 覆盖 10 万条历史中的空筛选、100 张和 1 万张含文字图片。浏览器用例在 [ocr_smoke.py](ui/tests/ocr_smoke.py)，真实 Windows OCR 与输入框回归步骤见 [原生测试说明](native/tests/README.md)。
 
-## 发布核验与续接
+## v0.18.0 发布核验
 
-交接文件随版本提交，远端状态以 [CI](https://github.com/BevalZ/clipkeep/actions/workflows/ci.yml?query=branch%3Amain)、[Release](https://github.com/BevalZ/clipkeep/actions/workflows/release.yml) 和[正式版附件](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.0)为准。接手时先核对工作区、标签和对应工作流，已有公开正式版时不要重复发布或移动标签。
+- **正式版已发布**　[标签 v0.18.0](https://github.com/BevalZ/clipkeep/tree/v0.18.0) 指向 `f616c16`。[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52269144454) 和 [Release](https://github.com/BevalZ/clipkeep/actions/runs/52270236153) 均通过。公开下载的安装版和便携版通过了 `SHA256SUMS` 严格校验，均与 Actions 构建产物逐字节一致。
+- **安装升级**　[Windows 实测](https://github.com/BevalZ/clipkeep/actions/runs/52273712733/job/161656704129) 用 v0.17.0 安装版采集文字，再升级至 v0.18.0。应用自动重启，旧记录保留，新图片文字表为空，SQLite 完整性检查通过。
+- **便携版**　[首次验收](https://github.com/BevalZ/clipkeep/actions/runs/52273712733/job/161656704619) 和 [键盘与鼠标复测](https://github.com/BevalZ/clipkeep/actions/runs/52274363378/job/161658852424) 使用公开 EXE、合成图片和 Windows 英语 OCR。重启后用中文关键词和 `/ocr` 找回原图。更新、移除并再次重启后，旧词搜不到，原 PNG 的 SHA256 不变。两轮合计 15 次粘贴均到达原光标，未改写另一输入框。
+- **焦点回归**　早期测试通过 UI Automation 调用按钮时曾遇到 Windows 拒绝激活原窗口，两个输入框均未改写。[验收脚本](https://github.com/BevalZ/clipkeep/blob/c4b7af247feb37b626f4c6291b6f79ad571ad423/native/tests/release_check.py) 改用按键和鼠标操作，辅助功能接口只用于观察控件。两次 `Esc` 后要分别确认已经返回原图和搜索框，OCR 编辑器也会报告文本框焦点。
+- **备份兼容性**　用两版的存储与备份源码反复导入、导出 260 条测试记录（含 130 张图片）。v0.18.0 能读取旧备份，并在新版往返中完整保留 65 份已保存的图片文字。v0.17.0 会忽略 `meta.ocrText`，用它重新导出的备份缺少图片文字。请保留新版原始备份。
+
+## 续接
+
+三个推荐项均已交付。本次发布后仅更新了主分支的文档，验收脚本在独立 QA 分支。复核时按标签对应的提交查看工作流，不要重复发布或移动已有标签。
 
 ```sh
 git status --short --branch
 git ls-remote origin refs/heads/main refs/tags/v0.18.0
-gh run list --branch main --limit 5
+gh run list --branch main --commit "$(git rev-parse 'v0.18.0^{commit}')"
 gh release view v0.18.0 --json url,tagName,isDraft,isPrerelease,assets
 verify_dir=$(mktemp -d)
 gh release download v0.18.0 --dir "$verify_dir" && (cd "$verify_dir" && sha256sum --strict -c SHA256SUMS)
