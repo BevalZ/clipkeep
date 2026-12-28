@@ -22,6 +22,7 @@ const SettingsView = defineAsyncComponent(() => import("./components/SettingsVie
 import { useCapturePause } from "./pause";
 import { textActions } from "./smartPaste";
 import { useUpdate } from "./update";
+import EmptyHistory from "./components/EmptyHistory.vue";
 import HighlightText from "./components/HighlightText.vue";
 import ClipIcon from "./components/ClipIcon.vue";
 
@@ -76,27 +77,12 @@ const paletteOpen = computed(
     commandSuggestions.value.length > 0,
 );
 const resultsPending = ref(false);
+const historyError = ref("");
 const resultCountLabel = computed(() => {
-  if (resultsPending.value || paletteOpen.value) return "";
+  if (resultsPending.value || historyError.value || paletteOpen.value) return "";
   if (searchState.value.clean && cleanSummary.value) return `待清理 ${cleanSummary.value.count} 条`;
   if (!query.value.trim()) return "";
   return `${clips.value.length}${hasMore.value ? "+" : ""} 条`;
-});
-const emptyText = computed(() => {
-  if (resultsPending.value) return paletteOpen.value ? "选择筛选指令" : "正在查找…";
-  if (searchState.value.clean) {
-    return "当前筛选下没有可清理的普通记录（收藏、置顶与已分组记录已受保护）";
-  }
-  if (searchState.value.active.length) {
-    const labels = searchState.value.active.map((t) => t.raw).join(" ");
-    return searchState.value.keyword
-      ? `没有匹配 ${labels}「${searchState.value.keyword}」的内容`
-      : `没有匹配 ${labels} 的内容`;
-  }
-  if (query.value) return "没有匹配的内容";
-  if (scope.value === "fav") return "还没有收藏，划到条目上点星标";
-  if (scope.value === "group") return "这个分组是空的，右键条目可移入";
-  return "复制点什么，它就会出现在这里";
 });
 const showBackToTop = ref(false);
 // Only mount visible rows and a small overscan; decoded thumbnails leave the DOM on scroll.
@@ -477,6 +463,8 @@ async function reload(keepScroll = false) {
   cancelRead();
   const seq = loadSeq;
   const request = startRead();
+  historyError.value = "";
+  if (!clips.value.length && pendingLocation === null) resultsPending.value = true;
   const prev = keepScroll ? (listEl.value?.scrollTop ?? 0) : 0;
   const restoreRow = Math.floor(restoreScroll / rowHeight.value);
   let offset = !pagedHistory.value ? 0 : keepScroll ? historyOffset.value : Math.max(0, restoreRow - PAGE_SIZE);
@@ -581,6 +569,7 @@ async function reload(keepScroll = false) {
       pendingLocation = null;
       resultsPending.value = false;
       if (ocrDraft.value) ocrError.value = `读取历史失败：${error}`;
+      else if (!clips.value.length) historyError.value = String(error) || "请重试";
       else flash(`读取历史失败：${error}`);
     }
   } finally {
@@ -645,6 +634,16 @@ async function reloadGroups() {
   if (scope.value === "group" && !groups.value.some((g) => g.id === activeGroup.value)) selectScope("all");
 }
 
+function recoverSearch(action: "retry" | "all" | "clear") {
+  if (!windowShown.value || resultsPending.value || clips.value.length) return;
+  if (action === "retry") void reload();
+  else if (!searchState.value.clean) {
+    if (action === "all") selectScope("all");
+    else query.value = "";
+  }
+  searchEl.value?.focus({ preventScroll: true });
+}
+
 function selectScope(s: Scope, groupId: number | null = null) {
   scope.value = s;
   activeGroup.value = groupId;
@@ -655,6 +654,7 @@ function selectScope(s: Scope, groupId: number | null = null) {
 // Removing stale rows protects pointer actions as well as keyboard shortcuts.
 function invalidateResults() {
   cancelRead();
+  historyError.value = "";
   searchOrigin.value = null;
   resetLocation();
   closeMenus();
@@ -2098,6 +2098,7 @@ function backToTop() {
 }
 
 function onHidden() {
+  historyError.value = "";
   searchOrigin.value = null;
   knownTags.value = [];
   sequenceIndex.value = -1;
@@ -2202,6 +2203,7 @@ async function onShown(renameSafeMode = false) {
   ++transferGeneration;
   transferBusy.value = false;
   windowShown.value = true;
+  resultsPending.value = true;
   preserveExplorerRename.value = renameSafeMode;
   if (pendingFocusError) { flash(pendingFocusError); pendingFocusError = ""; }
   if (!renameSafeMode) nextTick(() => {
@@ -2209,10 +2211,7 @@ async function onShown(renameSafeMode = false) {
   });
   const ui = loadUi();
   restoreScroll = query.value ? 0 : ui.scrollTop;
-  if (query.value) {
-    resumeCard = null;
-    resultsPending.value = true;
-  }
+  if (query.value) resumeCard = null;
   selected.value = 0;
   // Restore the saved ID immediately. Fresh groups correct a deleted group below.
   restoring = true;
@@ -2543,10 +2542,10 @@ onUnmounted(() => {
           </div>
         </li>
         <li v-if="endRow < clips.length || spaceBelow" aria-hidden="true" :style="{ height: `${spaceBelow + (clips.length - endRow) * rowHeight}px` }"></li>
-        <li v-if="!clips.length" class="empty">
-          <ClipIcon :name="scope === 'fav' ? 'star' : scope === 'group' ? 'folder' : 'clipboard'" class="empty-icon" />
-          <p>{{ emptyText }}</p>
-        </li>
+        <EmptyHistory v-if="!clips.length" :scope="scope" :searching="!!query.trim()" :paused="paused"
+          :loading="resultsPending" :choosing="paletteOpen" :cleaning="searchState.clean"
+          :filtered="!!searchState.active.length" :error="historyError"
+          @retry="recoverSearch('retry')" @all="recoverSearch('all')" @clear="recoverSearch('clear')" />
       </ul>
       <button
         v-if="showBackToTop && clips.length"
@@ -3432,25 +3431,6 @@ onUnmounted(() => {
   color: var(--star);
 }
 .more-op { color: var(--text-2); }
-
-.empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 56px 24px;
-  text-align: center;
-  color: var(--muted);
-}
-.empty-icon {
-  width: 34px;
-  height: 34px;
-  opacity: 0.4;
-}
-.empty p {
-  margin: 0;
-  line-height: 1.6;
-}
 
 .menu {
   position: fixed;

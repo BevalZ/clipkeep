@@ -16,9 +16,13 @@ mockIPC(async (cmd,args={}) => {
   if(cmd==='get_settings') return {settings:{theme:qa.theme,density:'standard'},hotkeys:[]};
   if(cmd==='get_update_state') return {kind:'idle'};
   if(cmd==='get_capture_paused') return 0;
+  if(cmd==='preview_clean_clips') return {rows:[],preview:{count:0,protectedCount:2}};
   if(cmd==='list_clips') {
     const {scope,groupId,query,offset,limit}=args;
     if(limit===1 && qa.hold) return new Promise(resolve=>qa.resolve=()=>resolve([row(77)]));
+    if(query==='等一下') return new Promise(resolve=>qa.resume=()=>resolve([]));
+    if(query==='暂时失败' && !qa.fixed) throw '磁盘暂不可用';
+    if(qa.empty || query==='零命中' || (scope!=='all' && query!=='长列表')) return [];
     const base = query==='长列表' ? (scope==='group' && groupId===9 ? 3000 : scope==='fav' ? 2000 : 1000) : 0;
     const count = base ? 1210 : 9;
     return Array.from({length:Math.min(limit,Math.max(0,count-offset))},(_,i)=>row(base+offset+i+1));
@@ -79,8 +83,59 @@ with sync_playwright() as p:
     page.keyboard.insert_text('新词')
     expect(search).to_have_value('新词')
     page.evaluate('qa.resolve()')
+    assert pastes() == []
+    empty = page.locator('.list .empty')
+    def button(name):
+        return page.get_by_role('button',name=name, exact=True)
+
+    expect(empty).to_contain_text('当前分组没有匹配')
+    button('在全部记录中查找').click()
+    expect(search).to_have_value('新词')
+    expect(search).to_be_focused()
     expect(rows.first).to_contain_text('记录-1')
+    search.fill('')
+    press('Tab')
+    expect(empty).to_contain_text('还没有收藏')
+    button('查看全部记录').click()
+    expect(rows.first).to_be_visible()
+    press('Shift+Tab')
+    expect(empty).to_contain_text('这个分组是空的')
+    search.fill('等一下')
+    page.wait_for_function('!!qa.resume')
+    expect(empty).to_contain_text('正在查找')
+    expect(empty.locator('button')).to_have_count(0)
+    page.evaluate('qa.resume()')
+    expect(empty).to_contain_text('当前分组没有匹配')
+    button('清空搜索').click()
+    expect(search).to_be_focused()
+    expect(search).to_have_value('')
+    expect(empty).to_contain_text('这个分组是空的')
+    button('查看全部记录').click()
+    search.fill('零命中')
+    expect(empty).to_contain_text('没有匹配的记录')
+    expect(button('在全部记录中查找')).to_have_count(0)
+    search.fill('暂时失败')
+    expect(empty).to_contain_text('磁盘暂不可用')
+    expect(page.locator('.search-count')).to_have_count(0)
+    expect(button('清空搜索')).to_have_count(0)
+    page.evaluate('qa.fixed=true')
+    button('重试读取').click()
+    expect(search).to_have_value('暂时失败')
+    expect(rows.first).to_be_visible()
+    expect(search).to_be_focused()
+    page.evaluate('qa.empty=true')
+    search.fill('')
+    expect(empty).to_contain_text('还没有记录')
+    page.evaluate('qa.emit("capture-paused-changed", -1)')
+    expect(empty).to_contain_text('记录已暂停')
+    page.evaluate('qa.emit("capture-paused-changed", 0)')
+    press('Tab')
+    search.fill('/img clean')
+    expect(empty).to_contain_text('受保护')
+    expect(empty.locator('button')).to_have_count(0)
+    press('Control+Enter')
+    assert not page.evaluate('qa.calls.some(c=>c.cmd==="clean_clips")')
     assert pastes() == []
     assert not errors, errors
-    print('PASS: deep scoped number shortcuts, delayed results, keyboard refocus')
+    print('PASS: deep scoped number shortcuts, delayed results, keyboard refocus, empty states and retry')
     browser.close()
