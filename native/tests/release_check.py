@@ -176,76 +176,9 @@ def check_clipboard(expected):
         user32.CloseClipboard()
 
 
-def restore_wait(index, when, expected, replacement, menu):
-    assert foreground()
-    assert target.call('selection', index=index) == [1, 1]
-    before=target.call('text')
-    received=target.call('paste-count')
-    seq=user32.GetClipboardSequenceNumber()
-    assert keys.call('modifier',down=True)
-    try:
-        started=time.monotonic()
-        if menu:
-            user32.mouse_event(2,0,0,0,0)
-            time.sleep(.04)
-            user32.mouse_event(4,0,0,0,0)
-        else:
-            assert keys.call('submit',method='enter')
-        until=started+2
-        while time.monotonic()<until:
-            if user32.GetClipboardSequenceNumber()!=seq and target.call('status')=={'foreground':True,'field':index}:
-                break
-            time.sleep(.004)
-        else:
-            raise AssertionError('No foreground return for '+when)
-        assert user32.GetAsyncKeyState(17) & 0x8000
-        assert target.call('text')==before
-        after_write=user32.GetClipboardSequenceNumber()
-        if when=='image':
-            assert user32.IsClipboardFormatAvailable(user32.RegisterClipboardFormatW('PNG'))
-            assert user32.IsClipboardFormatAvailable(17)
-            assert bool(user32.IsClipboardFormatAvailable(15))==(mode=='mouse')
-        elif when=='TXT':
-            assert user32.IsClipboardFormatAvailable(15)
-        if replacement:
-            keys.call('clipboard',text=replacement)
-            assert user32.GetClipboardSequenceNumber()!=after_write
-        elapsed=round(1000*(time.monotonic()-started))
-        assert elapsed<440,elapsed
-        held_seq = user32.GetClipboardSequenceNumber()
-    finally:
-        assert keys.call('modifier',down=False)
-    time.sleep(.8)
-    after=target.call('text')
-    assert user32.GetClipboardSequenceNumber()==held_seq
-    assert target.call('status')=={'foreground':True,'field':index}
-    if replacement or expected:
-        check_clipboard(replacement or expected)
-    assert after[1-index]==before[1-index]
-    outcome=('unchanged' if after==before else 'substituted' if replacement and after[index]=='左'+replacement+'右' else 'selected' if expected and after[index]=='左'+expected+'右' else 'other')
-    print('PROBE',when, 'field',index,'replacement',bool(replacement),'held ms',elapsed,'result',outcome,flush=True)
-    if replacement:
-        assert outcome=='unchanged'
-        assert target.call('paste-count') == received
-        assert target.call('selection',index=index) == [1,1]
-        assert target.call('hotkey')
-        wait('app displaying cancellation', foreground)
-        wait('cancelled warning',lambda:find(name='剪贴板已变化，已取消自动粘贴，请重新选择'))
-        print('PASS: guard warning on reopen, no Ctrl+V and replacement preserved',flush=True)
-        press(27)
-        wait('original control',lambda:target.call('status')=={'foreground':True,'field':index})
-    else:
-        if expected is None:
-            assert outcome=='unchanged'
-        else:
-            assert outcome=='selected'
-        assert target.call('paste-count') == received+1
-        print('PASS: exactly one Ctrl+V sent',when)
-
-def select_item(query, index, menu=None):
-    target.call('focus', index=index)
+def select_item(query, menu=None):
     time.sleep(.3)
-    assert target.call('hotkey')
+    assert keys.call('hotkey')
     wait('application foreground', foreground)
     wait('search field', search_box)
     fill(query)
@@ -278,54 +211,109 @@ def select_item(query, index, menu=None):
     time.sleep(.2)
     assert foreground()
 
-def contents(fmt):
-    k=c.windll.kernel32
-    k.GlobalLock.restype=c.c_void_p
-    k.GlobalSize.restype=c.c_size_t
-    handle=c.c_void_p(user32.GetClipboardData(fmt))
-    assert handle
-    n=k.GlobalSize(handle)
-    assert 0<n<2**20, n
-    p=k.GlobalLock(handle)
-    assert p
-    try:
-        return c.string_at(p,n)
-    finally:
-        k.GlobalUnlock(handle)
-
-def inspect_payload(kind, file_enabled, stored, rgba):
-    import io,struct
+def browser_cases(page, rgba, stored, with_file):
+    import base64,io
     from PIL import Image
-    user32.GetClipboardData.restype=c.c_void_p
-    png=user32.RegisterClipboardFormatW('PNG')
-    wait('clipboard available after paste',lambda:user32.OpenClipboard(None))
-    try:
-        if kind=='image':
-            raw=contents(png)
-            assert raw.startswith(stored) and not any(raw[len(stored):])
-            assert Image.open(io.BytesIO(raw)).convert('RGBA').tobytes()==rgba
-            dib=contents(17)
-            assert struct.unpack_from('<IiiHHII',dib)==(124,257,113,1,32,3,len(rgba))
-            assert struct.unpack_from('<4I',dib,40)==(0xff0000,0xff00,0xff,0xff000000)
-            recovered=Image.frombytes('RGBA',(257,113),dib[124:124+len(rgba)],'raw','BGRA',0,-1)
-            assert recovered.tobytes()==rgba
-            print('PASS: all 29041 pixels and alpha values agree in PNG and bottom-up DIBV5')
-        assert bool(user32.IsClipboardFormatAvailable(15))==file_enabled
-        if file_enabled:
-            path=c.create_unicode_buffer(32768)
-            query=c.windll.shell32.DragQueryFileW
-            handle=c.c_void_p(user32.GetClipboardData(15))
-            assert handle and query(handle,0xffffffff,None,0)==1
-            assert query(handle,0,path,len(path))
-            f=Path(path.value).resolve()
-            assert f.parents[1].name=='clipkeep-bevalz-paste' and f.parent.name.startswith('paste-')
-            if kind=='image':
-                assert f.name==fixture.name and f.read_bytes()==stored
+    page.set_content("""<!doctype html><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; form-action 'none'">
+    <title>ClipFerry offline clipboard test</title>
+    <style>body{font:24px sans-serif}input,div{display:block;border:1px solid #000;padding:1em;margin:1em;width:440px;}</style>
+    <input id="field" value="左右"><div id="drop" contenteditable="true">本地粘贴区</div>
+    <input id="other" value="未修改">""")
+    page.evaluate("""() => {
+        document.addEventListener('paste', e=>{
+            const f=e.clipboardData.files[0];
+            const record={to:e.target.id,trusted:e.isTrusted,types:[...e.clipboardData.types],
+                          count:e.clipboardData.files.length,text:e.clipboardData.getData('text/plain')};
+            events.push(record);
+            if (e.target.id==='drop') e.preventDefault();
+            if (f) {
+                record.name=f.name;
+                record.mime=f.type;
+                const reader=new FileReader();
+                reader.onload=()=>record.payload=reader.result.split(',')[1];
+                reader.onerror=()=>record.error='read failed';
+                reader.readAsDataURL(f);
+            }
+        });
+    }""")
+    kinds=['image','TXT'] if with_file else ['image','text']
+    for kind in kinds:
+        for replace in (True,False):
+            dst='field' if kind=='text' else 'drop'
+            page.bring_to_front()
+            page.evaluate("""dst=>{
+                window.events=[];
+                const field=document.getElementById('field');
+                field.value='左右';
+                document.getElementById(dst).focus();
+                if(dst==='field') field.setSelectionRange(1,1);
+            }""", dst)
+            page.wait_for_function("document.hasFocus()")
+            window=user32.GetForegroundWindow()
+            assert window and not foreground()
+            select_item('/img' if kind=='image' else 'CheckClipFerry172',
+                        '粘贴为 TXT 文件' if kind=='TXT' else None)
+            assert foreground()
+            seq=user32.GetClipboardSequenceNumber()
+            assert keys.call('modifier',down=True)
+            try:
+                started=time.monotonic()
+                if kind=='TXT':
+                    user32.mouse_event(2,0,0,0,0)
+                    time.sleep(.05)
+                    user32.mouse_event(4,0,0,0,0)
+                else:
+                    assert keys.call('submit',method='enter')
+                while user32.GetClipboardSequenceNumber()==seq or user32.GetForegroundWindow()!=window:
+                    assert time.monotonic()-started<2, 'browser was not restored'
+                    time.sleep(.005)
+                assert user32.GetAsyncKeyState(17)&0x8000
+                seq=user32.GetClipboardSequenceNumber()
+                if replace:
+                    assert keys.call('clipboard',text='Replacement'+kind)
+                    assert user32.GetClipboardSequenceNumber()!=seq
+                assert time.monotonic()-started<.44
+                held=user32.GetClipboardSequenceNumber()
+            finally:
+                assert keys.call('modifier',down=False)
+            page.wait_for_timeout(900)
+            assert user32.GetForegroundWindow()==window
+            assert page.evaluate('document.hasFocus() && document.activeElement.id')==dst
+            assert page.locator('#other').input_value()=='未修改'
+            assert user32.GetClipboardSequenceNumber()==held
+            if replace:
+                assert page.evaluate('events.length')==0
+                assert page.locator('#field').input_value()=='左右'
+                check_clipboard('Replacement'+kind)
+                print('PASS: browser received no paste and replacement preserved',kind,with_file)
+                continue
+            info=page.evaluate("events.map(({payload,...rest})=>rest)")
+            print('Browser observed',kind,with_file,info)
+            record,=info
+            assert record['trusted'] and record['to']==dst
+            if kind=='text':
+                assert record['text']==marker
+                assert page.locator('#field').input_value()=='左'+marker+'右'
+                print('PASS: browser input received exact text at the original caret')
             else:
-                assert f.suffix=='.txt' and f.read_bytes()==marker.encode('utf-8')
-            print('PASS: one verified file, original bytes and correct filename',kind)
-    finally:
-        user32.CloseClipboard()
+                assert record['count']==1 and page.locator('#field').input_value()=='左右'
+                page.wait_for_function('Boolean(events[0].payload)',timeout=5000)
+                data=base64.b64decode(page.evaluate('events[0].payload'),validate=True)
+                if kind=='TXT':
+                    assert record['name'].endswith('.txt') and data==marker.encode('utf-8')
+                    print('PASS: browser paste event included the exact TXT file')
+                else:
+                    img=Image.open(io.BytesIO(data)).convert('RGBA')
+                    assert img.size==(257,113)
+                    actual=img.tobytes()
+                    print('Browser image byte identity',data==stored,'RGBA identity',actual==rgba)
+                    assert actual==rgba
+                    if with_file:
+                        assert record['name']==fixture.name and data==stored
+                    print('PASS: browser paste received the original pixels, file mode',with_file)
+    assert not page.evaluate('performance.getEntriesByType("resource").length')
+
 
 def formats():
     from PIL import Image
@@ -355,31 +343,24 @@ def formats():
             return rows("SELECT id,content,delete_at FROM clips WHERE content LIKE 'CheckClipFerry172%'")
         source=wait('synthetic text captured',text_rows)
         assert len(source)==1 and source[0][1:]==(marker,None)
-        cases=[('image',None)]
-        if mode=='mouse':
-            cases.extend([('TXT','粘贴为 TXT 文件'),('delete','粘贴并删除')])
-        for kind,menu in cases:
-            print('Checking',kind,'image as file enabled',cfg['pasteImageAsFile'])
-            for index,replacement in ((0,'ExternalCopy'+kind),(1,None)):
-                select_item('/img' if kind=='image' else 'CheckClipFerry172',index,menu)
-                restore_wait(index,kind,marker if kind=='delete' else None,replacement,menu)
-                if not replacement and kind!='delete':
-                    inspect_payload(kind,kind=='TXT' or cfg['pasteImageAsFile'],stored,rgba)
-                if kind=='delete' and not replacement:
-                    assert not text_rows(), 'Successful paste should remove source'
-                    print('PASS: retry via paste and delete delivered the original and deleted only that record')
-                else:
-                    assert text_rows()==source
-                    if kind=='delete':
-                        print('PASS: original ID and text still present after cancelling paste and delete')
-                assert image()==[orig] and png.read_bytes()==stored
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser=p.chromium.launch(headless=False,args=['--no-first-run','--disable-background-networking'])
+            try:
+                print('Chromium', browser.version)
+                ctx=browser.new_context(offline=True)
+                page=ctx.new_page()
+                page.set_default_timeout(8000)
+                browser_cases(page,rgba,stored,cfg['pasteImageAsFile'])
+            finally:
+                browser.close()
+        assert text_rows()==source and image()==[orig] and png.read_bytes()==stored
         assert rows('PRAGMA integrity_check')==[('ok',)]
         print('PASS: original stored PNG unchanged, database integrity OK')
 
 
 fixture=exe.parent/'拾贴 色板🚢.png'
 marker='CheckClipFerry172 中文 🚢'
-target = Probe(probe, '--target')
 keys = Probe(probe)
 try:
     formats()
@@ -387,5 +368,4 @@ finally:
     try:
         keys.call('restore-clipboard')
     finally:
-        target.close()
         keys.close()

@@ -29,8 +29,9 @@ jobs:
       - name: Build the native text fields for an isolated test desktop
         run: |
           python -m pip install playwright==1.65.2 comtypes Pillow
+          python -m playwright install chromium
           cargo build --manifest-path native/Cargo.toml --locked --example focus_probe
-      - name: Check RGBA and file contents, cancellation and deletion through the portable UI
+      - name: Check an offline browser receiving genuine paste events from the portable EXE
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
           foreach ($method in @('keyboard','mouse')) {
