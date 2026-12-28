@@ -1,4 +1,4 @@
-"""Test the Windows candidate with Windows UI Automation in a clean CI desktop."""
+"""Test the public Windows v0.18.2 portable EXE with Windows UI Automation in a clean CI desktop."""
 import os
 from pathlib import Path
 from contextlib import closing, contextmanager
@@ -111,38 +111,9 @@ def press(*codes):
 def value(control):
     return control.GetCurrentPattern(10002).QueryInterface(uia.IUIAutomationValuePattern).CurrentValue
 
-def fill(content):
-    # The WebView can report focus before its search field accepts input.
-    # Wait for the history to render and click inside the actual search field.
-    def ready():
-        item=find(50004,focused=True)
-        if (item and '空格组合关键词' in (item.CurrentName or '') and item.CurrentIsEnabled
-                and not item.CurrentIsOffscreen and find(50007)):
-            return item
-    box=wait('rendered search and history',ready).CurrentBoundingRectangle
-    assert box.right>box.left and box.bottom>box.top
-    assert foreground() and user32.SetCursorPos((box.left+box.right)//2,(box.top+box.bottom)//2)
-    time.sleep(.1)
-    assert foreground()
-    user32.mouse_event(2,0,0,0,0)
-    time.sleep(.05)
-    user32.mouse_event(4,0,0,0,0)
-    wait('empty focused search',lambda: (item:=ready()) and value(item)=='')
-    send([(0,ord(char),flag) for char in content for flag in (4,6)])
-    print('Checking input', content)
-    wait('entered '+content,lambda: (item:=find(50004,focused=True)) and value(item)==content)
-
 def image_card():
     item = find(50007)
     return item and dims in (item.CurrentName or '').replace(' ', '') and find(50000, '查看大图 (Space)')
-
-def wait_card():
-    wait('image card for '+dims, image_card)
-    print('PASS: expected dimensions on the image history card')
-
-def search_box():
-    item = find(50004,focused=True)
-    return item and '空格组合关键词' in (item.CurrentName or '') and not find(50026,'OCR 文字预览') and not find(50026,'图片预览')
 
 @contextmanager
 def launch():
@@ -173,67 +144,10 @@ def launch():
         app.wait(timeout=10)
         time.sleep(1)
 
-def check_clipboard(expected):
-    # Only sample CF_UNICODETEXT from this disposable desktop after our write.
-    kernel = c.windll.kernel32
-    user32.GetClipboardData.restype = c.c_void_p
-    kernel.GlobalLock.restype = c.c_void_p
-    wait('clipboard read', lambda: user32.OpenClipboard(None))
-    try:
-        handle = c.c_void_p(user32.GetClipboardData(13))
-        assert handle
-        data = kernel.GlobalLock(handle)
-        assert data
-        try:
-            assert c.wstring_at(data) == expected, 'unexpected clipboard text'
-        finally:
-            kernel.GlobalUnlock(handle)
-    finally:
-        user32.CloseClipboard()
-
-
-def select_item(query, menu=None, *, after_cancel):
-    time.sleep(.3)
-    assert keys.call('hotkey')
-    wait('application foreground', foreground)
-    if after_cancel:
-        wait('guard warning',lambda:find(name='剪贴板已变化，已取消自动粘贴，请重新选择'))
-        print('PASS: guard warning on reopen')
-    wait('search field', search_box)
-    fill(query)
-    wait('one match', lambda: find(name='1 条') and find(50007))
-    if query=='/img':
-        wait_card()
-    else:
-        # The list item is named by its tooltip. WebView2 reports the highlighted
-        # query and the rest of the text as separate text descendants.
-        def text_row():
-            row=find(50007)
-            if not row:
-                return False
-            texts=row.FindAll(4,client.CreatePropertyCondition(30003,50020))
-            label=''.join(texts.GetElement(i).CurrentName or '' for i in range(texts.Length))
-            return marker.replace(' ', '') in label.replace(' ', '')
-        wait('row with complete test text', text_row)
-    if not menu:
-        return
-    # Right click the actual result, then use a real left click while holding Ctrl.
-    rect=find(50007).CurrentBoundingRectangle
-    assert foreground() and user32.SetCursorPos(rect.left+35, rect.top+15)
-    time.sleep(.15)
-    user32.mouse_event(8,0,0,0,0)
-    user32.mouse_event(16,0,0,0,0)
-    button=wait(menu, lambda:find(50000,menu))
-    rect=button.CurrentBoundingRectangle
-    assert button.CurrentIsEnabled and not button.CurrentIsOffscreen
-    assert user32.SetCursorPos((rect.left+rect.right)//2,(rect.top+rect.bottom)//2)
-    time.sleep(.2)
-    assert foreground()
-
 def text_rows():
     return rows("SELECT id,content,delete_at FROM clips WHERE content LIKE 'CheckClipFerry172%'")
 
-def rapid_search(page, delays=(0,0,5,5,15,15,30,30,60,60,120,120,240,240,0,0,0,0,1,1,2,2,3,3,4,4,5,5,0,0,0,0), offset=0):
+def rapid_search(page, delays=(0,0,5,5,15,15,30,30,60,60,120,120,240,240,0,0,0,0,1,1,2,2,3,3,4,4,5,5,0,0,0,0), offset=0, *, check_enter=False):
     """Type once the visible panel owns foreground, without polling the WebView."""
     from ctypes import wintypes as wt
     class GUI(c.Structure):
@@ -336,10 +250,60 @@ def rapid_search(page, delays=(0,0,5,5,15,15,30,30,60,60,120,120,240,240,0,0,0,0
         }''')==['左右',1,1,0]
         assert user32.GetClipboardSequenceNumber()==seq
     print('RAPID SUMMARY', channel, int(gap*1000),len(delays)-failures,'correct of',len(delays),'original caret and clipboard intact')
+    # Keep the comparison above identical to the old version. Only after
+    # the final cold start, exercise an extra end-to-end search and Enter.
+    if check_enter and not failures:
+        older = 'quartz earlier 旧记录'
+        wanted = 'quartz first 新记录'
+        unrelated = 'unfiltered most recent 无关记录'
+        # PageDown moves eight rows. Position the other match at index 16.
+        for entry in [older, *[f'scroll row {n}' for n in range(14)], wanted, unrelated]:
+            assert keys.call('clipboard', text=entry)
+            def captured():
+                with closing(sqlite3.connect(db.as_uri()+'?mode=ro', uri=True)) as con:
+                    return con.execute('SELECT 1 FROM clips WHERE content=? AND delete_at IS NULL', (entry,)).fetchone()
+            wait('history capture for ' + entry, captured)
+            time.sleep(.05)
+        ordered = [row[0] for row in rows('SELECT content FROM clips WHERE delete_at IS NULL ORDER BY pinned DESC, pinned_at DESC, updated_at DESC, id ASC')]
+        assert (ordered[0], ordered[1], ordered[16]) == (unrelated, wanted, older)
+        assert user32.GetForegroundWindow() == browser
+        seq = user32.GetClipboardSequenceNumber()
+        assert toggle()
+        wait('panel for scrolling', panel)
+        wait('unfiltered history', lambda: (item:=find(50004,focused=True)) and value(item)=='' and find(50007))
+        press(34)
+        press(34)
+        wait('history scrolled', lambda: find(50000, '回到列表顶部'))
+        press(27)
+        wait('original browser', lambda: user32.GetForegroundWindow() == browser)
+        assert user32.GetClipboardSequenceNumber() == seq
+        page.wait_for_function("document.hasFocus() && document.activeElement.id==='src'")
+        assert page.evaluate("() => {const field=document.getElementById('src'); return [field.value,field.selectionStart,field.selectionEnd,window.pastes]}") == ['左右',1,1,0]
+        time.sleep(.2)
+        codes = [user32.MapVirtualKeyW(ord(ch), 0) for ch in 'QUARTZ']
+        assert all(0 < code < 128 for code in codes)
+        events = [Input(1, Keyboard(0, code, flag, 0, 0), 0) for code in codes for flag in (8, 10)]
+        batch = (Input * len(events))(*events)
+        start = time.perf_counter()
+        assert toggle()
+        while not panel():
+            assert time.perf_counter()-start < 4
+            time.sleep(.001)
+        assert panel() and user32.SendInput(len(batch), batch, 40) == len(batch)
+        wait('two fresh matches', lambda: (box:=find(50004,focused=True)) and value(box)=='quartz' and find(name='2 条') and find(50007))
+        wait('scrolled to first result',lambda: not find(50000, '回到列表顶部'))
+        assert user32.GetClipboardSequenceNumber() == seq
+        press(13)
+        wait('browser after Enter', lambda: user32.GetForegroundWindow() == browser)
+        page.wait_for_function("document.hasFocus() && document.activeElement.id==='src' && window.pastes>0")
+        page.wait_for_timeout(350)
+        result = page.evaluate("() => {const field=document.getElementById('src'); return [field.value,field.selectionStart,field.selectionEnd,window.pastes]}")
+        assert result == ['左'+wanted+'右',1+len(wanted),1+len(wanted),1], result
+        print('PASS: Win+V after scrolling, two matches, Enter pasted first match once at original caret', channel, file_mode)
     return failures
 
 
-def formats():
+def run_search_checks():
     from PIL import Image
     import json
     settings=db.parent/'settings.json'
@@ -388,7 +352,7 @@ def formats():
                 page=ctx.new_page()
                 assert ('Edg/' in page.evaluate('navigator.userAgent'))==(channel=='msedge')
                 page.set_default_timeout(8000)
-                losses+=rapid_search(page,(0,),i)
+                losses+=rapid_search(page,(0,),i,check_enter=(i==5))
             finally:
                 browser.close()
     assert text_rows()==source and image()==[orig] and png.read_bytes()==stored
@@ -403,7 +367,7 @@ fixture=exe.parent/'拾贴 色板🚢.png'
 marker='CheckClipFerry172 中文 🚢'
 keys = Probe(probe)
 try:
-    formats()
+    run_search_checks()
 finally:
     try:
         keys.call('restore-clipboard')
