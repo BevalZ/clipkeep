@@ -12,6 +12,7 @@ from comtypes import COMError
 from focus_regression import Probe, wait_text
 from ocr_app_regression import set_test_image
 
+
 assert os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
 exe = Path(sys.argv[1]).resolve()
 assert exe.parent.parent == Path(os.environ['RUNNER_TEMP']).resolve()
@@ -130,6 +131,21 @@ def invoke(name):
     item.GetCurrentPattern(10000).QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
     time.sleep(.25)
 
+def click(name):
+    item=wait('mouse target '+name,lambda:find(50000,name))
+    rect=item.CurrentBoundingRectangle
+    x=(rect.left+rect.right)//2
+    y=(rect.top+rect.bottom)//2
+    assert foreground()
+    print('Physical click',name,x,y)
+    assert user32.SetCursorPos(x,y)
+    time.sleep(.18)
+    assert foreground()
+    user32.mouse_event(2,0,0,0,0)
+    time.sleep(.07)
+    user32.mouse_event(4,0,0,0,0)
+    time.sleep(.3)
+
 def image_card():
     item = find(50007)
     return item and dims in (item.CurrentName or '').replace(' ', '') and find(50000, '查看大图 (Space)')
@@ -151,8 +167,10 @@ def search(text, match=True):
         assert not image_card()
     print('PASS: query', text, 'matched' if match else 'no matches')
 
-def show():
-    target.call('focus',index=0)
+def show(index=0):
+    target.call('focus',index=index)
+    assert target.call('status')=={'foreground':True,'field':index}
+    time.sleep(.3)
     assert target.call('hotkey')
     wait('app in foreground', foreground)
     wait('search ready',lambda: find(50004,focused=True))
@@ -166,6 +184,7 @@ def editor():
 def launch():
     global app
     log.unlink(missing_ok=True)
+    print('Launch portable')
     app = subprocess.Popen([str(exe),'--minimized'])
     try:
         def ready():
@@ -182,10 +201,38 @@ def launch():
             print('UI Automation diagnostic error',err)
         raise
     finally:
+        if log.exists():
+            for line in log.read_text().splitlines()[-20:]:
+                if 'hook-events=' not in line: print('App log',line)
         if app.poll() is None:
             app.terminate()
         app.wait(timeout=10)
         time.sleep(1)
+
+def attempt(mode, index, text, before):
+    print('Attempting',mode,'to field',index)
+    if mode=='keyboard':
+        press(17,13)
+    elif mode=='mouse':
+        click('粘贴')
+    else: raise AssertionError(mode)
+    try:
+        after = wait_text(target,index,'左'+text+'右')
+    except AssertionError:
+        if not foreground():
+            raise
+        blocked=find(name='无法激活原输入窗口，请手动粘贴')
+        if not blocked: raise
+        assert target.call('text')==before
+        assert value(editor())==text
+        cb = subprocess.check_output(['powershell.exe','-NoProfile','-STA','-Command',
+            '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Write((Get-Clipboard -Raw))'],creationflags=subprocess.CREATE_NO_WINDOW).decode('utf-8-sig')
+        assert cb==text,repr(cb)
+        print('BLOCKED: activation unavailable, both controls untouched, draft and clipboard retained',mode)
+        return False
+    assert after[1-index]==before[1-index]
+    print('PASS: paste to original caret',index,mode)
+    return True
 
 def run():
     keys.call('clipboard',text='ClipFerry QA')
@@ -242,12 +289,16 @@ def run():
         assert user32.GetClipboardSequenceNumber()==seq and target.call('text')==before
         print('PASS: restart, normal and /ocr search, update and removal, image and both controls preserved')
         wait('retained local draft',lambda: (el:=editor()) and value(el)==updated)
-        press(17,13)
-        after = wait_text(target,0,'左'+updated+'右')
-        assert after[1]==before[1]
+        results=[]
+        ok=attempt('keyboard',0,updated,before)
+        results.append(('after remove','keyboard',ok))
+        if not ok:
+            ok=attempt('mouse',0,updated,before)
+            results.append(('after remove','mouse',ok))
         time.sleep(.75)
         unchanged(orig,'')
-        print('PASS: explicit paste reached original caret without creating a text history entry')
+        if ok:
+            print('PASS: explicit paste reached original caret without creating a text history entry')
     with launch():
         show()
         unchanged(orig,'')
@@ -259,6 +310,30 @@ def run():
         wait('fresh recognition offered',lambda: find(50000,'识别文字'))
         assert not find(50000,'查看文字')
         print('PASS: removed text stays absent after restart, original image still available')
+        press(27)
+        press(27)
+        target.call('focus',index=0)
+        time.sleep(.55)
+        for index,mode in [(0,'keyboard'),(1,'mouse'),(1,'keyboard'),(0,'mouse')]:
+            before=show(index)
+            fill('/img')
+            wait_card()
+            press(17,32)
+            click('识别文字')
+            wait('editor',editor,25)
+            text='Paste check '+str(index)+' '+mode
+            fill(text)
+            time.sleep(.5)
+            ok=attempt(mode,index,text,before)
+            results.append(('fresh preview',mode,ok))
+            if not ok:
+                press(27)
+                press(27)
+                target.call('focus',index=index)
+            time.sleep(.6)
+            unchanged(orig,'')
+        print('RESULTS',results)
+        assert all(ok for _,_,ok in results)
 
 target = Probe(probe, '--target')
 keys = Probe(probe)
