@@ -1,5 +1,7 @@
 //! Transient OCR results. Never store them in the history or its backups.
+#[cfg(any(windows, test))]
 use crate::{db, images::ImageStore, lan_wire::MAX_TEXT_BYTES};
+#[cfg(any(windows, test))]
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +13,7 @@ pub struct Draft {
     pub session: u64,
 }
 
+#[cfg(any(windows, test))]
 pub fn validate_text(text: &str) -> Result<(), String> {
     if text.len() > MAX_TEXT_BYTES {
         return Err("识别结果超过 2 MiB，请缩短文字".into());
@@ -24,6 +27,7 @@ pub fn validate_text(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(any(windows, test))]
 pub fn image_key(conn: &Connection, id: i64) -> Result<String, String> {
     match db::get(conn, id).map_err(|e| e.to_string())? {
         Some((kind, key)) if kind == db::KIND_IMAGE => Ok(key),
@@ -32,6 +36,7 @@ pub fn image_key(conn: &Connection, id: i64) -> Result<String, String> {
 }
 
 /// Recheck after recognition or editing. A soft-deleted row is already unavailable.
+#[cfg(any(windows, test))]
 pub fn check_source(
     conn: &Connection,
     images: &ImageStore,

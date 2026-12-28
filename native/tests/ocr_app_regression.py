@@ -20,6 +20,8 @@ def set_test_image():
         try {
             $graphics.Clear([Drawing.Color]::White)
             $graphics.DrawString("TOTAL 128.00", $font, [Drawing.Brushes]::Black, 32, 32)
+            # Give each run its own image even if this QA directory is reused.
+            $bitmap.SetPixel(0, 0, [Drawing.Color]::FromArgb(255, (Get-Random -Maximum 256), (Get-Random -Maximum 256), (Get-Random -Maximum 256)))
             [Windows.Forms.Clipboard]::SetImage($bitmap)
         } finally {
             $graphics.Dispose()
@@ -27,6 +29,11 @@ def set_test_image():
             $bitmap.Dispose()
         }
     """], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+def clipboard_text():
+    return subprocess.check_output(['powershell.exe', '-NoProfile', '-STA', '-Command',
+                                    'Get-Clipboard -Raw'], creationflags=subprocess.CREATE_NO_WINDOW).strip()
 
 
 def run(probe_path):
@@ -52,33 +59,68 @@ def run(probe_path):
             search = page.locator('.search input')
             expect(search).to_be_focused()
             search.fill('/img')
-            row = page.locator('.item').filter(has=page.locator('.image-summary')).first
+            row = page.locator(f'.item[data-id="{fixture_id}"]')
             row.hover()
             row.get_by_role('button', name='查看大图 (Space)').click()
             panel.get_by_role('button', name='识别文字').click()
             expect(editor.or_(panel.get_by_role('alert'))).to_be_visible(timeout=20000)
             assert editor.is_visible(), panel.inner_text()
             assert '128' in editor.input_value(), 'OCR did not recognize the fixture digits'
+            assert 'corrected' not in editor.input_value(), 'A stale draft was restored'
             editor.fill(marker)
 
         try:
             clipboard.call('clipboard', text='ClipFerry isolated test')
+            old_ids = page.evaluate("async () => (await api.listClips('all', null, '/img', 0, 10)).map(c => c.id)")
             set_test_image()
-            page.wait_for_function('''async () => (await api.listClips('all', null, '/img', 0, 10))
-                .some(c => c.width === 768 && c.height === 192)''', timeout=15000)
+            fixture_id = page.wait_for_function('''async old => (await api.listClips('all', null, '/img', 0, 10))
+                .find(c => c.width === 768 && c.height === 192 && !old.includes(c.id))?.id''',
+                arg=old_ids, timeout=15000).json_value()
             open_editor()
             before = target.call('text')
+            page.keyboard.press('Escape')
+            page.keyboard.press('Control+Enter')
+            panel.get_by_role('button', name='继续编辑').click()
+            expect(editor).to_have_value(marker)
+            assert not clipboard_text(), 'Recognition or comparison wrote to the clipboard'
+            editor.evaluate('el => el.setSelectionRange(10, 19)')
+            page.keyboard.press('Control+c')
+            expect(panel.get_by_role('status')).to_have_text('已复制选区')
+            assert clipboard_text() == b'corrected'
+            page.keyboard.press('Control+x')
+            expect(editor).to_have_value(marker.replace('corrected', ''))
+            assert clipboard_text() == b'corrected'
+            editor.fill(marker)
             panel.get_by_role('button', name='仅复制', exact=True).click()
             expect(panel.get_by_role('status')).to_have_text('已复制 OCR 结果')
             assert target.call('text') == before
-            copied = subprocess.check_output(['powershell.exe', '-NoProfile', '-STA', '-Command',
-                                              'Get-Clipboard -Raw'], creationflags=subprocess.CREATE_NO_WINDOW)
-            assert copied.strip() == marker.encode()
+            assert clipboard_text() == marker.encode()
             page.keyboard.press('Control+Enter')
             after = wait_text(target, 0, '左' + marker + '右')
             assert after[1] == before[1]
             expect(panel).to_have_count(0)
-            print('PASS: Windows OCR, edit, clipboard-only and paste at original caret', flush=True)
+            print('PASS: Windows OCR, comparison, copy/cut selection, copy all and paste at original caret', flush=True)
+
+            open_editor()
+            before = target.call('text')
+            recovery = marker + ' recovery'
+            editor.fill(recovery)
+            deadline = page.evaluate('id => api.deleteClip(id)', fixture_id)
+            try:
+                page.keyboard.press('Control+Enter')
+                expect(panel.get_by_role('alert')).to_contain_text('原图片记录已失效')
+                expect(editor).to_have_value(recovery)
+                assert target.call('text') == before
+                assert clipboard_text() == marker.encode()
+                panel.get_by_role('button', name='仅复制', exact=True).click()
+                expect(panel.get_by_role('status')).to_have_text('已复制 OCR 结果')
+            finally:
+                assert page.evaluate('deadline => api.undoDelete(deadline)', deadline) == 1
+            assert clipboard_text() == recovery.encode()
+            target.call('focus', index=1)
+            expect(panel).to_have_count(0)
+            assert target.call('text') == before
+            print('PASS: missing source blocked paste, copy recovered draft, unpinned blur closed preview', flush=True)
 
             open_editor()
             assert page.evaluate('api.toggleKeepOnBlur()')
@@ -91,8 +133,9 @@ def run(probe_path):
                 expect(panel.get_by_role('alert')).to_contain_text('输入位置已变化')
                 expect(editor).to_have_value(marker)
                 assert target.call('text') == before
-                assert not page.evaluate('''async marker =>
-                    (await api.listClips('all', null, marker, 0, 10)).length''', marker)
+                assert clipboard_text() == recovery.encode()
+                assert not page.evaluate("""async () =>
+                    (await api.listClips('all', null, 'corrected', 0, 10)).length""")
                 print('PASS: target changed, both controls untouched, draft retained, no history entry')
             finally:
                 page.evaluate('api.toggleKeepOnBlur()')

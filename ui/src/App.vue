@@ -198,6 +198,7 @@ const variables = ["{{date}}", "{{time}}", "{{datetime}}", "{{clipboard}}", "{{c
 
 let noticeTimer: number | undefined;
 const previewClip = ref<Clip | null>(null);
+const previewPanel = ref<HTMLElement | null>(null);
 const previewImageSrc = ref("");
 const fullText = ref("");
 const draftText = ref("");
@@ -210,7 +211,7 @@ const ocrDraft = ref<OcrDraft | null>(null);
 const showOcr = ref(false);
 const ocrBusy = ref(false);
 const ocrError = ref("");
-const ocrCopied = ref(false);
+const ocrCopyStatus = ref("");
 const ocrValidation = computed(() => {
   if (!showOcr.value || !ocrDraft.value) return "";
   const text = ocrDraft.value.text;
@@ -1081,6 +1082,7 @@ async function openPreview(c: Clip) {
   const generation = previewGeneration;
   previewClip.value = c;
   previewBusy.value = true;
+  nextTick(() => previewPanel.value?.focus());
   try {
     if (c.kind === "image") {
       const path = await api.getClipImagePath(c.id);
@@ -1111,7 +1113,7 @@ async function recognizePreviewImage() {
     if (generation !== previewGeneration || previewClip.value?.id !== target.id) return;
     ocrDraft.value = result;
     showOcr.value = true;
-    nextTick(() => editorEl.value?.focus());
+    if (!preserveExplorerRename.value) nextTick(() => editorEl.value?.focus());
   } catch (e) {
     if (generation === previewGeneration) ocrError.value = String(e);
   } finally {
@@ -1119,19 +1121,32 @@ async function recognizePreviewImage() {
   }
 }
 
-function transferOcrResult(paste: boolean) {
+function transferOcrResult(paste: boolean, selection?: "copy" | "cut") {
   const target = previewClip.value;
   const draft = ocrDraft.value;
-  if (!target || !draft || !showOcr.value || ocrValidation.value || transferBusy.value) return;
+  const editor = editorEl.value;
+  if (!target || !draft || !editor || !showOcr.value || transferBusy.value) return;
+  const start = editor.selectionStart;
+  const end = editor.selectionEnd;
+  if (selection === "cut" && editor.readOnly) return;
+  if (selection ? start === end : !!ocrValidation.value) return;
+  // Native WebView copy/cut would bypass the clipboard writeback guard.
+  const payload = selection ? { ...draft, text: editor.value.slice(start, end) } : draft;
   const generation = previewGeneration;
-  ocrCopied.value = false;
+  ocrCopyStatus.value = "";
   ocrError.value = "";
   void runTransfer(async () => {
     try {
-      await api.transferOcrText(target.id, draft, paste);
+      await api.transferOcrText(target.id, payload, paste);
       if (generation !== previewGeneration) return;
       if (paste) discardPreview();
-      else ocrCopied.value = true;
+      else {
+        if (selection === "cut") {
+          editor.setRangeText("", start, end, "start");
+          draft.text = editor.value;
+        }
+        ocrCopyStatus.value = selection === "cut" ? "已剪切选区" : selection ? "已复制选区" : "已复制 OCR 结果";
+      }
     } catch (error) {
       if (generation !== previewGeneration) throw error;
       ocrError.value = String(error);
@@ -1149,7 +1164,7 @@ function discardPreview() {
   editing.value = false;
   ocrDraft.value = null;
   showOcr.value = false;
-  ocrCopied.value = false;
+  ocrCopyStatus.value = "";
   ocrBusy.value = false;
   ocrError.value = "";
   jsonFormatted.value = false;
@@ -1167,7 +1182,8 @@ function closePreview() {
     if (transferBusy.value) return;
     showOcr.value = false;
     ocrError.value = "";
-    ocrCopied.value = false;
+    ocrCopyStatus.value = "";
+    nextTick(() => previewPanel.value?.focus());
     return;
   }
   if (editing.value) {
@@ -1715,8 +1731,25 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   if (previewClip.value) {
+    if (e.key === "Tab" && previewPanel.value) {
+      const controls = Array.from(previewPanel.value.querySelectorAll<HTMLElement>("button:enabled, textarea"));
+      const index = controls.indexOf(document.activeElement as HTMLElement);
+      const next = index < 0 ? (e.shiftKey ? controls.length - 1 : 0) : index + (e.shiftKey ? -1 : 1);
+      controls[(next + controls.length) % controls.length]?.focus();
+      e.preventDefault();
+      return;
+    }
     if (!editing.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
       if (!e.repeat) locateClip(previewClip.value);
+      e.preventDefault();
+      return;
+    }
+    // Ctrl+Enter belongs to OCR text only. While comparing the original,
+    // never fall through to pasting the image or activating a focused button.
+    if (previewClip.value.kind === "image" && e.ctrlKey && e.key === "Enter") {
+      if (showOcr.value && !preserveExplorerRename.value && !e.repeat && !e.altKey && !e.shiftKey) {
+        transferOcrResult(true);
+      }
       e.preventDefault();
       return;
     }
@@ -1724,8 +1757,7 @@ function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
         if (!e.repeat) closePreview();
         e.preventDefault();
-      } else if (e.ctrlKey && e.key === "Enter") {
-        if (!e.repeat) transferOcrResult(true);
+      } else if (e.repeat && e.key === "Enter" && e.target instanceof HTMLButtonElement) {
         e.preventDefault();
       }
       return;
@@ -2544,7 +2576,7 @@ onUnmounted(() => {
       </div>
     </form>
 
-    <section v-if="previewClip" class="preview-panel" :aria-label="showOcr ? 'OCR 文字预览' : previewClip.kind === 'image' ? '图片预览' : '文本全文预览'">
+    <section v-if="previewClip" ref="previewPanel" tabindex="-1" class="preview-panel" :aria-label="showOcr ? 'OCR 文字预览' : previewClip.kind === 'image' ? '图片预览' : '文本全文预览'">
       <header class="preview-head">
         <button class="icon-btn" :title="showOcr ? '返回原图 (Esc)' : '返回 (Esc / Space)'" :disabled="showOcr && transferBusy" @click="closePreview"><ClipIcon name="back" /></button>
         <div class="preview-title">
@@ -2563,18 +2595,21 @@ onUnmounted(() => {
         <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" :disabled="showOcr && transferBusy" @click="showOcr ? exitPreview() : closePreview()"><ClipIcon name="close" /></button>
       </header>
       <div v-if="previewError" class="preview-error">{{ previewError }}</div>
-      <div v-if="ocrError || ocrValidation" class="preview-error" role="alert">{{ ocrValidation || ocrError }}</div>
+      <div v-if="ocrError || ocrValidation" class="preview-error" role="alert">{{ ocrError || ocrValidation }}</div>
       <template v-if="previewClip.kind === 'image'">
         <template v-if="showOcr && ocrDraft">
+          <div v-if="preserveExplorerRename" class="preview-loading" role="note">资源管理器正在重命名，键盘仍由它接收。识别结果暂时只读。</div>
           <textarea ref="editorEl" v-model="ocrDraft.text" class="preview-editor" aria-label="OCR 识别结果"
-                    :aria-invalid="!!ocrValidation" :readonly="transferBusy" spellcheck="false"
-                    @input="ocrError = ''; ocrCopied = false"></textarea>
+                    :aria-invalid="!!ocrValidation" :readonly="transferBusy || preserveExplorerRename" spellcheck="false"
+                    @copy.prevent="transferOcrResult(false, 'copy')" @cut.prevent="transferOcrResult(false, 'cut')"
+                    @input="ocrError = ''; ocrCopyStatus = ''"></textarea>
           <footer class="preview-foot">
-            <span v-if="ocrCopied" class="ocr-copied" role="status">已复制 OCR 结果</span>
+            <span v-if="ocrCopyStatus" class="ocr-copied" role="status">{{ ocrCopyStatus }}</span>
+            <span v-else-if="preserveExplorerRename">仅可点击操作</span>
             <span v-else>Esc 查看原图</span>
             <div class="preview-actions">
               <button class="preview-action secondary" :disabled="!!ocrValidation || transferBusy" @click="transferOcrResult(false)">仅复制</button>
-              <button class="preview-action" title="粘贴 (Ctrl+Enter)" :disabled="!!ocrValidation || transferBusy" @click="transferOcrResult(true)">粘贴<kbd aria-hidden="true">Ctrl+Enter</kbd></button>
+              <button class="preview-action" :title="preserveExplorerRename ? '粘贴到原输入框' : '粘贴 (Ctrl+Enter)'" :disabled="!!ocrValidation || transferBusy" @click="transferOcrResult(true)">粘贴<kbd v-if="!preserveExplorerRename" aria-hidden="true">Ctrl+Enter</kbd></button>
             </div>
           </footer>
         </template>
@@ -3384,6 +3419,7 @@ onUnmounted(() => {
 .group-editor-actions { margin-top: 10px; }
 .preview-panel {
   position: absolute;
+  outline: none;
   inset: 0;
   z-index: 40;
   display: flex;

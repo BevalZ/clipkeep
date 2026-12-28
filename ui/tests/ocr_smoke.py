@@ -99,9 +99,25 @@ with sync_playwright() as p:
 
     # Compare with the image, then resume the same edit without running OCR again.
     page.keyboard.press('Escape')
+    page.keyboard.press('Control+Enter')
+    expect(image).to_be_visible()
+    paste.focus()
+    page.keyboard.press('Control+Enter')
+    expect(image).to_be_visible()
+    assert 'paste_clip' not in page.evaluate('qa.calls')
     image.get_by_role('button', name='继续编辑').click()
     expect(editor).to_have_value(expected['draft']['text'])
     assert page.evaluate('qa.reads') == 2
+    page.evaluate("qa.emit('rename-safe-mode-changed', true)")
+    expect(panel.get_by_role('note')).to_contain_text('暂时只读')
+    expect(editor).not_to_be_editable()
+    page.keyboard.press('Control+Enter')
+    assert page.evaluate('qa.transfers.length') == 1
+    page.evaluate("qa.emit('rename-safe-mode-changed', false)")
+    expect(editor).to_be_editable()
+    editor.press('End')
+    editor.press('Enter')
+    assert editor.input_value().count('\n') == 2
     for invalid in ["   \n", "含\0空字符"]:
         editor.fill(invalid)
         expect(alert).to_be_visible()
@@ -170,6 +186,28 @@ with sync_playwright() as p:
     expect(page.locator('.item.located')).to_be_visible()
     open_image()
     recognize()
+    # Shortcuts for a selection use the same writeback guard as the buttons.
+    editor.evaluate('el=>el.setSelectionRange(3,9)')
+    page.keyboard.press('Control+c')
+    expect(panel.get_by_role('status')).to_have_text('已复制选区')
+    assert page.evaluate('qa.transfers.at(-1).draft.text') == '128.00'
+    expect(editor).to_have_value('总计 128.00\n已付款')
+    page.evaluate('qa.error="剪贴板正忙"')
+    page.keyboard.press('Control+x')
+    expect(alert).to_have_text('剪贴板正忙')
+    expect(editor).to_have_value('总计 128.00\n已付款')
+    page.evaluate('qa.error=null')
+    page.keyboard.press('Control+x')
+    expect(panel.get_by_role('status')).to_have_text('已剪切选区')
+    expect(editor).to_have_value('总计 \n已付款')
+    assert page.evaluate('qa.transfers.at(-1).draft.text') == '128.00'
+    assert page.evaluate('qa.transfers.slice(-2).every(x=>!x.paste)')
+    for _ in range(8):
+        page.keyboard.press('Tab')
+        assert panel.evaluate('el=>el.contains(document.activeElement)')
+    for _ in range(8):
+        page.keyboard.press('Shift+Tab')
+        assert panel.evaluate('el=>el.contains(document.activeElement)')
     panel.get_by_title('关闭', exact=True).click()
     expect(panel).to_have_count(0)
     assert not page.evaluate('''qa.calls.some(cmd=>[
