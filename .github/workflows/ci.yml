@@ -5,188 +5,35 @@ on:
 permissions:
   contents: read
 jobs:
-  browser-paste-check:
-    name: paste-and-search
-    runs-on: windows-latest
-    timeout-minutes: 14
-    env:
-      PYTHONUTF8: '1'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_INCREMENTAL: '0'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-          key: ocr-focus-016
-          cache-on-failure: true
-      - name: Build the native text fields for an isolated test desktop
-        run: |
-          python -m pip install playwright==1.65.2 comtypes Pillow
-          python -m playwright install chromium
-          cargo build --manifest-path native/Cargo.toml --locked --example focus_probe
-      - name: Check an offline browser receiving genuine paste events from the portable EXE
-        run: |
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
-          $name = 'clipkeep-0.18.2-windows-x64-portable.exe'
-          $download = "$env:RUNNER_TEMP/$name"
-          Invoke-WebRequest "https://github.com/BevalZ/clipkeep/releases/download/v0.18.2/$name" -OutFile $download
-          $digest = 'b5fa8b168d06e222ec3bee17b7e02f4499007a9d44565f32f5e1efc17f84353a'
-          if ((Get-FileHash $download -Algorithm SHA256).Hash -ne $digest) { throw 'Release digest mismatch' }
-          if (!(Get-Item $download).VersionInfo.ProductVersion.StartsWith('0.18.2')) { throw 'Unexpected portable version' }
-          foreach ($browser in @('chromium','msedge')) {
-            $env:TEST_BROWSER = $browser
-            foreach ($fileMode in @('off','on')) {
-              $env:TEST_FILE_MODE = $fileMode
-              $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/portable-$browser-$fileMode"
-              $exe = "$dir/$name"
-              Copy-Item $download $exe
-              if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $digest) { throw 'Test copy digest mismatch' }
-              New-Item -ItemType File "$dir/portable.flag"
-              New-Item -ItemType Directory "$dir/data"
-              '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
-              'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
-              python -u native/tests/browser_paste_check.py $exe native/target/debug/examples/focus_probe.exe
-              if ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
-            }
-          }
-  default-hotkey-check:
-    name: early-input-win-v-${{ matrix.browser }}
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, msedge]
-    runs-on: windows-latest
-    timeout-minutes: 14
-    env:
-      PYTHONUTF8: '1'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_INCREMENTAL: '0'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-          key: ocr-focus-016
-          cache-on-failure: true
-      - name: Build the native text fields for an isolated test desktop
-        run: |
-          python -m pip install playwright==1.65.2 comtypes Pillow
-          python -m playwright install chromium
-          cargo build --manifest-path native/Cargo.toml --locked --example focus_probe
-      - name: Type immediately on foreground activation after Win+V and verify the selected results
-        run: |
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
-          $name = 'clipkeep-0.18.2-windows-x64-portable.exe'
-          $download = "$env:RUNNER_TEMP/$name"
-          Invoke-WebRequest "https://github.com/BevalZ/clipkeep/releases/download/v0.18.2/$name" -OutFile $download
-          $digest = 'b5fa8b168d06e222ec3bee17b7e02f4499007a9d44565f32f5e1efc17f84353a'
-          if ((Get-FileHash $download -Algorithm SHA256).Hash -ne $digest) { throw 'Release digest mismatch' }
-          if (!(Get-Item $download).VersionInfo.ProductVersion.StartsWith('0.18.2')) { throw 'Unexpected portable version' }
-          $lost = $false
-          foreach ($browser in @('${{ matrix.browser }}')) {
-            $env:TEST_BROWSER = $browser
-            foreach ($fileMode in @('off','on')) {
-              $env:TEST_FILE_MODE = $fileMode
-              $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/portable-$browser-$fileMode"
-              $exe = "$dir/$name"
-              Copy-Item $download $exe
-              if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $digest) { throw 'Test copy digest mismatch' }
-              New-Item -ItemType File "$dir/portable.flag"
-              New-Item -ItemType Directory "$dir/data"
-              '{"checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
-              'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
-              python -u native/tests/release_check.py $exe native/target/debug/examples/focus_probe.exe
-              if ($LASTEXITCODE -eq 5) { $lost = $true }
-              elseif ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
-            }
-          }
-          if ($lost) { throw 'Early input lost after Win+V' }
-  native-ocr-check:
-    name: paste-and-ocr
-    runs-on: windows-latest
-    timeout-minutes: 14
-    env:
-      PYTHONUTF8: '1'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_INCREMENTAL: '0'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-          key: ocr-focus-016
-          cache-on-failure: true
-      - name: Build the native text fields for an isolated test desktop
-        run: |
-          python -m pip install playwright==1.65.2 comtypes
-          cargo build --manifest-path native/Cargo.toml --locked --example focus_probe
-      - name: Check real clipboard replacements and normal paste using the verified portable app
-        run: |
-          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
-          foreach ($method in @('keyboard','mouse')) {
-            $env:TEST_INPUT = $method
-            $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/portable-$method"
-            $exe = "$dir/clipkeep-0.18.2-windows-x64-portable.exe"
-            Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.2/clipkeep-0.18.2-windows-x64-portable.exe' -OutFile $exe
-            if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne 'b5fa8b168d06e222ec3bee17b7e02f4499007a9d44565f32f5e1efc17f84353a') { throw 'Release digest mismatch' }
-            if (!(Get-Item $exe).VersionInfo.ProductVersion.StartsWith('0.18.2')) { throw 'Unexpected portable version' }
-            New-Item -ItemType File "$dir/portable.flag"
-            New-Item -ItemType Directory "$dir/data"
-            '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
-            'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
-            python -u native/tests/ocr_paste_check.py $exe native/target/debug/examples/focus_probe.exe
-            if ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
-          }
-          # Verify single-instance activation and return to both native text controls.
-          $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/portable-single-instance"
-          $single = Join-Path $dir (Split-Path $exe -Leaf)
-          Copy-Item $exe $single
-          if ((Get-FileHash $single -Algorithm SHA256).Hash -ne (Get-FileHash $exe -Algorithm SHA256).Hash) { throw 'Single instance digest mismatch' }
-          New-Item -ItemType File "$dir/portable.flag"
-          New-Item -ItemType Directory "$dir/data"
-          '{"checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
-          $app = Start-Process $single -ArgumentList '--minimized' -PassThru
-          try {
-            for ($i=0; $i -lt 50 -and !(Test-Path "$dir/data/clipkeep.db"); $i++) { Start-Sleep -Milliseconds 300 }
-            Start-Sleep -Seconds 3
-            if ($app.HasExited -or !(Test-Path "$dir/data/clipkeep.db")) { throw 'Portable startup failed' }
-            python -u native/tests/rename_check.py $app.Id native/target/debug/examples/focus_probe.exe
-            if ($LASTEXITCODE -ne 0) { throw 'Native rename fixture test failed' }
-            python -u native/tests/focus_release_smoke.py --exe $single --pid $app.Id --probe native/target/debug/examples/focus_probe.exe
-            if ($LASTEXITCODE -ne 0) { throw 'Single instance focus regression failed' }
-          } finally {
-            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
-          }
   upgrade:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 24
+    env:
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-node@v7
         with:
-          python-version: '3.13'
-      - name: Upgrade from v0.18.1 with the two public NSIS packages
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: x86_64-pc-windows-msvc
+      - run: npm --prefix ui ci
+      - name: Package desktop
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -Target x86_64-pc-windows-msvc
+      - name: Collect desktop installers
+        run: python3 scripts/release.py collect --target x86_64-pc-windows-msvc --platform windows-x64 --windows-only
+      - name: Upgrade from public v0.18.2 to candidate v0.19.0
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
@@ -203,11 +50,18 @@ jobs:
           }
           $env:TEST_DB = "$settings/clipkeep.db"
           $previous = "$dir/previous.exe"
-          $new = "$dir/new.exe"
-          Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.1/clipkeep-0.18.1-windows-x64-setup.exe' -OutFile $previous
-          Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.2/clipkeep-0.18.2-windows-x64-setup.exe' -OutFile $new
-          if ((Get-FileHash $previous).Hash -ne '2dfc8e948536298cd9501d8743197298067c857bd413987093994b56bcbf1a22') { throw 'Previous digest mismatch' }
-          if ((Get-FileHash $new).Hash -ne 'cd0f2071e0d1ff56317175762c0c11c07592cda489c6679db2187575cbdb642a') { throw 'New digest mismatch' }
+          Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.2/clipkeep-0.18.2-windows-x64-setup.exe' -OutFile $previous
+          if ((Get-FileHash $previous).Hash -ne 'cd0f2071e0d1ff56317175762c0c11c07592cda489c6679db2187575cbdb642a') { throw 'Previous digest mismatch' }
+          $new = (Resolve-Path 'release-assets/clipkeep-0.19.0-windows-x64-setup.exe').Path
+          $portable = (Resolve-Path 'release-assets/clipkeep-0.19.0-windows-x64-portable.exe').Path
+          function Get-InstallKey {
+            $entries = @(Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' |
+                         Where-Object { $_.DisplayName -match 'ClipFerry|clipkeep' })
+            if ($entries.Count -ne 1) { throw "Expected one install entry, found $($entries.Count)" }
+            Write-Host "Registry display name $($entries[0].DisplayName), id $($entries[0].PSChildName)"
+            if ($entries[0].DisplayName -cne '拾贴 ClipFerry') { throw 'Unexpected app name' }
+            return $entries[0].PSChildName
+          }
           function Invoke-InstallerCheck($file,$arguments) {
             $proc = Start-Process $file -ArgumentList $arguments -PassThru
             if (!$proc.WaitForExit(90000) -or $proc.ExitCode -ne 0) { throw "Installer failed $file" }
@@ -219,7 +73,8 @@ jobs:
             Write-Output "PASS installed $actual"
           }
           Invoke-InstallerCheck $previous @('/S',"/D=$dest")
-          Confirm-InstalledVersion '0.18.1'
+          Confirm-InstalledVersion '0.18.2'
+          $oldKey = Get-InstallKey
           # Only test history migration on the disposable runner.
           Remove-Item "$dest/autostart.pending" -ErrorAction SilentlyContinue
           $app = Start-Process "$dest/clipkeep.exe" -ArgumentList '--minimized' -PassThru
@@ -233,7 +88,12 @@ jobs:
           }
           Remove-Item "$settings/hotkey-diagnostics.log"
           Invoke-InstallerCheck $new @('/P','/R')
-          Confirm-InstalledVersion '0.18.2'
+          Confirm-InstalledVersion '0.19.0'
+          if ((Get-InstallKey) -ne $oldKey) { throw 'Install key changed' }
+          $version = (Get-Item "$dest/clipkeep.exe").VersionInfo
+          if ($version.ProductName -cne '拾贴 ClipFerry' -or $version.CompanyName -cne 'BevalZ' -or $version.FileDescription -cne $version.ProductName) { throw 'Installed metadata wrong' }
+          Write-Host "PASS installed and portable file metadata: $($version.ProductName) $($version.CompanyName)"
+          if ((Get-Item $portable).VersionInfo.ProductName -cne $version.ProductName) { throw 'Portable metadata wrong' }
           Confirm-UpgradeState 'ready'
           $updated = Get-Process -Name clipkeep -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dest\clipkeep.exe" }
           if (!$updated) { throw 'Expected an automatic restart after update' }

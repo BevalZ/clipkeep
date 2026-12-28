@@ -74,7 +74,7 @@ struct BundleVisitor<F>(F);
 impl<'de, F: FnMut(BundleClip) -> Result<(), String>> Visitor<'de> for BundleVisitor<F> {
     type Value = Vec<BundleGroup>;
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("clipkeep backup")
+        f.write_str("拾贴 ClipFerry 备份对象")
     }
     fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<Self::Value, A::Error> {
         let (mut app, mut version, mut groups, mut clips) = (None, None, None, false);

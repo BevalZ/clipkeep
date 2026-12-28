@@ -1,13 +1,13 @@
 //! Recovery when WebView2 goes away underneath the panel.
 //!
 //! The main window is a transparent, borderless, always-on-top shell; everything visible in it is
-//! drawn by WebView2. If the WebView2 browser process exits while clipkeep keeps running, the
+//! drawn by WebView2. If the WebView2 browser process exits while ClipFerry keeps running, the
 //! shell stays on screen with nothing painted in it: invisible, but still taking every click on
 //! that part of the screen. A lost render process instead leaves WebView2's own error page, which
 //! has no way to close the window.
 //!
 //! Either way the window is hidden at once. A lost render process is reloaded in place. A lost
-//! browser process cannot be: clipkeep restarts itself into the tray, the path every logon takes.
+//! browser process cannot be: ClipFerry restarts itself into the tray, the path every logon takes.
 
 use crate::{Core, db, hide_main, hide_tray_menu_window, win};
 use std::path::{Path, PathBuf};
@@ -36,7 +36,7 @@ const RESTART_COOLDOWN: Duration = Duration::from_secs(60);
 
 /// The browser process is gone; the main window must not be shown again in this process.
 static WEBVIEW_LOST: AtomicBool = AtomicBool::new(false);
-/// clipkeep is quitting on purpose. WebView2 exits along with it, which is not a failure.
+/// ClipFerry is quitting on purpose. WebView2 exits along with it, which is not a failure.
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// Call before quitting on purpose, so WebView2 going away isn't answered with a restart.
@@ -215,7 +215,7 @@ fn browser_lost(app: &AppHandle) {
     restart(app, Resume::Tray);
 }
 
-/// Restarts clipkeep, unless a recovery restart just happened.
+/// Restarts ClipFerry, unless a recovery restart just happened.
 fn restart(app: &AppHandle, resume: Resume) {
     let Some(marker) = marker_path(app) else {
         return;

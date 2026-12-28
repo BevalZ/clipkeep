@@ -687,7 +687,7 @@ onUnmounted(() => {
       <div ref="aboutEl" class="card">
         <div class="row update-row">
           <div class="label">
-            <div class="name">版本 {{ appVersion }}<span v-if="newer" class="update-dot" aria-label="有新版本"></span></div>
+            <div class="name">拾贴 ClipFerry <span class="app-version">v{{ appVersion }}</span><span v-if="newer" class="update-dot" aria-label="有新版本"></span></div>
             <div class="desc update-desc" :class="update.kind" aria-live="polite">{{ updateDesc }}</div>
             <template v-if="update.kind === 'downloading'">
               <div class="storage-track" role="progressbar" aria-label="下载进度" :aria-valuenow="Math.round(updatePercent)" aria-valuemin="0" aria-valuemax="100">
@@ -721,8 +721,9 @@ onUnmounted(() => {
         </label>
         <div class="row">
           <div class="label">
-            <div class="name">致谢</div>
-            <div class="desc">感谢 <button type="button" class="credit-link" @click="openCredit('https://github.com/Fomovet/clipkeep')">Fomovet/clipkeep</button> 的原作者及所有贡献者。</div>
+            <div class="name">项目来源与致谢</div>
+            <div class="desc">桌面端主体和界面源自 <button type="button" class="credit-link" @click="openCredit('https://github.com/Fomovet/clipkeep')">Fomovet/clipkeep</button>，感谢原作者和所有贡献者。</div>
+            <div class="desc"><button type="button" class="credit-link" @click="openCredit('https://github.com/BevalZ/clipkeep')">BevalZ 维护的拾贴</button> 新增了 Android 客户端、跨设备互传、图片文字纠错与搜索。</div>
             <div class="desc">特别感谢 <button type="button" class="credit-link" @click="openCredit('https://linux.do/')">Linux.do</button> 社区各位佬友的分享与支持。</div>
           </div>
         </div>
@@ -755,6 +756,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.app-version { white-space: nowrap; color: var(--muted); font-weight: 400; }
 .settings {
   display: flex;
   flex-direction: column;
