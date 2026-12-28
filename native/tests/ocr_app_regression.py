@@ -71,11 +71,20 @@ def run(probe_path):
 
         try:
             clipboard.call('clipboard', text='ClipFerry isolated test')
-            old_ids = page.evaluate("async () => (await api.listClips('all', null, '/img', 0, 10)).map(c => c.id)")
+            image_query = "api.listClips('all', null, '/img', 0, 10)"
+            old_ids = {row['id'] for row in page.evaluate(image_query)}
             set_test_image()
-            fixture_id = page.wait_for_function('''async old => (await api.listClips('all', null, '/img', 0, 10))
-                .find(c => c.width === 768 && c.height === 192 && !old.includes(c.id))?.id''',
-                arg=old_ids, timeout=15000).json_value()
+            # Await each IPC response. The WebView may still be saving the bitmap.
+            until = time.monotonic() + 15
+            while time.monotonic() < until:
+                matches = [row['id'] for row in page.evaluate(image_query)
+                           if row['width'] == 768 and row['height'] == 192 and row['id'] not in old_ids]
+                if matches:
+                    fixture_id, = matches
+                    break
+                time.sleep(.1)
+            else:
+                raise AssertionError('The test image was not captured')
             open_editor()
             before = target.call('text')
             page.keyboard.press('Escape')
