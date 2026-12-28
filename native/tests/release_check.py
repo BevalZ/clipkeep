@@ -233,6 +233,65 @@ def select_item(query, menu=None, *, after_cancel):
 def text_rows():
     return rows("SELECT id,content,delete_at FROM clips WHERE content LIKE 'CheckClipFerry172%'")
 
+def keyboard_search(page):
+    """After the search box reports focus, type without first clicking it."""
+    page.set_content('<meta charset="utf-8"><input id="source" value="左右">')
+    page.bring_to_front()
+    page.evaluate('''() => {
+        const field = document.getElementById("source");
+        field.focus();
+        field.setSelectionRange(1, 1);
+        window.pastes = 0;
+        document.addEventListener("paste", () => window.pastes++);
+    }''')
+    page.wait_for_function("document.hasFocus()")
+    browser_hwnd = user32.GetForegroundWindow()
+    assert browser_hwnd and not foreground()
+    seq = user32.GetClipboardSequenceNumber()
+    # Reproduce the previous Ctrl+A / Unicode path as well as ordinary scancodes.
+    # Each method takes the first opening of two clean portable instances.
+    modes = ['scancodes', 'select-unicode']
+    if file_mode == 'on':
+        modes.reverse()
+    for attempt in range(8):
+        mode = modes[attempt % 2]
+        query = '/img' if attempt % 4 < 2 else 'ferry172'
+        assert user32.GetForegroundWindow() == browser_hwnd
+        time.sleep(.3)
+        start = time.monotonic()
+        assert keys.call('hotkey')
+        wait('panel foreground', foreground)
+        wait('focused search', search_box)
+        if mode == 'select-unicode':
+            press(17, 65)
+            events = [(0, ord(char), flag) for char in query for flag in (4, 6)]
+        else:
+            scans = [user32.MapVirtualKeyW(191 if ch == '/' else ord(ch.upper()), 0) for ch in query]
+            assert all(0 < code < 128 for code in scans)
+            events = [(0, code, flag) for code in scans for flag in (8, 10)]
+        delay = round(1000 * (time.monotonic() - start))
+        print('Keyboard search start', channel, file_mode, attempt, mode, query, delay, 'ms')
+        send(events)
+        wait('exact keyboard search ' + query,
+             lambda: (item := find(50004, focused=True)) and value(item) == query)
+        wait('one keyboard match', lambda: find(name='1 条') and find(50007))
+        if query == '/img':
+            wait('keyboard image', image_card)
+        else:
+            wait('keyboard text', lambda: find(50000, '查看全文 / 编辑 (Space)'))
+        press(27)
+        wait('query cleared', lambda: (item := find(50004, focused=True)) and value(item) == '')
+        press(27)
+        wait('same browser foreground', lambda: user32.GetForegroundWindow() == browser_hwnd)
+        page.wait_for_function("document.hasFocus() && document.activeElement.id==='source'")
+        assert page.evaluate('''() => {
+            const s = document.activeElement;
+            return [s.value, s.selectionStart, s.selectionEnd, window.pastes];
+        }''') == ['左右', 1, 1, 0]
+        assert user32.GetClipboardSequenceNumber() == seq
+        print('PASS: keyboard-only search and return', channel, file_mode, attempt, mode, query)
+
+
 def browser_cases(page, rgba, stored, with_file, source):
     import base64,io
     from PIL import Image
@@ -415,6 +474,7 @@ def formats():
                 assert ('Edg/' in page.evaluate('navigator.userAgent'))==(channel=='msedge')
                 print('Edge' if channel=='msedge' else 'Chromium', browser.version)
                 page.set_default_timeout(8000)
+                keyboard_search(page)
                 browser_cases(page,rgba,stored,cfg['pasteImageAsFile'],source)
             finally:
                 browser.close()
