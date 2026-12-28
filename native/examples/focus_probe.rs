@@ -160,6 +160,12 @@ mod windows_probe {
                     Some("escape") => &[27],
                     Some("copy-only") => &[0x10, 13],
                     Some("ctrl-number") => &[0x11, 0x31],
+                    Some("space") => &[0x20],
+                    Some("tab") => &[9],
+                    Some("select") => &[0x11, 0x41],
+                    Some("copy") => &[0x11, 0x43],
+                    Some("x") => &[0x58],
+                    Some("confirm") => &[0x11, 13],
                     _ => return Err("unsupported fixture input".into()),
                 };
                 let inputs: Vec<INPUT> = keys.iter().map(|vk| (*vk, false))
