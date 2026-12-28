@@ -1,10 +1,18 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-28（UTC）。Windows x64 本轮版本为 [v0.18.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.1)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-28（UTC）。Windows x64 [v0.18.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.1) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+
+## v0.18.1 发布核验
+
+- **正式版**　[标签 v0.18.1](https://github.com/BevalZ/clipkeep/tree/v0.18.1) 指向 `4d7ed8e`。[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52283691520) 和 [Release](https://github.com/BevalZ/clipkeep/actions/runs/52284653945) 均通过，Windows 各通过 144 项 Rust 测试。只发布了 Windows x64 安装版、便携版和 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.18.1/SHA256SUMS)。
+- **下载**　上次下载校验文件时 TLS 握手超时。已从公开链接和 GitHub CLI 分别取得全部文件，两份下载逐字节相同，大小和 SHA256 与发布页一致。两份 EXE 均通过严格校验，并与 Release 的 `release-windows-x64` 构建产物逐字节一致。
+- **安装升级**　[Windows 实测](https://github.com/BevalZ/clipkeep/actions/runs/52291073872/job/161714521467) 使用两个公开安装包从 v0.18.0 升级到 v0.18.1。应用自动重启，保留旧记录、能采集新文字，SQLite 完整性检查通过。
+- **文字和 OCR**　[公开便携版实测](https://github.com/BevalZ/clipkeep/actions/runs/52291073872/job/161714521854) 用键盘和鼠标操作预览，覆盖普通文字、重复复制相同文字和 OCR 修改稿。8 次改写均未发送 Ctrl+V，保留新剪贴板内容和原光标，重开面板显示取消提示。8 次对照均粘贴到原光标，另一个输入框保持原样。[验收脚本](https://github.com/BevalZ/clipkeep/blob/41b52a21373272f3708bff12bafae76dc8e836fc/native/tests/release_check.py)
+- **图片、文件和删除**　[公开便携版补测](https://github.com/BevalZ/clipkeep/actions/runs/52292344092/job/161718714831) 中 4 次改写均取消、4 次对照各发出一次 Ctrl+V。分别开关图片文件选项，PNG 与 DIBV5 的 29,041 个像素和透明度都与原图一致。图片文件保留中文及表情文件名，TXT 与原文的 UTF-8 字节相同。「粘贴并删除」取消后保留原记录，重试成功后才删除。[验收脚本](https://github.com/BevalZ/clipkeep/blob/f60db5ee0199f17122d68a341ebbed5cf726a8b6/native/tests/release_check.py)
 
 ## v0.18.1 · Windows 粘贴前核对剪贴板
 
-- **上次中断点**　v0.18.0 的三个推荐项已经发布。后续独立 QA 分支的[首次测试](https://github.com/BevalZ/clipkeep/actions/runs/52278187064)在准备图片时中断。用[公开便携版复测](https://github.com/BevalZ/clipkeep/actions/runs/52281285495)确认等待松开 Ctrl 期间发生另一次复制时，原输入框收到的是后来复制的内容。普通文字和 OCR 修改稿均可复现。
+- **旧版问题**　用 [v0.18.0 公开便携版](https://github.com/BevalZ/clipkeep/actions/runs/52281285495)确认等待松开 Ctrl 期间发生另一次复制时，原输入框收到的是后来复制的内容。普通文字和 OCR 修改稿均可复现。
 - **实现**　[Windows 写入](native/src/clipboard/paste.rs)在一次打开剪贴板期间提供所有格式，图片使用同一份数据生成 PNG、DIBV5 和可选的文件。实测[关闭剪贴板时系统可能增加序号](https://github.com/BevalZ/clipkeep/actions/runs/52281429662)。关闭后核对所属窗口与序号，[返回原输入框](native/src/lib.rs)后在发送 Ctrl+V 前再次核对。发生变化时取消按键和后续删除，保留外部复制。这个检查不控制其他应用收到按键后的读取时机。
 - **复测**　[Windows 实测](https://github.com/BevalZ/clipkeep/actions/runs/52282978601)验证 10 次剪贴板改写均取消、7 次对照及重试均发送。另通过 44 次原生输入框和 60 次浏览器粘贴。[原生回归说明](native/tests/README.md)和[测试脚本](native/tests/paste_guard_regression.py)覆盖输入框、实际按键、模板光标、OCR、文件内容和重试。面板隐藏后收到的错误在下次打开时提示。未保存的 OCR 修改仍按原规则随面板隐藏而丢弃。
 - **范围**　只改 Windows 桌面端。无新增依赖、数据库迁移、备份或局域网协议变更。Android 沿用 v0.15.0。
@@ -19,7 +27,8 @@
 
 - [OCR](native/src/ocr.rs) 复核原图片、保存版本、输入边界和容量。[数据库](native/src/db.rs) 保持 schema 6，按图片 ID 关联 `image_ocr`。文字计入图片容量，撤销删除可恢复，永久清理随图删除。清理确认也复核保存的文字。
 - [备份](native/src/backup.rs) 使用可选的 `meta.ocrText`，旧备份仍可导入。导入前显示包含图片文字的记录数。同图合并优先保留本机已有文字。明文备份仍可能包含已从本机移除的内容。
-- 本地 93 项可移植核心测试、131 项 Linux 桌面测试、Rust 格式和严格 Clippy（含 Windows GNU 目标）、前端构建、五组浏览器回归均通过。用 v0.17.0 与 v0.18.0 的实际存储代码交替打开临时数据库，旧版删除图片后新版重新打开，容量与引用一致，SQLite 完整性检查通过。
+- v0.18.1 本地 94 项可移植核心测试、132 项 Linux 桌面测试、Rust 格式和严格 Clippy（含 Windows GNU 目标）、前端构建、五组浏览器回归均通过。用标签源码和 Windows 换行符重建前端，10 个 JS 和 CSS 文件都与公开 EXE 内的资源逐字节一致。
+- 用 v0.17.0 与 v0.18.0 的实际存储代码交替打开临时数据库，旧版删除图片后新版重新打开，容量与引用一致，SQLite 完整性检查通过。
 - [基准](PERFORMANCE.md) 覆盖 10 万条历史中的空筛选、100 张和 1 万张含文字图片。浏览器用例在 [ocr_smoke.py](ui/tests/ocr_smoke.py)，真实 Windows OCR 与输入框回归步骤见 [原生测试说明](native/tests/README.md)。
 
 ## v0.18.0 发布核验
@@ -32,15 +41,23 @@
 
 ## 续接
 
-已完成此前的推荐项和后续剪贴板改写回归。复核时按标签对应的提交查看工作流，不要重复发布或移动已有标签。
+三个推荐项、剪贴板改写修复和 v0.18.1 发布验收均已完成。主分支后续的交接文档提交不改变交付版本。复核时按标签对应的提交查看工作流，不要重复发布或移动已有标签。独立 QA 分支的工作流仅用于临时 Windows 桌面验收，保留在分支上。
 
 ```sh
 git status --short --branch
 git ls-remote origin refs/heads/main refs/tags/v0.18.1
 gh run list --branch main --commit "$(git rev-parse 'v0.18.1^{commit}')"
 gh release view v0.18.1 --json url,tagName,isDraft,isPrerelease,assets
-verify_dir=$(mktemp -d)
-gh release download v0.18.1 --dir "$verify_dir" && (cd "$verify_dir" && sha256sum --strict -c SHA256SUMS)
+verify_dir=$(mktemp -d) && (
+  set -e
+  gh release download v0.18.1 --dir "$verify_dir"
+  (cd "$verify_dir" && sha256sum --strict -c SHA256SUMS)
+  gh run download 52284653945 --name release-windows-x64 --dir "$verify_dir/build"
+  for kind in setup portable; do
+    file="clipkeep-0.18.1-windows-x64-$kind.exe"
+    cmp "$verify_dir/$file" "$verify_dir/build/$file"
+  done
+)
 ```
 
-本轮只有 Windows x64 安装版、便携版和 `SHA256SUMS`。若工作流中断，先检查失败日志与标签状态。版本检查用 `python3 scripts/release.py version --windows-only`，会同时核对 Rust 和前端锁文件。仅当对应提交尚未发版、无进行中的发布且检查已通过时，用 `publish=true`、`include_android=false` 跑 Release。Android 安装包仍从 v0.15.0 下载。
+下载中断可在新的临时目录重试。Actions 构建产物有保留期限，过期后仍可用公开下载和 `SHA256SUMS` 复核。下一次仅发布 Windows 时，用 `python3 scripts/release.py version --windows-only` 核对版本及锁文件。仅当新版本尚未发布、无进行中的发布且检查已通过时，用 `publish=true`、`include_android=false` 跑 Release。
