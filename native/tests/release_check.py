@@ -1,5 +1,6 @@
 """Test the v0.18.0 portable download with Windows UI Automation in a clean CI desktop."""
 import os
+import hashlib
 from pathlib import Path
 from contextlib import closing, contextmanager
 import ctypes as c
@@ -28,6 +29,9 @@ user32.GetClipboardSequenceNumber.restype = c.c_uint
 saved = '车票 Ferryticket128'
 updated = '收据 Receipt302'
 dims = '768×192'
+mode = os.environ.get('TEST_INPUT','keyboard')
+assert mode in ('keyboard','mouse')
+print('Preview navigation mode:',mode)
 
 class Keyboard(c.Structure):
     _fields_ = [('vk', c.c_ushort), ('scan', c.c_ushort), ('flags', c.c_uint),
@@ -122,6 +126,19 @@ def fill(content):
     send([(0,ord(char),flag) for char in content for flag in (4,6)])
     print('Checking input', content)
     wait('entered '+content,lambda: (item:=find(50004,focused=True)) and value(item)==content)
+
+def activate(name):
+    wait('available button '+name, lambda: (item:=find(50000,name)) and item.CurrentIsEnabled)
+    if mode=='mouse':
+        click(name)
+        return
+    for _ in range(12):
+        if find(50000,name,True):
+            print('Keyboard activate',name)
+            press(13)
+            return
+        press(9)
+    raise AssertionError('Tab did not reach '+name)
 
 def click(name):
     def enabled():
@@ -248,17 +265,27 @@ def run():
     with launch():
         set_test_image()
         orig, = wait('image persisted', image)
+        png, = (db.parent / 'images').rglob(orig[2])
+        png_digest = hashlib.sha256(png.read_bytes()).digest()
         seq = user32.GetClipboardSequenceNumber()
         before = show()
         print('Opening image via Space')
         press(32)
-        click('识别文字')
+        activate('识别文字')
         wait('OCR editor visible', lambda:find(50004,'OCR 识别结果'),25)
         wait('English OCR captured amount',lambda: (el:=editor()) and '128' in value(el),25)
         fill(saved)
+        press(27)
+        wait('comparison view',lambda: find(50000,'继续编辑'))
+        press(17,13)
+        time.sleep(.5)
+        assert target.call('text')==before and user32.GetClipboardSequenceNumber()==seq
+        activate('继续编辑')
+        wait('recovered original draft',lambda: (el:=editor()) and value(el)==saved)
+        print('PASS: Ctrl+Enter while comparing cannot paste the image, edits resumed')
         unchanged(orig,'')
         print('PASS: Windows OCR, corrections stay out of storage until opt-in')
-        click('加入搜索')
+        activate('加入搜索')
         wait('saved', lambda: body()==[(orig[0],saved)])
         unchanged(orig,saved)
         wait('editor refocused', editor)
@@ -271,14 +298,16 @@ def run():
         before = show()
         seq = user32.GetClipboardSequenceNumber()
         unchanged(orig,saved)
+        search('车票')
+        search('/ocr 车票')
         search('Ferryticket128')
         search('/ocr missing0777',False)
         search('/ocr Ferryticket128')
         press(17,32)
-        click('查看文字')
+        activate('查看文字')
         wait('reopened saved text',lambda: (el:=editor()) and value(el)==saved)
         fill(updated)
-        click('更新文字')
+        activate('更新文字')
         wait('editor refocused after update', editor)
         wait('updated', lambda: body()==[(orig[0],updated)])
         unchanged(orig,updated)
@@ -288,9 +317,9 @@ def run():
         search('Ferryticket128',False)
         search('/ocr Receipt302')
         press(17,32)
-        click('查看文字')
+        activate('查看文字')
         wait('reopened updated text',lambda: (el:=editor()) and value(el)==updated)
-        click('移出搜索')
+        activate('移出搜索')
         wait('removed',lambda: not body())
         unchanged(orig,'')
         assert user32.GetClipboardSequenceNumber()==seq and target.call('text')==before
@@ -299,7 +328,7 @@ def run():
         results=[]
         ok=attempt('keyboard',0,updated,before)
         results.append(('after remove','keyboard',ok))
-        if not ok:
+        if not ok and mode=='mouse':
             ok=attempt('mouse',0,updated,before)
             results.append(('after remove','mouse',ok))
         time.sleep(.75)
@@ -325,23 +354,26 @@ def run():
         wait('target restored after dismissal',lambda: target.call('status')['foreground'])
         target.call('focus',index=0)
         time.sleep(.55)
-        for index,mode in [(0,'keyboard'),(1,'mouse'),(1,'keyboard'),(0,'mouse')]:
+        for index,method in [(0,'keyboard'),(1,'keyboard'),(1,'mouse'),(0,'mouse')]:
+            print('New OCR, navigate via',mode,'transfer via',method)
             before=show(index)
             fill('/img')
             wait_card()
             press(17,32)
-            click('识别文字')
+            activate('识别文字')
             wait('editor',editor,25)
-            text='Paste check '+str(index)+' '+mode
+            text='Paste check '+str(index)+' '+method
             fill(text)
             time.sleep(.5)
-            ok=attempt(mode,index,text,before)
-            results.append(('fresh preview',mode,ok))
+            ok=attempt(method,index,text,before)
+            results.append(('fresh preview',method,ok))
             if not ok:
                 close_editor()
                 target.call('focus',index=index)
             time.sleep(.6)
             unchanged(orig,'')
+        assert hashlib.sha256(png.read_bytes()).digest()==png_digest
+        print('PASS: the original PNG bytes are unchanged')
         print('RESULTS',results)
         assert all(ok for _,_,ok in results)
 

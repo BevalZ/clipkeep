@@ -32,16 +32,19 @@ jobs:
           cargo build --manifest-path native/Cargo.toml --locked --example focus_probe
       - name: Verify the portable download using Windows OCR, native controls and an application restart
         run: |
-          $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/portable"
-          $exe = "$dir/clipkeep-0.18.0-windows-x64-portable.exe"
-          Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.0/clipkeep-0.18.0-windows-x64-portable.exe' -OutFile $exe
-          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne '2ea72e9f1628f1bf3d5e6aa2ee737317d7c082ab93be017f480426b76fdbb6d0') { throw 'Release digest mismatch' }
-          New-Item -ItemType File "$dir/portable.flag"
-          New-Item -ItemType Directory "$dir/data"
-          '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
-          'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
-          python -u native/tests/release_check.py $exe native/target/debug/examples/focus_probe.exe
-          if ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
+          foreach ($method in @('keyboard','mouse')) {
+            $env:TEST_INPUT = $method
+            $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/portable-$method"
+            $exe = "$dir/clipkeep-0.18.0-windows-x64-portable.exe"
+            Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.0/clipkeep-0.18.0-windows-x64-portable.exe' -OutFile $exe
+            if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne '2ea72e9f1628f1bf3d5e6aa2ee737317d7c082ab93be017f480426b76fdbb6d0') { throw 'Release digest mismatch' }
+            New-Item -ItemType File "$dir/portable.flag"
+            New-Item -ItemType Directory "$dir/data"
+            '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
+            'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
+            python -u native/tests/release_check.py $exe native/target/debug/examples/focus_probe.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
+          }
   upgrade:
     runs-on: windows-latest
     timeout-minutes: 6
