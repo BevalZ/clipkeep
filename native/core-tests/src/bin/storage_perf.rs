@@ -1,6 +1,7 @@
 //! Release-mode storage benchmark. Uses the production implementation and a disposable database.
 use clipkeep_core_tests::db::{self, NewClip, RawClip, Scope};
-use std::{hint::black_box, time::Instant};
+use rusqlite::{Connection, OpenFlags};
+use std::{hint::black_box, path::Path, time::Instant};
 
 fn measure(name: &str, repeats: usize, mut run: impl FnMut()) {
     run(); // Warm statement/page caches; report steady-state operation latency.
@@ -10,6 +11,11 @@ fn measure(name: &str, repeats: usize, mut run: impl FnMut()) {
         run();
         samples.push(start.elapsed().as_secs_f64() * 1000.0);
     }
+    report(name, samples);
+}
+
+fn report(name: &str, mut samples: Vec<f64>) {
+    let repeats = samples.len();
     samples.sort_by(f64::total_cmp);
     println!(
         "{name}: p50={:.3} ms p95={:.3} ms",
@@ -73,7 +79,11 @@ fn main() {
         }
         tx.commit().unwrap();
     }
-    println!("rows={count}, seed={:.3} s", start.elapsed().as_secs_f64());
+    println!(
+        "rows={count}, seed=0..{count}, sqlite={}, load={:.3} s",
+        rusqlite::version(),
+        start.elapsed().as_secs_f64()
+    );
     let deep = db::list_page(&conn, Scope::All, "", count.saturating_sub(3), 1).unwrap()[0].id;
     measure("locate_near_end", 21, || {
         let page = db::locate_clip(&conn, deep, 161).unwrap().unwrap();
@@ -142,7 +152,7 @@ fn main() {
         measure_overlap(&path, &conn);
     }
     if std::env::args().nth(3).as_deref() == Some("--ocr") {
-        measure_ocr(&conn);
+        measure_ocr(&path, &conn);
     }
     drop(conn);
     measure("open_existing", 3, || {
@@ -150,15 +160,61 @@ fn main() {
     });
 }
 
-// Start with no saved text, then add sparse and dense image annotations.
-fn measure_ocr(conn: &rusqlite::Connection) {
-    measure("ocr_empty", 21, || {
-        assert!(
-            db::list_page(conn, Scope::All, "/ocr", 0, 81)
-                .unwrap()
-                .is_empty()
+// Fresh SQLite connection and page cache. File opening and PRAGMAs are
+// outside the timer. This does not evict the operating system's file cache.
+fn cold_reader(path: &Path) -> Connection {
+    let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    reader.execute_batch(
+        "PRAGMA query_only=ON; PRAGMA cache_size=-2048; PRAGMA mmap_size=0; PRAGMA temp_store=FILE;",
+    ).unwrap();
+    reader
+}
+
+const SAMPLES: usize = 21;
+
+fn measure_reads<T>(
+    name: &str,
+    path: &Path,
+    warm: &Connection,
+    read: impl Fn(&Connection) -> T,
+    check: impl Fn(T),
+) {
+    for cache in ["cold", "hot"] {
+        let mut samples = Vec::with_capacity(SAMPLES);
+        if cache == "hot" {
+            check(read(warm));
+        }
+        for _ in 0..SAMPLES {
+            let cold = (cache == "cold").then(|| cold_reader(path));
+            let reader = cold.as_ref().unwrap_or(warm);
+            let start = Instant::now();
+            let result = read(reader);
+            samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            check(result);
+        }
+        report(&format!("{name}_{cache}"), samples);
+    }
+}
+
+fn measure_ocr(path: &Path, conn: &Connection) {
+    let page = |name: &str, query: &str, offset: usize, expected: &[i64]| {
+        measure_reads(
+            name,
+            path,
+            conn,
+            |reader| db::list_page(reader, Scope::All, query, offset, 81).unwrap(),
+            |rows| {
+                assert!(rows.iter().all(|c| c.has_ocr && c.preview.is_empty()));
+                assert!(
+                    rows.iter()
+                        .map(|c| c.id)
+                        .eq(expected.iter().copied().skip(offset).take(81)),
+                    "{query} offset={offset}"
+                );
+            },
         );
-    });
+    };
+    page("ocr_empty", "/ocr", 0, &[]);
     for (stride, density) in [(1000, "sparse"), (10, "dense")] {
         conn.execute(
             "INSERT OR IGNORE INTO image_ocr(clip_id,body)
@@ -166,16 +222,35 @@ fn measure_ocr(conn: &rusqlite::Connection) {
             [stride],
         )
         .unwrap();
-        let count = conn
-            .query_row("SELECT count(*) FROM image_ocr", [], |r| r.get::<_, i64>(0))
-            .unwrap() as usize;
+        // Image timestamps increase with id in this fixture. The integration
+        // tests separately cover ties, shuffled dates, pins and pending deletes.
+        let ids = conn
+            .prepare("SELECT clip_id FROM image_ocr ORDER BY clip_id DESC")
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        let count = ids.len();
         println!("ocr_{density}_count={count}");
-        let offset = count.saturating_sub(3);
-        measure(&format!("ocr_{density}_near_end"), 21, || {
-            let rows = db::list_page(conn, Scope::All, "/ocr 票据", offset, 81).unwrap();
-            assert_eq!(rows.len(), count - offset);
-            assert!(rows.iter().all(|c| c.has_ocr && c.preview.is_empty()));
-        });
+        for (position, offset) in [
+            ("first", 0),
+            ("middle", count / 2),
+            ("near_end", count.saturating_sub(3)),
+        ] {
+            page(
+                &format!("ocr_{density}_{position}"),
+                "/ocr 票据",
+                offset,
+                &ids,
+            );
+        }
+        page(&format!("ocr_{density}_none"), "/ocr 无此词", 0, &[]);
+        let few: Vec<_> = ids
+            .into_iter()
+            .filter(|id| id.to_string().contains("9001"))
+            .collect();
+        page(&format!("ocr_{density}_few"), "/ocr 9001", 0, &few);
     }
 }
 

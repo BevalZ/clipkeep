@@ -804,12 +804,91 @@ fn search_terms(mut input: &str) -> Vec<SearchTerm<'_>> {
     terms
 }
 
+const OCR_MIN_HITS: usize = 512;
+
+// Avoid compiling the larger statement for small libraries and rare terms.
+// This bounded probe is a cost hint only: a miss runs the original query
+// over *all* OCR rows. A deep offset already suggests many hits.
+fn use_ocr_index(
+    conn: &Connection,
+    predicate: &str,
+    args: &[rusqlite::types::Value],
+    offset: usize,
+) -> rusqlite::Result<bool> {
+    if offset >= OCR_MIN_HITS {
+        return Ok(true);
+    }
+    let sql = format!(
+        "SELECT CASE WHEN EXISTS(SELECT 1 FROM image_ocr LIMIT 1 OFFSET {OCR_MIN_HITS}-1)
+         THEN EXISTS(SELECT 1 FROM (SELECT body FROM image_ocr LIMIT 32){predicate})
+         ELSE 0 END"
+    );
+    conn.prepare_cached(&sql)?
+        .query_row(rusqlite::params_from_iter(args), |r| r.get(0))
+}
+
+// Only a plain /ocr page in default order can use these covering indexes.
+// Use rowid probes for few hits. A large ID span (e.g. gaps after deletions)
+// can conservatively select the same fallback. This estimate never filters IDs.
+fn ocr_page_candidates(predicate: &str) -> String {
+    // For at least one hit per 16 IDs, scanning the order index can beat
+    // reading every matched row. The CTEs retain only integer IDs.
+    // LIMIT 0 skips both inactive branches. Only the reverse walk needs an
+    // exact count of live image hits, including the final partial page.
+    // The outer ORDER restores the page order after reversing all four keys.
+    format!(
+        "(WITH hits AS MATERIALIZED (SELECT clip_id FROM image_ocr{predicate}),
+            plan AS MATERIALIZED (
+                SELECT ? AS take, ? AS skip, count(*) AS n,
+                    count(*) >= {OCR_MIN_HITS} AND count(*) * 16 >=
+                        (SELECT max(id) FROM clips) - (SELECT min(id) FROM clips) + 1 AS dense
+                FROM hits
+            ),
+            visible AS MATERIALIZED (
+                SELECT clip_id FROM hits
+                WHERE clip_id IN (SELECT id FROM clips INDEXED BY idx_clips_image_file WHERE kind='image')
+                  AND clip_id NOT IN (SELECT id FROM clips INDEXED BY idx_delete_at WHERE delete_at IS NOT NULL)
+            )
+            SELECT id AS match_id FROM (
+                SELECT id FROM clips NOT INDEXED
+                WHERE delete_at IS NULL AND kind='image' AND id IN (SELECT clip_id FROM hits)
+                {ORDER} LIMIT (SELECT CASE WHEN dense THEN 0 ELSE take END FROM plan)
+                OFFSET (SELECT skip FROM plan)
+            )
+            UNION ALL
+            SELECT id FROM (
+                SELECT id FROM clips INDEXED BY idx_clips_order
+                WHERE delete_at IS NULL AND id IN (SELECT clip_id FROM hits)
+                  AND id IN (SELECT id FROM clips INDEXED BY idx_clips_image_file WHERE kind='image')
+                {ORDER} LIMIT (SELECT CASE WHEN dense AND skip<=n/2 THEN take ELSE 0 END FROM plan)
+                OFFSET (SELECT skip FROM plan)
+            )
+            UNION ALL
+            SELECT id FROM (
+                SELECT id FROM clips INDEXED BY idx_clips_order
+                WHERE delete_at IS NULL AND id IN (SELECT clip_id FROM visible)
+                ORDER BY pinned ASC, pinned_at ASC, updated_at ASC, id DESC
+                LIMIT (SELECT CASE WHEN dense AND skip>n/2 THEN
+                    min(take,max(0,(SELECT count(*) FROM visible)-skip)) ELSE 0 END FROM plan)
+                OFFSET (SELECT max(0,(SELECT count(*) FROM visible)-skip-take) FROM plan)
+            )
+        ) CROSS JOIN clips ON clips.id=match_id {ORDER}"
+    )
+}
+
+struct QueryFilters {
+    predicates: Vec<String>,
+    args: Vec<rusqlite::types::Value>,
+    order_index: &'static str,
+    ocr_predicate: Option<String>,
+}
+
 fn build_query_filters(
     conn: &Connection,
     scope: Scope,
     parsed: &crate::search::ParsedQuery<'_>,
     reference_ms: i64,
-) -> rusqlite::Result<(Vec<String>, Vec<rusqlite::types::Value>, &'static str)> {
+) -> rusqlite::Result<QueryFilters> {
     if parsed.keyword.contains('\0') {
         return Err(rusqlite::Error::InvalidQuery);
     }
@@ -878,15 +957,17 @@ fn build_query_filters(
         }
     }
     for term in search_terms(parsed.keyword) {
-        let comparison = if term.exact {
-            "= ? COLLATE NOCASE"
+        let (comparison, value) = if term.exact {
+            ("= ? COLLATE NOCASE", term.text.to_owned())
+        } else if parsed.ocr_only {
+            // The leading wildcard is fixed. Let SQLite reuse the cached
+            // statement instead of checking for prefix optimization per bind.
+            ("LIKE '%' || ? || '%' ESCAPE '\\'", escape_like(term.text))
         } else {
-            "LIKE ? ESCAPE '\\'"
-        };
-        let value = if term.exact {
-            term.text.to_owned()
-        } else {
-            format!("%{}%", escape_like(term.text))
+            (
+                "LIKE ? ESCAPE '\\'",
+                format!("%{}%", escape_like(term.text)),
+            )
         };
         let negate = if term.exclude { "NOT " } else { "" };
         if parsed.ocr_only {
@@ -904,6 +985,7 @@ fn build_query_filters(
         }
         args.push(value.into());
     }
+    let mut ocr_predicate = None;
     if parsed.ocr_only {
         // Evaluate the terms together in the sparse OCR table. Only matching
         // IDs need to visit the main history, even on a deep page.
@@ -913,13 +995,19 @@ fn build_query_filters(
             format!(" WHERE {}", ocr_filters.join(" AND "))
         };
         filters.push(format!("id IN (SELECT clip_id FROM image_ocr{predicate})"));
+        ocr_predicate = Some(predicate);
     }
     for &content_filter in &parsed.content_filters {
         if let Some(prefilter) = content_filter.sql_prefilter() {
             filters.push(prefilter.into());
         }
     }
-    Ok((filters, args, order_index))
+    Ok(QueryFilters {
+        predicates: filters,
+        args,
+        order_index,
+        ocr_predicate,
+    })
 }
 
 pub(crate) fn list_at_page(
@@ -939,12 +1027,29 @@ pub(crate) fn list_at_page(
         return Ok(Vec::new());
     }
 
-    let (mut filters, mut args, order_index) =
-        build_query_filters(conn, scope, &parsed, reference_ms)?;
+    let QueryFilters {
+        predicates: mut filters,
+        mut args,
+        order_index,
+        ocr_predicate,
+    } = build_query_filters(conn, scope, &parsed, reference_ms)?;
     if parsed.clean {
         filters.push(format!("NOT {KEEP_FOREVER}"));
     }
 
+    // Opt in only when the two partial indexes cover every filter.
+    // New filters, cleanup, custom orderings and scopes keep the general query.
+    use crate::search::{KindFilter, ParsedQuery};
+    let plain_ocr = ocr_predicate.filter(|_| {
+        matches!(scope, Scope::All)
+            && parsed
+                == ParsedQuery {
+                    kind: Some(KindFilter::Image),
+                    ocr_only: true,
+                    keyword: parsed.keyword,
+                    ..Default::default()
+                }
+    });
     let where_clause = if filters.is_empty() {
         String::new()
     } else {
@@ -966,7 +1071,11 @@ pub(crate) fn list_at_page(
     // Never send saved OCR bodies in the list or fetch them for text clips.
     let has_ocr = "CASE WHEN kind='image' THEN EXISTS(SELECT 1 FROM image_ocr WHERE clip_id=clips.id) ELSE 0 END";
     if parsed.content_filters.is_empty() {
-        let candidates = if parsed.ocr_only {
+        let candidates = if let Some(predicate) = &plain_ocr
+            && use_ocr_index(conn, predicate, &args, offset)?
+        {
+            ocr_page_candidates(predicate)
+        } else if parsed.ocr_only {
             // Look up matching rowids directly. Sort only IDs and order keys,
             // then load preview fields for the requested page.
             format!("(SELECT id AS match_id FROM clips NOT INDEXED {where_clause} {order} LIMIT ? OFFSET ?)
@@ -982,7 +1091,7 @@ pub(crate) fn list_at_page(
         );
         args.push((page_limit as i64).into());
         args.push((offset as i64).into());
-        if !parsed.has_filter() {
+        if !parsed.has_filter() || plain_ocr.is_some() {
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt.query_map(rusqlite::params_from_iter(args), map_clip_row)?;
             return rows.collect();
@@ -1094,7 +1203,11 @@ fn review_clean(
     revision
         .update(&(query.len() as u64).to_le_bytes())
         .update(query.as_bytes());
-    let (filters, args, _) = build_query_filters(conn, scope, &parsed, reference_ms)?;
+    let QueryFilters {
+        predicates: filters,
+        args,
+        ..
+    } = build_query_filters(conn, scope, &parsed, reference_ms)?;
     let where_clause = filters.join(" AND ");
     let check_content = !parsed.content_filters.is_empty();
     // A plain SQL filter needs only the metadata, never a copy of a long text.
@@ -1182,7 +1295,11 @@ pub fn clean_matching(
         }
         let parsed = crate::search::parse_query(query);
         if parsed.content_filters.is_empty() {
-            let (mut filters, args, _) = build_query_filters(conn, scope, &parsed, now)?;
+            let QueryFilters {
+                predicates: mut filters,
+                args,
+                ..
+            } = build_query_filters(conn, scope, &parsed, now)?;
             filters.push(format!("NOT {KEEP_FOREVER}"));
             conn.execute(
                 &format!("DELETE FROM clips WHERE {}", filters.join(" AND ")),
