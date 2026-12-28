@@ -44,6 +44,7 @@ jobs:
           python ui/tests/upstream_smoke.py
           python ui/tests/clipboard_actions_smoke.py
           python ui/tests/history_location_smoke.py
+          python ui/tests/search_tools_smoke.py
           python ui/tests/ocr_smoke.py
 
   windows:

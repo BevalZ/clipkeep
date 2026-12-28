@@ -1778,6 +1778,21 @@ function cycleTab(dir: number) {
   else selectScope("group", next as number);
 }
 
+function pasteNumbered(index: number) {
+  if (!historyOffset.value) return paste(clips.value[index]);
+  // The first nine rows may already have left the sliding window. Keep
+  // the original filters and guard the entire lookup against repeated keys.
+  const seq = loadSeq;
+  const menu = menuGeneration;
+  return runTransfer(async (generation) => {
+    const [clip] = await api.listClips(scope.value, activeGroup.value, query.value, index, 1);
+    if (generation !== transferGeneration || seq !== loadSeq || menu !== menuGeneration ||
+        !windowShown.value || page.value !== "list" || picked.value.length || previewClip.value ||
+        deleteDialog.open || details.value || preserveExplorerRename.value) return;
+    if (clip) await api.pasteClip(clip.id);
+  });
+}
+
 function onKey(e: KeyboardEvent) {
   if (!windowShown.value) {
     // WebView2 can focus the page just before the prepared input. Redirect
@@ -1926,6 +1941,13 @@ function onKey(e: KeyboardEvent) {
     }
     return;
   }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f" &&
+      !picked.value.length && !preserveExplorerRename.value) {
+    e.preventDefault();
+    searchEl.value?.focus({ preventScroll: true });
+    searchEl.value?.select();
+    return;
+  }
   if (tagsOpen.value) {
     if (e.key === "ArrowDown") {
       paletteIndex.value = (paletteIndex.value + 1) % tagSuggestions.value.length;
@@ -2045,16 +2067,8 @@ function onKey(e: KeyboardEvent) {
     (ctrl || !query.value || document.activeElement !== searchEl.value)
   ) {
     void openPreview(current);
-  } else if (ctrl && /^[1-9]$/.test(e.key)) {
-    if (resultsPending.value || !clips.value.length) return;
-    const index = Number(e.key) - 1;
-    if (!historyOffset.value) paste(clips.value[index]);
-    else {
-      const seq = loadSeq;
-      void api.listClips("all", null, "", index, 1).then(([clip]) => {
-        if (clip && seq === loadSeq) paste(clip);
-      }).catch(reportFocusError);
-    }
+  } else if (ctrl && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
+    if (!e.repeat && !resultsPending.value && clips.value.length) pasteNumbered(Number(e.key) - 1);
   } else handled = false;
   if (handled) e.preventDefault();
 }

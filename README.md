@@ -217,7 +217,8 @@ Android 用户继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases
 | --- | --- |
 | `↑` / `↓`、`PageUp` / `PageDown` | 选择记录或翻页 |
 | `Enter` / `Shift+Enter` | 粘贴到原输入位置 / 仅复制 |
-| `Ctrl+1` ～ `Ctrl+9` | 按卡片上的数字粘贴第 1～9 条 |
+| `Ctrl+F` | 回到搜索框并全选当前搜索内容 |
+| `Ctrl+1` ～ `Ctrl+9` | 按当前搜索、收藏或分组范围粘贴第 1～9 条，翻页后仍从第一条算起 |
 | `Space` / `Ctrl+Space` | 预览全文或图片，在搜索框输入关键词时用 `Ctrl+Space` |
 | OCR 编辑时按 `Enter` / `Ctrl+Enter` | 插入换行 / 确认粘贴修改稿 |
 | OCR 编辑时按 `Esc` | 返回原图，当前预览内可继续编辑 |
