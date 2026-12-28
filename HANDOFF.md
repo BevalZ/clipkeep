@@ -5,10 +5,12 @@
 ## v0.18.1 发布核验
 
 - **正式版**　[标签 v0.18.1](https://github.com/BevalZ/clipkeep/tree/v0.18.1) 指向 `4d7ed8e`。[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52283691520) 和 [Release](https://github.com/BevalZ/clipkeep/actions/runs/52284653945) 均通过，Windows 各通过 144 项 Rust 测试。只发布了 Windows x64 安装版、便携版和 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.18.1/SHA256SUMS)。
-- **下载**　上次下载校验文件时 TLS 握手超时。已从公开链接和 GitHub CLI 分别取得全部文件，两份下载逐字节相同，大小和 SHA256 与发布页一致。两份 EXE 均通过严格校验，并与 Release 的 `release-windows-x64` 构建产物逐字节一致。
+- **下载**　已从公开链接和 GitHub CLI 分别重新下载全部文件。两份下载逐字节相同，大小和 SHA256 与发布页一致。两份 EXE 均通过严格校验，并与 Release 的 `release-windows-x64` 构建产物逐字节一致。
 - **安装升级**　[Windows 实测](https://github.com/BevalZ/clipkeep/actions/runs/52291073872/job/161714521467) 使用两个公开安装包从 v0.18.0 升级到 v0.18.1。应用自动重启，保留旧记录、能采集新文字，SQLite 完整性检查通过。
 - **文字和 OCR**　[公开便携版实测](https://github.com/BevalZ/clipkeep/actions/runs/52291073872/job/161714521854) 用键盘和鼠标操作预览，覆盖普通文字、重复复制相同文字和 OCR 修改稿。8 次改写均未发送 Ctrl+V，保留新剪贴板内容和原光标，重开面板显示取消提示。8 次对照均粘贴到原光标，另一个输入框保持原样。[验收脚本](https://github.com/BevalZ/clipkeep/blob/41b52a21373272f3708bff12bafae76dc8e836fc/native/tests/release_check.py)
 - **图片、文件和删除**　[公开便携版补测](https://github.com/BevalZ/clipkeep/actions/runs/52292344092/job/161718714831) 中 4 次改写均取消、4 次对照各发出一次 Ctrl+V。分别开关图片文件选项，PNG 与 DIBV5 的 29,041 个像素和透明度都与原图一致。图片文件保留中文及表情文件名，TXT 与原文的 UTF-8 字节相同。「粘贴并删除」取消后保留原记录，重试成功后才删除。[验收脚本](https://github.com/BevalZ/clipkeep/blob/f60db5ee0199f17122d68a341ebbed5cf726a8b6/native/tests/release_check.py)
+- **Chromium 和 Edge**　[双浏览器复测](https://github.com/BevalZ/clipkeep/actions/runs/52298519163/job/161739274145)覆盖普通文字、重复复制相同文字、两种图片选项、TXT 和「粘贴并删除」。每款浏览器各有 6 次改写和 6 次重试。改写后均保留外部复制，网页未收到 Ctrl+V 或粘贴事件，重开面板均有取消提示。每次重试各收到一次 Ctrl+V 和一次粘贴事件。多行输入框只替换选区，离线网页读到的 PNG、TXT 与原文件字节一致。[双浏览器脚本](https://github.com/BevalZ/clipkeep/blob/5edb9ca51e8239fae81226fa4f0a1e07021023d0/native/tests/release_check.py) · [此前的 Chromium 单独验收](https://github.com/BevalZ/clipkeep/actions/runs/52296844118/job/161733673464)及[对应脚本](https://github.com/BevalZ/clipkeep/blob/dcc3498cbd4174e6580c92af7c4bb3a11b8a5d2c/native/tests/release_check.py)
+- **纯键盘搜索**　早期验收曾有一次唤起后未能输入 `/img`。[独立补测](https://github.com/BevalZ/clipkeep/actions/runs/52301521436/job/161749337793)从 Chromium 和 Edge 各唤起面板 16 次。搜索框报告聚焦后直接输入图片指令或文字，32 次都找到预期记录。按两次 Esc 返回，原输入框、光标和剪贴板均未变化。随后再次通过 12 次改写取消和 12 次粘贴重试。未复现此前的输入失败，未测试焦点就绪前的输入。[验收脚本](https://github.com/BevalZ/clipkeep/blob/24ca4db282e14d2c351357c6f1b4108decfc52ab/native/tests/release_check.py)
 
 ## v0.18.1 · Windows 粘贴前核对剪贴板
 
@@ -46,6 +48,8 @@
 ```sh
 git status --short --branch
 git ls-remote origin refs/heads/main refs/tags/v0.18.1
+gh run list --branch qa/paste-guard-z4taqtdl --limit 3
+gh run view 52301521436 --json headSha,conclusion,jobs,url
 gh run list --branch main --commit "$(git rev-parse 'v0.18.1^{commit}')"
 gh release view v0.18.1 --json url,tagName,isDraft,isPrerelease,assets
 verify_dir=$(mktemp -d) && (
