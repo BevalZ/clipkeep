@@ -535,11 +535,13 @@ public final class MainActivity extends Activity {
         }).setNeutralButton(R.string.about_app, (d, w) -> showCredits()).setNegativeButton("关闭", null).create());
     }
     private void showCredits() {
-        show(new AlertDialog.Builder(this).setTitle(R.string.app_name).setMessage(R.string.credits)
+        AlertDialog credits = new AlertDialog.Builder(this).setTitle(R.string.app_name).setMessage(R.string.credits)
             .setNeutralButton(R.string.visit_linux_do, (d, w) -> {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://linux.do/"))); }
-                catch (ActivityNotFoundException error) { toast(getString(R.string.no_browser)); }
-            }).setPositiveButton("关闭", null).create());
+                catch (ActivityNotFoundException | SecurityException error) { toast(getString(R.string.no_browser)); }
+            }).setPositiveButton("关闭", null).create();
+        show(credits);
+        credits.getButton(AlertDialog.BUTTON_NEUTRAL).setAllCaps(false);
     }
     private void batterySettings() {
         boolean exempt = getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());

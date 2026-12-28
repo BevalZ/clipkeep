@@ -73,16 +73,34 @@ public class PreviewLifecycleTest {
         finally { down.recycle(); up.recycle(); }
     }
     @Test public void communityCreditsOpenWithoutLeavingTheApp() throws Exception {
+        Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        BlockingQueue<String> links = new LinkedBlockingQueue<>();
+        Instrumentation.ActivityMonitor browser = new Instrumentation.ActivityMonitor() {
+            @Override public Instrumentation.ActivityResult onStartActivity(Intent intent) {
+                if (!Intent.ACTION_VIEW.equals(intent.getAction())) return null;
+                links.add(intent.getDataString());
+                return new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null);
+            }
+        };
+        instrumentation.addMonitor(browser);
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             click("设备");
             click("关于拾贴");
-            String credits = InstrumentationRegistry.getInstrumentation().getTargetContext().getString(R.string.credits);
+            String credits = instrumentation.getTargetContext().getString(R.string.credits);
             assertTrue(credits.contains("Linux.do"));
             awaitText(credits);
             awaitText("访问 Linux.do");
             click("关闭");
             awaitText("设备");
+            assertTrue(links.isEmpty());
+            click("设备");
+            click("关于拾贴");
+            click("访问 Linux.do");
+            assertEquals("https://linux.do/", links.poll(3, TimeUnit.SECONDS));
+            awaitText("设备");
             assertEquals(Lifecycle.State.RESUMED, scenario.getState());
+        } finally {
+            instrumentation.removeMonitor(browser);
         }
     }
 
