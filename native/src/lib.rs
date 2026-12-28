@@ -1069,10 +1069,10 @@ fn put_on_clipboard(
     id: i64,
     transfer: &Transfer,
     to_top: bool,
-    action: focus::Action,
-) -> CmdResult<()> {
+    writer: clipboard::paste::Writer,
+) -> CmdResult<clipboard::paste::Guard> {
     let content = transfer.content.as_str();
-    if transfer.kind == db::KIND_IMAGE {
+    let guard = if transfer.kind == db::KIND_IMAGE {
         let _work = images::IMAGE_WORK.lock().map_err(to_err)?;
         let img = core.images.load(content)?;
         let file = if core.settings().paste_image_as_file {
@@ -1084,23 +1084,16 @@ fn put_on_clipboard(
         } else {
             None
         };
-        if !focus::current(action) {
-            return Err(focus::CANCELLED.into());
-        }
-        clipboard::write_named_image(
+        writer.image(
             &img,
             file.as_ref()
                 .map(|(png, name)| (png.as_slice(), name.as_str())),
-        )
-        .map_err(to_err)?;
+        )?
     } else {
-        if !focus::current(action) {
-            return Err(focus::CANCELLED.into());
-        }
-        clipboard::write_text(content).map_err(to_err)?;
-    }
+        writer.text(content)?
+    };
     db::touch(&*core.conn()?, id, to_top).map_err(to_err)?;
-    Ok(())
+    Ok(guard)
 }
 
 /// File name offered for a pasted picture: the original name of a copied image file, otherwise
@@ -1140,7 +1133,7 @@ fn paste_file_name(source: Option<&str>) -> String {
 fn return_to_input(
     app: &AppHandle,
     action: focus::Action,
-    paste: bool,
+    guard: Option<clipboard::paste::Guard>,
     keep_open: bool,
     moves: usize,
 ) -> CmdResult<()> {
@@ -1148,6 +1141,7 @@ fn return_to_input(
     let _returning = focus::Returning::new();
     // A pinned panel stays visible after every paste. Explorer's rename mode is nonfocusable, so
     // preserving that editor does not require hiding the pinned panel.
+    let paste = guard.is_some();
     let hide_after = !keep_open;
     let (send, recv) = std::sync::mpsc::sync_channel(1);
     let handle = app.clone();
@@ -1165,25 +1159,35 @@ fn return_to_input(
         let _ = send.send(restored);
     })
     .map_err(to_err)?;
-    recv.recv().map_err(to_err)??;
-    focus::wait_ready(action, paste).inspect_err(|error| {
-        win::log_diagnostic(&format!(
-            "restore-focus-failed {error} {}",
-            focus::diagnostic(action)
-        ));
-    })?;
-    if paste {
-        // Recheck immediately before injecting; another popup or external click invalidates it.
-        if !focus::target_focused(action)? {
-            return Err("原输入框已失去焦点，内容已复制，请手动粘贴".into());
-        }
-        if !win::send_paste() {
-            return Err("无法发送粘贴按键，内容已复制，请手动粘贴".into());
-        }
-        for _ in 0..moves {
-            if !focus::target_focused(action)? || !win::move_left() {
-                return Err("已粘贴，无法定位光标".into());
-            }
+    let restored = recv.recv().map_err(to_err)?;
+    let ready = restored
+        .and_then(|()| focus::wait_ready(action, paste))
+        .inspect_err(|error| {
+            win::log_diagnostic(&format!(
+                "restore-focus-failed {error} {}",
+                focus::diagnostic(action)
+            ));
+        });
+    let Some(guard) = guard else {
+        return ready;
+    };
+    // A timeout or restore failure must not suggest manually pasting a replacement.
+    if ready.is_err() && focus::current(action) {
+        guard.check()?;
+    }
+    ready?;
+    let focused = focus::target_focused(action)?;
+    guard.check()?;
+    if !focused {
+        return Err("原输入框已失去焦点，内容已复制，请手动粘贴".into());
+    }
+    if !win::send_paste() {
+        guard.check()?;
+        return Err("无法发送粘贴按键，内容已复制，请手动粘贴".into());
+    }
+    for _ in 0..moves {
+        if !focus::target_focused(action)? || !win::move_left() {
+            return Err("已粘贴，无法定位光标".into());
         }
     }
     Ok(())
@@ -1206,13 +1210,14 @@ async fn transfer_clip(
             }
             let core = app.state::<Core>();
             let transfer = transfer_content(&core, id, replacement, paste)?;
-            put_on_clipboard(&core, id, &transfer, !pinned, action)?;
+            let writer = clipboard::paste::Writer::new(&app, action)?;
+            let guard = put_on_clipboard(&core, id, &transfer, !pinned, writer)?;
             changed(&app);
             // A pinned copy-only action leaves a normally focused panel ready for another choice.
             if !paste && pinned && !focus::preserves_editor(action) {
                 return Ok(());
             }
-            return_to_input(&app, action, paste, pinned, transfer.moves)?;
+            return_to_input(&app, action, paste.then_some(guard), pinned, transfer.moves)?;
             if remove {
                 delete_after_paste(&core, id, &transfer)?;
                 changed(&app);
@@ -1258,10 +1263,11 @@ async fn paste_text_file(app: AppHandle, id: i64) -> CmdResult<()> {
                     chrono_stamp(),
                     db::now_ms().rem_euclid(1000)
                 );
-                clipboard::write_file_drop(text.as_bytes(), &name)?;
+                let guard = clipboard::paste::Writer::new(&app, action)?
+                    .text_file(text.as_bytes(), &name)?;
                 db::touch(&*core.conn()?, id, !core.settings().keep_on_blur).map_err(to_err)?;
                 changed(&app);
-                return_to_input(&app, action, true, panel_pinned(&app), 0)
+                return_to_input(&app, action, Some(guard), panel_pinned(&app), 0)
             })();
             focus::finish(action);
             result
@@ -1408,15 +1414,17 @@ async fn transfer_ocr(
                 // Copy remains available for recovery if the destination or source vanished.
                 return clipboard::write_text(&draft.text).map_err(to_err);
             }
-            {
+            let writer = clipboard::paste::Writer::new(&app, action)?;
+            let guard = {
                 let conn = core.conn()?;
                 ocr::check_source(&conn, &core.images, id, &draft.image_key)?;
                 action.check_destination(draft.session)?;
-                clipboard::write_text(&draft.text).map_err(to_err)?;
+                let guard = writer.text(&draft.text)?;
                 db::touch(&conn, id, !pinned).map_err(to_err)?;
-            }
+                guard
+            };
             changed(&app);
-            return_to_input(&app, action, true, pinned, 0)
+            return_to_input(&app, action, Some(guard), pinned, 0)
         })();
         focus::finish(action);
         result
@@ -1653,7 +1661,7 @@ async fn copy_clip(app: AppHandle, id: i64) -> CmdResult<()> {
 async fn hide_window(app: AppHandle) -> CmdResult<()> {
     let action = focus::dismiss()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let result = return_to_input(&app, action, false, false, 0);
+        let result = return_to_input(&app, action, None, false, 0);
         focus::finish(action);
         result
     })
@@ -2724,7 +2732,7 @@ fn dismiss_main(app: &AppHandle) {
     };
     let app = app.clone();
     std::thread::spawn(move || {
-        let result = return_to_input(&app, action, false, false, 0);
+        let result = return_to_input(&app, action, None, false, 0);
         focus::finish(action);
         if let Err(error) = result
             && error != focus::CANCELLED
