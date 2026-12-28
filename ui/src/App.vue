@@ -1780,31 +1780,11 @@ function cycleTab(dir: number) {
 
 function onKey(e: KeyboardEvent) {
   if (!windowShown.value) {
-    // Windows can deliver the first key after Win+V while the WebView child is
-    // active but before the input element has received focus. Keep printable
-    // characters typed during that short interval instead of letting them land
-    // on the document body and disappear. The normal input path still handles
-    // keys when it is already the event target.
-    if (
-      windows &&
-      e.target !== searchEl.value &&
-      !e.ctrlKey &&
-      !e.altKey &&
-      !e.metaKey &&
-      !e.isComposing &&
-      e.keyCode !== 229 &&
-      e.key.length === 1
-    ) {
-      e.preventDefault();
-      const input = searchEl.value;
-      const start = input?.selectionStart ?? query.value.length;
-      const end = input?.selectionEnd ?? start;
-      query.value = query.value.slice(0, start) + e.key + query.value.slice(end);
-      nextTick(() => {
-        input?.focus({ preventScroll: true });
-        const caret = start + e.key.length;
-        input?.setSelectionRange(caret, caret);
-      });
+    // WebView2 can focus the page just before the prepared input. Redirect
+    // focus during keydown so the browser itself inserts the character once.
+    if (windows && e.target === document.body && !e.ctrlKey && !e.altKey && !e.metaKey &&
+        !e.isComposing && e.keyCode !== 229 && e.key.length === 1) {
+      searchEl.value?.focus({ preventScroll: true });
     }
     return;
   }
@@ -2332,7 +2312,7 @@ onUnmounted(() => {
           <ClipIcon v-else-if="windowShown" name="search" />
           <input
             ref="searchEl"
-            :key="searchGeneration"
+            :key="`search-${searchGeneration}`"
             :disabled="preserveExplorerRename"
             v-model="query"
             placeholder="搜索内容或备注，输入 / 筛选…" title='空格组合关键词，-排除，双引号匹配短语，=精确匹配'
@@ -2342,11 +2322,11 @@ onUnmounted(() => {
             @focus="searchFocused = true"
             @blur="searchFocused = false"
           />
-          <span v-if="resultCountLabel" class="search-count" aria-live="polite">{{ resultCountLabel }}</span>
-          <button v-if="query" class="icon-btn clear" title="清除" @click="query = ''"><ClipIcon name="close" /></button>
+          <span v-if="windowShown && resultCountLabel" class="search-count" aria-live="polite">{{ resultCountLabel }}</span>
+          <button v-if="windowShown && query" class="icon-btn clear" title="清除" @click="query = ''"><ClipIcon name="close" /></button>
         </div>
 
-        <div v-if="searchState.active.length" class="active-filters" aria-label="已启用的筛选指令">
+        <div v-if="windowShown && searchState.active.length" class="active-filters" aria-label="已启用的筛选指令">
           <span v-for="(token, idx) in searchState.active" :key="`${token.start}-${idx}`" class="filter-chip" :title="token.raw">
             <ClipIcon :name="token.icon" class="tiny" />
             <span>{{ token.label }}</span>
@@ -2386,7 +2366,7 @@ onUnmounted(() => {
         </div>
 
         <div
-          v-if="paletteOpen && !tagsOpen"
+          v-if="windowShown && paletteOpen && !tagsOpen"
           ref="paletteEl"
           class="menu-surface command-palette"
           role="listbox"
@@ -2445,7 +2425,7 @@ onUnmounted(() => {
           <button :disabled="transferBusy || sendBusy" @click="mergePicked">合并复制</button>
         </div>
       </div>
-      <div v-if="searchState.clean && !paletteOpen" class="clean-banner" :class="{ empty: cleanSummary && cleanSummary.count === 0 }" role="region" aria-label="批量清理确认">
+      <div v-if="windowShown && searchState.clean && !paletteOpen" class="clean-banner" :class="{ empty: cleanSummary && cleanSummary.count === 0 }" role="region" aria-label="批量清理确认">
         <div class="clean-banner-info">
           <ClipIcon name="trash" class="tiny" />
           <span v-if="cleanLoading && !cleanSummary">正在统计待清理条目…</span>
@@ -2470,12 +2450,12 @@ onUnmounted(() => {
           </button>
         </div>
       </div>
-      <div v-if="latestDelete" class="notice-banner undo" role="status">
+      <div v-if="windowShown && latestDelete" class="notice-banner undo" role="status">
         已删除 {{ latestDelete.count }} 条记录
         <button @click="undoDelete" title="撤销最近一次删除 (Ctrl+Z)">撤销 · 5 秒内</button>
       </div>
-      <div v-if="notice" class="notice-banner" role="status">{{ notice }}</div>
-      <div v-else-if="transferBusy" class="notice-banner" role="status">正在准备内容…</div>
+      <div v-if="windowShown && notice" class="notice-banner" role="status">{{ notice }}</div>
+      <div v-else-if="windowShown && transferBusy" class="notice-banner" role="status">正在准备内容…</div>
       <div v-else-if="preserveExplorerRename" class="notice-banner" role="status">资源管理器正在重命名，点击记录粘贴；键盘仍由资源管理器接收</div>
 
       <ul v-if="windowShown" ref="listEl" class="list" @scroll="onScroll">

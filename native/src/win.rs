@@ -529,27 +529,6 @@ pub fn force_foreground(hwnd: HWND) {
             log_diagnostic("direct foreground");
             return;
         }
-        if std::env::var_os("QA_SEPARATE_QUEUE").is_some() {
-            let target = hwnd as usize;
-            let previous = fg as usize;
-            let _ = thread::spawn(move || {
-                let hwnd = target as HWND;
-                let fg = previous as HWND;
-                if GetForegroundWindow() != fg || fg.is_null() || IsHungAppWindow(fg) != 0 {
-                    return;
-                }
-                let fg_thread = GetWindowThreadProcessId(fg, null_mut());
-                let me = GetCurrentThreadId();
-                if fg_thread != 0 && AttachThreadInput(me, fg_thread, 1) != 0 {
-                    let ok = SetForegroundWindow(hwnd);
-                    AttachThreadInput(me, fg_thread, 0);
-                    log_diagnostic(&format!("independent activation {ok}"));
-                } else {
-                    log_diagnostic("independent attachment failed");
-                }
-            }).join();
-            return;
-        }
         log_diagnostic("attach fallback");
         let fg_thread = GetWindowThreadProcessId(fg, null_mut());
         let me = GetCurrentThreadId();
@@ -558,11 +537,29 @@ pub fn force_foreground(hwnd: HWND) {
             && fg_thread != 0
             && fg_thread != me
             && AttachThreadInput(me, fg_thread, 1) != 0;
-        BringWindowToTop(hwnd);
-        SetForegroundWindow(hwnd);
+        let order = std::env::var("QA_ORDER").unwrap_or_default();
+        if order == "permit" && attached {
+            use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+            let result = AllowSetForegroundWindow(std::process::id());
+            AttachThreadInput(me, fg_thread, 0);
+            let success = SetForegroundWindow(hwnd);
+            log_diagnostic(&format!("permission {result}, activation {success}"));
+            if success != 0 || GetForegroundWindow() == hwnd {
+                return;
+            }
+            if AttachThreadInput(me, fg_thread, 1) == 0 { return; }
+        }
+        if order == "single" {
+            SetForegroundWindow(hwnd);
+        } else {
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+        }
         if attached {
             AttachThreadInput(me, fg_thread, 0);
         }
+        log_diagnostic(&format!("activated {}, visible {}",GetForegroundWindow()==hwnd,IsWindowVisible(hwnd)));
+
     }
 }
 

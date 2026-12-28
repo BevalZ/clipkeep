@@ -154,11 +154,24 @@ with sync_playwright() as p:
     expect(item).to_be_visible()
     assert count('list_clips')==2
 
-    # If the native child has focus before the input element does, printable
-    # keys are captured from the document and inserted once the field mounts.
+    # If WebView2 initially focuses the page, let the browser edit the
+    # actual input. Manually appending the key bypasses beforeinput and undo.
     event('window-hidden')
-    page.evaluate('() => document.activeElement?.blur()')
+    search.evaluate("""el => {
+        window.inserted=[];
+        el.addEventListener('beforeinput',e=>inserted.push(e.data));
+        el.blur();
+    }""")
+    page.keyboard.press('Control+1')
+    assert page.evaluate('document.activeElement===document.body')
     page.keyboard.type('/img')
+    expect(search).to_have_value('/img')
+    assert page.evaluate('inserted')==['/','i','m','g']
+    expect(page.locator('.shell button, .shell [role="listbox"]')).to_have_count(0)
+    search.evaluate("el => { el.setSelectionRange(1,3); el.blur(); }")
+    page.keyboard.type('z')
+    expect(search).to_have_value('/zg')
+    page.keyboard.press('Control+z')
     expect(search).to_have_value('/img')
     event('window-shown',False)
     expect(item).to_be_visible()
