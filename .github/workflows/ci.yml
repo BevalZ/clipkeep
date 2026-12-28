@@ -20,28 +20,4 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-          key: ocr-focus-016
-          cache-on-failure: true
-      - name: Build the native text fields for an isolated test desktop
-        run: |
-          python -m pip install playwright==1.65.2 comtypes
-          cargo build --manifest-path native/Cargo.toml --locked --example focus_probe
-      - name: Check the selected clipboard during the modifier wait in the portable desktop
-        run: |
-          foreach ($method in @('keyboard')) {
-            $env:TEST_INPUT = $method
-            $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/portable-$method"
-            $exe = "$dir/clipkeep-0.18.0-windows-x64-portable.exe"
-            Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.0/clipkeep-0.18.0-windows-x64-portable.exe' -OutFile $exe
-            if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne '2ea72e9f1628f1bf3d5e6aa2ee737317d7c082ab93be017f480426b76fdbb6d0') { throw 'Release digest mismatch' }
-            New-Item -ItemType File "$dir/portable.flag"
-            New-Item -ItemType Directory "$dir/data"
-            '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
-            'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
-            python -u native/tests/release_check.py $exe native/target/debug/examples/focus_probe.exe
-            if ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
-          }
+      - run: python native/tests/clipboard_sequence.py
