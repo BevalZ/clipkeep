@@ -958,10 +958,7 @@ pub(crate) fn list_at_page(
         Sort::Largest => "ORDER BY size DESC, updated_at DESC, id DESC",
         Sort::Oldest => "ORDER BY updated_at ASC, id ASC",
     };
-    let index = if parsed.ocr_only {
-        // Prefer rowid lookups over scanning idx_clips_match in hash order.
-        "NOT INDEXED".into()
-    } else if parsed.sort == Sort::Recent {
+    let index = if parsed.sort == Sort::Recent {
         format!("INDEXED BY {order_index}")
     } else {
         String::new()
@@ -969,12 +966,19 @@ pub(crate) fn list_at_page(
     // Never send saved OCR bodies in the list or fetch them for text clips.
     let has_ocr = "CASE WHEN kind='image' THEN EXISTS(SELECT 1 FROM image_ocr WHERE clip_id=clips.id) ELSE 0 END";
     if parsed.content_filters.is_empty() {
-        // A leading-wildcard search cannot use a text index. Walk in display order so the new
-        // content-key index does not turn a common kind='text' filter into random body reads + sort.
+        let candidates = if parsed.ocr_only {
+            // Look up matching rowids directly. Sort only IDs and order keys,
+            // then load preview fields for the requested page.
+            format!("(SELECT id AS match_id FROM clips NOT INDEXED {where_clause} {order} LIMIT ? OFFSET ?)
+                     CROSS JOIN clips ON clips.id=match_id")
+        } else {
+            // An ordered scan avoids random reads of clipboard bodies for /text.
+            format!("clips {index} {where_clause} {order} LIMIT ? OFFSET ?")
+        };
         let sql = format!(
             "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
                     size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template, {has_ocr}
-             FROM clips {index} {where_clause} {order} LIMIT ? OFFSET ?"
+             FROM {candidates}"
         );
         args.push((page_limit as i64).into());
         args.push((offset as i64).into());
