@@ -214,7 +214,10 @@ def select_item(query, menu=None, *, after_cancel):
     time.sleep(.2)
     assert foreground()
 
-def browser_cases(page, rgba, stored, with_file):
+def text_rows():
+    return rows("SELECT id,content,delete_at FROM clips WHERE content LIKE 'CheckClipFerry172%'")
+
+def browser_cases(page, rgba, stored, with_file, source):
     import base64,io
     from PIL import Image
     page.set_content("""<!doctype html><meta charset="utf-8">
@@ -222,10 +225,15 @@ def browser_cases(page, rgba, stored, with_file):
     <title>ClipFerry offline clipboard test</title>
     <style>body{font:24px sans-serif}input,div{display:block;border:1px solid #000;padding:1em;margin:1em;width:440px;}</style>
     <input id="field" value="左右"><div id="drop" contenteditable="true">本地粘贴区</div>
-    <input id="other" value="未修改">""")
+    <input id="other" value="未修改"><textarea id="multi">头部替换尾部</textarea>""")
     page.evaluate("""() => {
         document.addEventListener('keydown', e=>{
-            if (e.ctrlKey && e.code==='KeyV') window.pasteKeys++;
+            // SendInput supplies VK_V but no physical scan code. Observe the logical
+            // shortcut in this page and exclude the Ctrl+Alt+V application hotkey.
+            if (e.isTrusted && e.ctrlKey && !e.altKey && !e.shiftKey &&
+                (e.key.toLowerCase()==='v' || e.code==='KeyV')) {
+                window.pasteKeys.push({key:e.key,code:e.code,to:e.target.id});
+            }
         },true);
         document.addEventListener('paste', e=>{
             const f=e.clipboardData.files[0];
@@ -243,30 +251,33 @@ def browser_cases(page, rgba, stored, with_file):
             }
         });
     }""")
-    kinds=['image','TXT'] if with_file else ['image','text']
+    kinds=['image','TXT','delete'] if with_file else ['image','text','same-text']
     for kind in kinds:
+        menu={'TXT':'粘贴为 TXT 文件', 'delete':'粘贴并删除'}.get(kind)
+        dst={'text':'field','same-text':'multi','delete':'field'}.get(kind,'drop')
+        replacement=marker if kind=='same-text' else 'Replacement'+kind
         for replace in (True,False):
-            dst='field' if kind=='text' else 'drop'
             page.bring_to_front()
             page.evaluate("""dst=>{
                 window.events=[];
-                window.pasteKeys=0;
+                window.pasteKeys=[];
                 const field=document.getElementById('field');
                 field.value='左右';
                 document.getElementById(dst).focus();
                 if(dst==='field') field.setSelectionRange(1,1);
+                if(dst==='multi') document.getElementById(dst).setSelectionRange(2,4);
             }""", dst)
             page.wait_for_function("document.hasFocus()")
             window=user32.GetForegroundWindow()
             assert window and not foreground()
             select_item('/img' if kind=='image' else 'CheckClipFerry172',
-                        '粘贴为 TXT 文件' if kind=='TXT' else None, after_cancel=not replace)
+                        menu, after_cancel=not replace)
             assert foreground()
             seq=user32.GetClipboardSequenceNumber()
             assert keys.call('modifier',down=True)
             try:
                 started=time.monotonic()
-                if kind=='TXT':
+                if menu:
                     user32.mouse_event(2,0,0,0,0)
                     time.sleep(.05)
                     user32.mouse_event(4,0,0,0,0)
@@ -286,7 +297,7 @@ def browser_cases(page, rgba, stored, with_file):
                     assert user32.IsClipboardFormatAvailable(13)
                 seq=user32.GetClipboardSequenceNumber()
                 if replace:
-                    assert keys.call('clipboard',text='Replacement'+kind)
+                    assert keys.call('clipboard',text=replacement)
                     assert user32.GetClipboardSequenceNumber()!=seq
                 assert time.monotonic()-started<.44
                 held=user32.GetClipboardSequenceNumber()
@@ -297,25 +308,46 @@ def browser_cases(page, rgba, stored, with_file):
             assert page.evaluate('document.hasFocus() && document.activeElement.id')==dst
             assert page.locator('#other').input_value()=='未修改'
             assert user32.GetClipboardSequenceNumber()==held
-            observed=page.evaluate('[window.pasteKeys,events.length]')
+            shortcuts,events=page.evaluate('[window.pasteKeys,events.length]')
+            print('Browser shortcut details',shortcuts)
+            observed=[len(shortcuts),events]
             print('Browser keys and events',kind,with_file,replace,observed)
             assert observed==([0,0] if replace else [1,1])
+            if not replace:
+                assert shortcuts[0]['to']==dst
             assert page.locator('#drop').text_content()=='本地粘贴区'
+            if dst!='multi' or replace:
+                assert page.locator('#multi').input_value()=='头部替换尾部'
+            if dst!='field' or replace:
+                assert page.locator('#field').input_value()=='左右'
+            if kind!='delete' or replace:
+                assert text_rows()==source, 'original record changed'
             if replace:
                 if dst=='field':
                     assert page.locator('#field').evaluate('e=>[e.selectionStart,e.selectionEnd]')==[1,1]
-                assert page.locator('#field').input_value()=='左右'
-                check_clipboard('Replacement'+kind)
+                if dst=='multi':
+                    assert page.locator('#multi').evaluate('e=>[e.selectionStart,e.selectionEnd]')==[2,4]
+                    print('PASS: copying identical text kept the textarea selection intact')
+                if kind=='delete':
+                    print('PASS: cancelling paste and delete retained the original ID and text')
+                check_clipboard(replacement)
                 print('PASS: browser received no paste and replacement preserved',kind,with_file)
                 continue
             info=page.evaluate("events.map(({payload,...rest})=>rest)")
             print('Browser observed',kind,with_file,info)
             record,=info
             assert record['trusted'] and record['to']==dst
-            if kind=='text':
+            if dst!='drop':
                 assert record['text']==marker and record['count']==0 and 'text/plain' in record['types']
-                assert page.locator('#field').input_value()=='左'+marker+'右'
-                print('PASS: browser input received exact text at the original caret')
+                if dst=='multi':
+                    assert page.locator('#multi').input_value()=='头部'+marker+'尾部'
+                    print('PASS: retry replaced only the selected text in the textarea')
+                else:
+                    assert page.locator('#field').input_value()=='左'+marker+'右'
+                    print('PASS: browser input received exact text at the original caret')
+                if kind=='delete':
+                    wait('original deleted after retry',lambda:not text_rows())
+                    print('PASS: paste and delete retry delivered the text and removed the original')
             else:
                 assert 'Files' in record['types'] and record['count']==1 and page.locator('#field').input_value()=='左右'
                 page.wait_for_function('Boolean(events[0].payload)',timeout=5000)
@@ -355,8 +387,6 @@ def formats():
         stored=png.read_bytes()
         assert Image.open(png).convert('RGBA').tobytes()==rgba
         assert keys.call('clipboard',text=marker)
-        def text_rows():
-            return rows("SELECT id,content,delete_at FROM clips WHERE content LIKE 'CheckClipFerry172%'")
         source=wait('synthetic text captured',text_rows)
         assert len(source)==1 and source[0][1:]==(marker,None)
         from playwright.sync_api import sync_playwright
@@ -367,10 +397,11 @@ def formats():
                 ctx=browser.new_context(offline=True)
                 page=ctx.new_page()
                 page.set_default_timeout(8000)
-                browser_cases(page,rgba,stored,cfg['pasteImageAsFile'])
+                browser_cases(page,rgba,stored,cfg['pasteImageAsFile'],source)
             finally:
                 browser.close()
-        assert text_rows()==source and image()==[orig] and png.read_bytes()==stored
+        assert text_rows()==([] if cfg['pasteImageAsFile'] else source)
+        assert image()==[orig] and png.read_bytes()==stored
         assert rows('PRAGMA integrity_check')==[('ok',)]
         print('PASS: original stored PNG unchanged, database integrity OK')
 
