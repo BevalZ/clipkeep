@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timezone
 
 from windows_interaction_regression import (
-    Probe, check_ime, check_paste, explorer_editor, expect, qa_page, sync_playwright, wait_for,
+    GuiThreadInfo, Probe, check_ime, check_paste, explorer_editor, expect, qa_page, sync_playwright, wait_for,
 )
 
 if not (__debug__ and os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
@@ -64,12 +64,12 @@ def caption(window, fn):
 
 ole=c.windll.ole32
 assert ole.CoInitialize(None) in (0,1)
-def select_in_explorer(file):
+def select_in_explorer(file, edit=False):
     shell=c.windll.shell32
     item=c.c_void_p()
     assert shell.SHParseDisplayName(str(file),None,c.byref(item),0,None)==0
     try:
-        assert shell.SHOpenFolderAndSelectItems(item,0,None,0)==0
+        assert shell.SHOpenFolderAndSelectItems(item,0,None,int(edit))==0
     finally:
         ole.CoTaskMemFree(item)
 
@@ -131,7 +131,29 @@ def verify_explorer(page):
     window=wait_for("test folder",active,timeout=20)
     time.sleep(1)
     assert window==active() and not page.evaluate("api.isMainVisible()")
+    def inspect_focus(stage):
+        info=GuiThreadInfo(cbSize=c.sizeof(GuiThreadInfo))
+        assert user.GetGUIThreadInfo(0,c.byref(info))
+        print(stage,[(pid(h),caption(h,user.GetClassNameW)) if h else None
+                      for h in (info.active,info.focus,info.caret)])
+    # Explorer can open in the background without transferring keyboard
+    # focus to the item. Select the only file again after activation.
+    inspect_focus('Before selection')
+    assert window==active()
+    keys(0x11,0x41)
+    time.sleep(.45)
+    inspect_focus('Before F2')
+    assert window==active()
     keys(0x71)
+    time.sleep(.8)
+    inspect_focus('After F2')
+    method='F2'
+    if not explorer_editor(user):
+        assert window==active()
+        method='SHOpenFolderAndSelectItems OFASI_EDIT'
+        select_in_explorer(sample,edit=True)
+        time.sleep(1)
+        inspect_focus(method)
     editor=wait_for('native file name Edit', lambda:explorer_editor(user),timeout=8)
     assert editor[0]==window
     def edit():
@@ -165,7 +187,7 @@ def verify_explorer(page):
         wait_for('F2 canceled',lambda: explorer_editor(user) is None)
         assert sample.read_text()=='temporary'
     user.PostMessageW(w.HWND(window),0x10,0,0)
-    return dict(shellPID=shell,selection=sel,editPreserved=True,searchDisabled=True,
+    return dict(shellPID=shell,method=method,selection=sel,editPreserved=True,searchDisabled=True,
                 sequenceUnchanged=True,renameCanceled=True)
 
 def pinyin(page):
