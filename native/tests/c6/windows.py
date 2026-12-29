@@ -15,7 +15,6 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import tempfile
 import time
@@ -23,7 +22,7 @@ import time
 import win32con
 import win32gui
 import win32process
-from playwright.sync_api import Error, expect, sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from assets import download, sha
 from fixtures import check_db, fixture, read_export, snapshot
@@ -72,17 +71,21 @@ def invoke(page, command, **args):
     return page.evaluate("([cmd, args]) => window.__TAURI_INTERNALS__.invoke(cmd, args)", [command, args])
 
 
-def attach(pw, proc, port):
+def attach(pw, proc, webview):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         assert proc.poll() is None, f"App exited early with {proc.returncode}"
-        try:
-            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=2000)
-            break
-        except Error:
-            time.sleep(.25)
+        active = webview / "EBWebView" / "DevToolsActivePort"
+        if active.is_file():
+            lines = active.read_text(encoding="ascii").splitlines()
+            if len(lines) == 2 and lines[1].startswith("/devtools/browser/"):
+                break
+        time.sleep(.15)
     else:
-        raise TimeoutError("WebView2 startup")
+        raise TimeoutError("WebView2 did not create a debug endpoint in the test profile")
+    browser = pw.chromium.connect_over_cdp(
+        f"ws://127.0.0.1:{int(lines[0])}{lines[1]}", timeout=15000, no_defaults=True)
+    print("WebView2", browser.version)
     while time.monotonic() < deadline:
         pages = [p for ctx in browser.contexts for p in ctx.pages
                  if p.url in ("http://tauri.localhost/", "https://tauri.localhost/")]
@@ -91,7 +94,7 @@ def attach(pw, proc, port):
             page.wait_for_function("!!window.__TAURI_INTERNALS__", timeout=10000)
             return page
         time.sleep(.1)
-    raise TimeoutError("Expected a single local ClipFerry main window")
+    raise TimeoutError(f"Expected a local ClipFerry page, got {[p.url for c in browser.contexts for p in c.pages]}")
 
 
 @contextmanager
@@ -100,15 +103,14 @@ def launch(binary, folder):
     shutil.copyfile(binary, exe)
     assert sha(exe.read_bytes()) == sha(binary.read_bytes())
     assert (folder / "portable.flag").is_file()
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(folder.parent / "webview" / folder.name),
-               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={port}")
+    # Let WebView2 allocate the port, scoped to a fresh user data folder per launch.
+    webview = Path(tempfile.mkdtemp(prefix="webview-", dir=folder.parent))
+    env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(webview),
+               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=0")
     with sync_playwright() as pw:
         proc = subprocess.Popen([str(exe)], cwd=folder, env=env)
         try:
-            page = attach(pw, proc, port)
+            page = attach(pw, proc, webview)
             view = invoke(page, "get_settings")
             assert view["portableData"] and Path(view["dataDir"]).samefile(folder / "data")
             assert all(view["settings"][key] == value for key, value in SETTINGS.items())
@@ -123,6 +125,15 @@ def launch(binary, folder):
             if proc.poll() is None:
                 proc.terminate()
                 proc.wait(timeout=10)
+            # Edge subprocesses can hold the profile open briefly after app exit.
+            for attempt in range(50):
+                try:
+                    shutil.rmtree(webview)
+                    break
+                except PermissionError:
+                    if attempt == 49:
+                        raise
+                    time.sleep(.2)
 
 
 def select(page, pid, button, path):
