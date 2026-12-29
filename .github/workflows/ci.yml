@@ -44,6 +44,8 @@ jobs:
           $ime = Get-Item "$env:WINDIR/System32/InputMethod/CHS/ChsIME.exe"
           $ime.VersionInfo | Format-List FileVersion,ProductName
           "PINYIN_VERSION=$($ime.VersionInfo.FileVersion)" >> $env:GITHUB_ENV
+          Get-WindowsCapability -Online -Name 'Language.Basic*zh-CN*' | Format-List Name,State
+          Get-ChildItem "$env:WINDIR/System32/InputMethod/CHS" | Select-Object Name
           npm --prefix ui ci
           python -m pip install playwright==1.65.2
 

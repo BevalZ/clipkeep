@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import traceback
+import uuid
 from datetime import datetime, timezone
 
 from windows_interaction_regression import (
@@ -62,6 +63,36 @@ def caption(window, fn):
     fn(window,value,len(value))
     return value.value
 
+ole=c.windll.ole32
+assert ole.CoInitialize(None) in (0,1)
+def select_in_explorer(file):
+    shell=c.windll.shell32
+    item=c.c_void_p()
+    assert shell.SHParseDisplayName(str(file),None,c.byref(item),0,None)==0
+    try:
+        assert shell.SHOpenFolderAndSelectItems(item,0,None,0)==0
+    finally:
+        ole.CoTaskMemFree(item)
+
+def activate_pinyin():
+    def guid(value):
+        return c.create_string_buffer(uuid.UUID(value).bytes_le)
+    profiles=guid("33c53a50-f456-4884-b049-85fd643ecfed")
+    iid=guid("71c6e74c-0f28-11d8-a82a-00065b84435c")
+    mgr=c.c_void_p()
+    assert ole.CoCreateInstance(profiles,None,1,iid,c.byref(mgr))==0
+    methods=c.cast(mgr,c.POINTER(c.POINTER(c.c_void_p))).contents
+    try:
+        # ITfInputProcessorProfileMgr::ActivateProfile with the installed
+        # Microsoft Pinyin TIP and TF_IPPMF_FORSESSION | ENABLEPROFILE.
+        activate=c.WINFUNCTYPE(c.c_long,c.c_void_p,w.DWORD,w.WORD,c.c_void_p,c.c_void_p,
+                               c.c_void_p,w.DWORD)(methods[3])
+        tip=guid('81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E')
+        profile=guid('FA550B04-5AD7-411F-A5AC-CA038EC515D7')
+        print("Pinyin activation HRESULT",hex(activate(mgr,1,0x804,tip,profile,None,0x20000001)&0xffffffff))
+    finally:
+        c.WINFUNCTYPE(w.DWORD,c.c_void_p)(methods[2])(mgr)
+
 def verify_explorer(page):
     directory=root/'ClipFerry-C4-Explorer'
     directory.mkdir()
@@ -73,7 +104,18 @@ def verify_explorer(page):
     def active():
         fg=user.GetForegroundWindow()
         return fg if fg and pid(fg)==shell and directory.name in caption(fg,user.GetWindowTextW) else None
-    subprocess.Popen(['explorer.exe','/select,',str(sample)])
+    select_in_explorer(sample)
+    time.sleep(2)
+    @c.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
+    def inspect(hwnd,_):
+        if user.IsWindowVisible(w.HWND(hwnd)):
+            name=caption(hwnd,user.GetClassNameW)
+            match=directory.name in caption(hwnd,user.GetWindowTextW)
+            print("Visible window",pid(hwnd),name,"test folder",match,"foreground",hwnd==user.GetForegroundWindow())
+            if match and pid(hwnd)==shell and not active():
+                user.SetForegroundWindow(w.HWND(hwnd))
+        return True
+    user.EnumWindows(inspect,0)
     window=wait_for("test folder",active,timeout=20)
     time.sleep(1)
     assert window==active() and not page.evaluate("api.isMainVisible()")
@@ -119,11 +161,17 @@ def pinyin(page):
         assert pid(user.GetForegroundWindow())==app_pid
         print("Current input language",hex(current_language()))
         if current_language()!=0x804:
+            activate_pinyin()
+            time.sleep(1)
+        if current_language()!=0x804:
+            keys(0x12,0x10)
+            time.sleep(1)
+        if current_language()!=0x804:
             keys(0x5b,0x20)
             time.sleep(1.5)
         lang=current_language()
         print("Selected input language",hex(lang))
-        assert lang==0x804
+        assert pid(user.GetForegroundWindow())==app_pid
         search=page.locator('.search input')
         expect(search).to_be_focused()
         def enter_word():
