@@ -2,13 +2,57 @@
 
 更新于 2026-12-29（UTC）。Windows x64 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
 
+## C3 局域网防重放
+
+**C3 已完成。** 2026-12-29 UTC，负责人委托 Morrow 代行决策门授权，本次明确授权 C3 设计与实现。发布仍须负责人单独授权。N3 收尾基线 [`94eabc9`](https://github.com/BevalZ/clipkeep/actions/runs/52434668054) → [`5783d6b`](https://github.com/BevalZ/clipkeep/commit/5783d6b0138c75985256a3f791f9147467a41a1b)。Windows 候选版仍为 v0.19.0。未修改 Android、数据库、配对文件格式、工作流或版本，未运行 Release。
+
+**接收行为**　按 G-C2 实现[有界会话缓存](native/src/lan/receive.rs)。同一进程和本机接收密钥下，最近 4,096 次文本和图片与最近 256 次配对分别保留。单帧使用认证通过的 nonce，分块使用整次传输的 ID。重复请求在写文件、更新数据库、写剪贴板及通知前拒绝，不会因来源 IP 改变而绕过。主动重发相同内容可正常保存。旧单帧 `OK` 仍未绑定请求。重启、淘汰、旧版接收端和首次延迟送达均在保证范围外。详见 [LAN 0.4 互通矩阵与回退](LAN_PROTOCOL.md#互通矩阵)。
+
+**实际验证**　Manjaro Linux x86_64，Rust 1.100.1，Temurin 21.0.13.1，Java 17 目标。使用合成内容、临时目录和内存 SQLite。两套格式、严格 Clippy、Windows GNU Clippy、品牌与版本检查通过。核心 94 项、图片分页 5 项、OCR 分页 4 项、面板基准 2 项、搜索基准 1 项、启动 3 项、桌面 142 项通过，包含单独启用的 Java 互通用例。核心和桌面部分重叠。
+
+- [接收回归](native/src/lan/replay_tests.rs)检查重复请求不会增加使用次数、取消待删除、重建已删图片或恢复已移除的配对。8 个并发调用只有一次保存回调和一份回执。数据库拒写后允许重试，成功保存后写回执失败仍拦截重复请求。换码写入失败时保留旧密钥和记录，成功后同一分块 ID 可用于新密钥。
+- [旧 Android 双向 TCP 检查](RELIABILITY.md#c3-局域网接收与旧版互通)编译 [v0.15.0](https://github.com/BevalZ/clipkeep/commit/2eacb15be819c2812688a47f8658843aa6d1cd26) 的原始 Java 代码。Java → Rust 10 条回环连接，核对 6 条入库、6 次复制请求和 1 次配对更新。Rust → Java 9 条连接，核对文本、PNG、分块和能力探测未获响应时的旧单帧回退。两个方向均覆盖 256 KiB 边界、2 MiB 文本和两种回执。另跑该标签的 `LanProtocolTest`、`TransferTest` 共 10 项通过。JVM 测试不运行手机后台服务，复制请求由测试记录器接收，未写真实系统剪贴板。
+- 另用原版 v0.2.0 和 v0.18.2 的 Rust 编解码器双向核对文本和 `OK`。本地补测用认证帧填满两个队列，确认独立淘汰、失败不占位、重复不刷新，以及淘汰后旧请求会重新生效。
+- 合成配对配置按 v0.18.2 → `5783d6b` → v0.18.2 往返，三步均通过。核对本机密钥、配对设备、复制选项和发送目标。候选版修改复制选项后仍拒绝重复请求，回退并还原选项后配置与原件逐字节一致，数据目录只有一个配置文件。
+- 主分支 [CI 52441098967](https://github.com/BevalZ/clipkeep/actions/runs/52441098967) 对应 `5783d6b`，windows、android、storage、browser 全部成功。Windows Rust 153 项通过，跳过的 1 项是上述本机已显式执行的 JVM 互通测试。收尾时复核 [Release 52320154918](https://github.com/BevalZ/clipkeep/actions/runs/52320154918)、最新公开版 v0.18.2 和 21 个远端标签，均未变动。
+
+从仓库根目录复现，需安装 Windows GNU 目标。JDK 和 Android SDK 路径设置见[可靠性检查](RELIABILITY.md#c3-局域网接收与旧版互通)。
+
+```sh
+git diff --exit-code v0.15.0 5783d6b -- android
+git diff --exit-code v0.18.2 94eabc9 -- native/src/lan.rs native/src/lan_wire.rs
+export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+for manifest in native/core-tests/Cargo.toml native/Cargo.toml; do
+  cargo fmt --manifest-path "$manifest" --all -- --check
+  cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+  cargo test --locked --manifest-path "$manifest" -- --include-ignored
+done
+cargo clippy --locked --manifest-path native/Cargo.toml --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+python3 scripts/check_brand.py
+python3 scripts/release.py version --windows-only
+gh run view 52441098967 --json headSha,conclusion,url,jobs --jq '[.headSha,.conclusion,.url, (.jobs[] | [.name,.conclusion])]'
+gh run list --workflow ci.yml --branch main --limit 2
+gh run list --workflow release.yml --limit 1
+gh release list --limit 1
+```
+
+**证据归档**　从 `/tmp/clipferry-c3.mUMWCpW2/` 选取两次本地回归、`java.log`、`jvm-tcp.log`、`audit.log`、`config-roundtrip.log`、补测脚本、`ci-impl.json` 和 CI 日志等，连同收尾时的 GitHub 复核记录，逐份比对后保存在本机 `artifacts/c3/`。重新查询的提交、状态、结论、URL 及四项作业与原记录一致。22 份文件均通过校验。该目录由 Git 忽略，临时目录可清理。正式回归用例和以上复现命令随仓库保留。
+
+```sh
+(
+  cd artifacts/c3 || exit 1
+  echo 'd8cad6eaae2462a27f0d3cde38bb2f92f8572a8fe1d7f978eb01d5db5e53740b  SHA256SUMS' | sha256sum --check --strict - &&
+    sha256sum --check --strict SHA256SUMS
+)
+```
+
+**下一步**　按 [SPEC §5](SPEC.md#5-分块表顺序按-clip-12-重排先选型与设计后落地最后故障注入与发布演练做完整回归) 接续 C4，补齐 Windows 输入法、焦点与发送 Ctrl+V 前的检查。C8 的桌面实现已在 C3 提前完成，待 C4、C7 后以届时的候选版复核，复用以上互通用例，不重复开发。
+
 ## N3 性能机制优化
 
 候选版 v0.19.0。N2 已在 `a2a4d92` 完成。N3 从 `650c4cc` 开始，C2 与 C1 均已完成。**负责人 2026-12-29 决定维持现有全文扫描，不引入 unicode61 或 trigram 索引。** 详见 [C1 报告](PERFORMANCE.md#n3-c1--全文搜索评估)和[通过的 CI](https://github.com/BevalZ/clipkeep/actions/runs/52343537162)。
 
 **N3 已完成。** `659b52a` 记录 G-C1，`8485f97` 完成数据库优化、基准和回归，`17be45c` 修复隐藏主窗口提前抢前台。[Windows 整机抽测](#n3-windows-整机抽测)与[修复后全套复跑](https://github.com/BevalZ/clipkeep/actions/runs/52431626636)已核验。主库保持 schema 6，未触碰用户数据库，版本保持 0.19.0。主分支未改工作流。未运行 Release，未创建或移动标签，最新公开版仍为 v0.18.2。
-
-**下一步**　按 [SPEC §5](SPEC.md#5-分块表顺序按-clip-12-重排先选型与设计后落地最后故障注入与发布演练做完整回归)，C3 防重放升级设计保留「阻塞」，等待后续安排。本次未领取 C3，未开启新决策门。
 
 ### 实际验证 · N3 数据库
 
