@@ -47,7 +47,11 @@ def read(sql, *args):
 def uninstall_keys():
     keys = []
     path = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as root:
+    try:
+        root = winreg.OpenKey(winreg.HKEY_CURRENT_USER, path)
+    except FileNotFoundError:
+        return []  # A fresh user may have no per-user installations at all.
+    with root:
         for i in range(winreg.QueryInfoKey(root)[0]):
             subkey = winreg.EnumKey(root, i)
             with winreg.OpenKey(root, subkey) as entry:
