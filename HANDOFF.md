@@ -1,6 +1,6 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-29（UTC）。Windows x64 正式版为 [v0.19.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.1)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。Windows v0.19.2 为候选版，按负责人本次安排仅推送和运行 CI，暂不发布。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-29（UTC）。Windows x64 正式版为 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。负责人已授权发布 Windows v0.19.2，Release 与公开下载校验均已完成。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
 
 ## C6 发布流水线与回滚演练
 
@@ -10,22 +10,31 @@
 |---|---|
 | 公开版安装升级与回退 | [安装版](https://github.com/BevalZ/clipkeep/actions/runs/52482720002/job/162361074760)按 v0.19.0 → v0.19.1 → v0.19.0 → v0.19.1 切换，安装路径、卸载键与原有四次采集的正文、ID、时间戳均符合预期。[便携版](https://github.com/BevalZ/clipkeep/actions/runs/52482720002/job/162361074293)在同一目录增加两条记录，再分别恢复至 261 和 260 条。检查 SQLite 完整性、外键、分组、容量统计和 PNG 内容。 |
 | 跨版备份 | [测试数据](https://github.com/BevalZ/clipkeep/blob/bdddc3bc9969209193a1fce8224c40c07d408919/native/tests/c6/fixtures.py)含 130 条文本、130 张图片、65 份图片文字。两版往返、重复合并和本机纠错优先均通过。经 v0.17.0 重新导出时，图片保留，`meta.ocrText` 全部丢失。再次合并新版原始备份可补回 65 份文字，没有新增重复记录。[恢复与回退步骤](RELIABILITY.md#c6-升级回滚与备份) |
-| v0.19.2 候选版 | [安装版](https://github.com/BevalZ/clipkeep/actions/runs/52522821630/job/162500671673)与[便携版](https://github.com/BevalZ/clipkeep/actions/runs/52522821630/job/162500671660)按 v0.19.1 → v0.19.2 → v0.19.1 → v0.19.2 再次通过上述演练。WebView2 中检查了导出前的保留提醒。选择经 v0.17.0 重新导出的文件时显示缺失提示，再选新版原件，预览显示 260 条重复记录和 65 张带文字图片，合并后 65 份文字完整恢复。 |
+| v0.19.2 发布前候选版 | [安装版](https://github.com/BevalZ/clipkeep/actions/runs/52522821630/job/162500671673)与[便携版](https://github.com/BevalZ/clipkeep/actions/runs/52522821630/job/162500671660)按 v0.19.1 → v0.19.2 → v0.19.1 → v0.19.2 再次通过上述演练。WebView2 中检查了导出前的保留提醒。选择经 v0.17.0 重新导出的文件时显示缺失提示，再选新版原件，预览显示 260 条重复记录和 65 张带文字图片，合并后 65 份文字完整恢复。 |
 | 公开下载 | [Ubuntu 对照](https://github.com/BevalZ/clipkeep/actions/runs/52522821630/job/162496289696)使用 v0.19.1 原始构建及匿名下载。原始构建通过，向便携版副本追加测试内容后因清单不符失败。未改动远端文件。在 Linux x64 上逐字节对照 v0.15.0、v0.17.0、v0.19.0、v0.19.1 的公开下载和原始 Actions 产物，四份清单和 11 个文件全部通过，含 APK、AAB 和签名说明。 |
 
 **候选包复核**　[独立 CI](https://github.com/BevalZ/clipkeep/actions/runs/52522821630)基于 `4dbc18f`，产品源码、版本文件和发布脚本与主分支本次改动一致。下载[候选构建](https://github.com/BevalZ/clipkeep/actions/runs/52522821630/artifacts/18145208882)后核对归档大小和 SHA-256。安装包内的程序和便携版均为 x64、版本 0.19.2，仅有 Tauri 打包类型标记不同，未做 Authenticode 签名。用 CRLF 换行重建前端，10 个 JS 和 CSS 文件与 EXE 内嵌资源逐字节一致。提取资源后配合模拟 IPC 跑过六组浏览器回归。
 
-**发布作业**　[独立校验](.github/workflows/release.yml)只在发布成功后运行，从同次构建重新计算清单。校验失败会令工作流失败，此时版本可能已经公开。网络故障解决后只重跑失败的校验作业。不要重新发布或移动标签。仅构建时跳过发布和校验。本次通过 CI 复核已有发布，未执行新发布。[复现命令和失败处理](RELIABILITY.md#c6-公开下载校验)
+**发布作业**　[Release 52533136687](https://github.com/BevalZ/clipkeep/actions/runs/52533136687)使用 `publish=true`、`include_android=false` 发布 Windows x64 v0.19.2。`version`、`desktop`、`publish` 和 `verify` 均成功，Android 作业按范围跳过。`verify` 从同次构建重新计算清单并以匿名下载核对公开文件。校验失败时版本可能已经公开，网络故障解决后只重跑失败的校验作业，不重新发布或移动标签。[复现命令和失败处理](RELIABILITY.md#c6-公开下载校验)
 
 **本地验证**　Manjaro Linux x86_64，Rust 1.100.1、JDK 21、Android SDK 35、Python 3.14、Node 22、Playwright 1.66.1。沿用 [C5 全量命令](#c5-故障注入回归)，核心单元 95 项、集成 19 项、桌面 147 项通过，含 Android v0.15.0 双向互通。两套格式和严格 Clippy、Windows GNU Clippy、版本、品牌、前端构建、六组浏览器回归、11 项发布脚本测试和 actionlint 均通过。部分 Rust 用例重叠。
 
-**证据与限制**　本机 `artifacts/c6/` 保留候选包、历史下载、日志和清单，可在该目录运行 `sha256sum --check --strict SHA256SUMS`。本机匿名下载 v0.19.1 成功后，再次复核时遇到连接超时，校验按预期返回失败。远端独立 CI 的匿名下载成功。CI 候选包的清单仅用于本次验收，正式发布时须以同次 Release 构建重新生成。
+**证据与限制**　本机 `artifacts/c6/` 保留候选包、历史下载、日志和清单，可在该目录运行 `sha256sum --check --strict SHA256SUMS`。正式发布由 Release 52533136687 从同次构建生成清单，公开安装版、便携版和 `SHA256SUMS` 已用匿名 `curl` 下载并严格校验，两个 EXE 与同次 Actions 构建 artifact 逐字节一致。
 
 ### 主分支 CI 收尾复核
 
 2026-12-29 12:57:33 UTC，主分支提交 [`9f86a86e9fb56f00474abdf85ec55d8c9574fe52`](https://github.com/BevalZ/clipkeep/commit/9f86a86e9fb56f00474abdf85ec55d8c9574fe52) 的 [CI run 52524636800](https://github.com/BevalZ/clipkeep/actions/runs/52524636800) 已完成，工作流最终结论为 **success**。四项作业均为 `completed/success`：[`windows`](https://github.com/BevalZ/clipkeep/actions/runs/52524636800/job/162502481996)、[`android`](https://github.com/BevalZ/clipkeep/actions/runs/52524636800/job/162502482401)、[`storage`](https://github.com/BevalZ/clipkeep/actions/runs/52524636800/job/162502482476)、[`browser`](https://github.com/BevalZ/clipkeep/actions/runs/52524636800/job/162502482514)。复核命令为 `gh run view 52524636800 --json databaseId,headBranch,headSha,status,conclusion,jobs,url`、`gh run view 52524636800 --json jobs --jq '.jobs[] | [.name,.status,.conclusion,.databaseId] | @tsv'` 和 `git ls-remote origin refs/heads/main`，复核时远端 `main` 与该提交一致。
 
-本次只推送并运行主分支 CI，**v0.19.2 未发布、未创建或移动标签，Windows 正式版仍为 v0.19.1**。没有触发或修改 Release。§5 分块表复核显示当前没有 `待执行` 块，N1、N2、N3、C1、C2、C3、C4、C5、C6、C7、C8 均已完成，因此本次不重复执行其他块，停在等待负责人发布授权。
+在该 CI 收尾复核时只推送并运行主分支 CI，v0.19.2 尚未发布。随后负责人授权 Windows x64 发布，Release 及公开下载校验已完成。§5 分块表复核显示当前没有 `待执行` 块，N1、N2、N3、C1、C2、C3、C4、C5、C6、C7、C8 均已完成，因此不重复执行其他块。
+
+### v0.19.2 正式发布核验
+
+2026-12-29 13:46:54 UTC，[Release 52533136687](https://github.com/BevalZ/clipkeep/actions/runs/52533136687) 从主分支 [`40c1f5c`](https://github.com/BevalZ/clipkeep/commit/40c1f5cb5bf95f0e6b56360f32203e41fcc66eca) 发布 Windows x64 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2)。`version`、`desktop`、`publish`、`verify` 均为 `completed/success`，Android 为 `skipped`。标签 [`v0.19.2`](https://github.com/BevalZ/clipkeep/tree/v0.19.2) 不可变地指向 `40c1f5c`，Release 不是草稿或预发布版。
+
+- **公开下载**　用匿名 `curl --fail --location` 下载[安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.19.2/clipkeep-0.19.2-windows-x64-setup.exe)、[便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.19.2/clipkeep-0.19.2-windows-x64-portable.exe)和 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.19.2/SHA256SUMS)，在下载目录执行 `sha256sum --strict --check SHA256SUMS`，两份 EXE 均为 `OK`。`SHA256SUMS` 的 SHA-256 为 `e68ebaaee96299cab964d8c5a43fee04920d91a16a1a0242a3f89d8dd5efba73`，大小 211 字节。
+- **安装版**　`clipkeep-0.19.2-windows-x64-setup.exe` 大小 3,008,749 字节，SHA-256 为 `0f2c87a1cede386e100253ec25b562b34acadb127b95e5773e6116b417c01ea7`。
+- **便携版**　`clipkeep-0.19.2-windows-x64-portable.exe` 大小 8,580,096 字节，SHA-256 为 `a217931f038e3fda61123a39665e46ba99cd8d62a9f58a5ae628a11f5f6e9477`。
+- **构建对照**　`gh run download 52533136687 --name release-windows-x64` 下载同次构建 artifact 后，安装版和便携版均通过 `cmp` 逐字节对照。GitHub Release 资产元数据的三个 `sha256` 摘要与上述结果一致。Android 仍为 v0.15.0，本次未构建或发布 Android 资产。
 
 ## v0.19.1 发布核验
 
@@ -412,7 +421,7 @@ verify_dir=$(mktemp -d) && (
 
 ## 续接
 
-本轮止于 [C6 验收](#c6-发布流水线与回滚演练)。v0.19.2 仅为 Windows 候选版，未创建标签。后续若获单独发布授权，先确认版本和候选提交，更新 README、发布说明中的候选标记和下载链接，再按 Windows x64 范围运行 Release，跟进到公开下载校验通过。不要重复发布或移动已有标签。下列命令复核当前公开版。
+本轮已完成 [C6 发布核验](#v0192-正式发布核验)。Windows v0.19.2 已发布，Android 保持 v0.15.0。不要重复发布或移动已有标签。下列命令可复核当前公开版。
 
 ```sh
 version=0.19.1
