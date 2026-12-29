@@ -48,10 +48,117 @@ mockIPC(async (cmd, args={}) => {
 }, {shouldMockEvents:true});
 '''
 
+
+def check_card_layout(page, history, rows):
+    # Use real wrapping and line clamping. A fixed-size mock cannot detect
+    # gaps, overlapping footers or a jump after rows above us are measured.
+    def settle():
+        history.evaluate('''() => new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)))''')
+
+    def geometry():
+        settle()
+        cards = history.evaluate('''list => [...list.querySelectorAll(".item")].map(el => {
+            const card = el.getBoundingClientRect();
+            const footer = el.querySelector(".item-footer").getBoundingClientRect();
+            return {id: el.dataset.id, top: card.top - list.getBoundingClientRect().top,
+                    height: card.height, footerInset: card.bottom - footer.bottom};
+        })''')
+        assert 1 <= len(cards) < 24
+        for card in cards:
+            assert card['footerInset'] >= 0, card
+        for a, b in zip(cards, cards[1:]):
+            assert abs(b['top'] - a['top'] - a['height'] - 6) < 1, (a, b)
+        return cards
+
+    def first_visible():
+        return next(c for c in geometry() if c['top'] + c['height'] > 0)
+
+    expect(rows.first).to_contain_text('记录-0')
+    page.mouse.move(1, 1)
+    page.set_viewport_size({'width': 340, 'height': 950})
+    page.evaluate(r'''() => {
+        qa.original = qa.historyRows;
+        qa.historyRows = qa.original.map((row, i) => {
+            const variations = [
+                {preview:'单行'}, {preview:'第一行\n第二行'},
+                {preview:'x'.repeat(500), truncated:true},
+                {preview:'短句', note:'备注 #工作', template:true},
+                {preview:'1234567890'.repeat(5)}, {preview:'#123456',color:'#123456'},
+                {kind:'image',source:'示例.png',width:640,height:480,hasOcr:true},
+                {preview:'敏感内容 · 按空格查看',masked:true},
+                {preview:'一\n二\n三\n四\n五',note:'长文 #工作'}
+            ];
+            return {...row, ...variations[i % variations.length]};
+        });
+        return qa.emit('clips-changed');
+    }''')
+    expect(rows.first).to_contain_text('单行')
+    for density, short, line, maximum in [('standard', 70, 21, 112),
+                                           ('comfortable', 80, 24, 152),
+                                           ('compact', 68, 0, 68)]:
+        page.evaluate('d => {qa.density = d; return qa.emit("settings-changed")}', density)
+        expect(page.locator('.shell')).to_have_class(f'shell {density}')
+        heights = [c['height'] for c in geometry()]
+        assert heights[:3] == [short, short + line, maximum], (density, heights)
+        assert heights[3] == short + (20 if line else 0)
+        assert heights[5:8] == [maximum, maximum, short]
+        assert max(heights) <= maximum
+        if line:
+            page.set_viewport_size({'width': 750, 'height': 950})
+            assert geometry()[4]['height'] == short < heights[4]
+            page.set_viewport_size({'width': 340, 'height': 950})
+            assert geometry()[4]['height'] == heights[4]
+
+    page.evaluate('qa.density="comfortable"; qa.emit("settings-changed")')
+    page.set_viewport_size({'width': 400, 'height': 600})
+    settle()
+    history.evaluate('el => el.scrollTop = 4821')
+    anchor = first_visible()
+    assert int(anchor['id']) < 6980
+    page.set_viewport_size({'width': 750, 'height': 600})
+    wide = first_visible()
+    assert wide['id'] == anchor['id'] and wide['top'] == anchor['top'], (anchor, wide)
+    page.evaluate('qa.emit("window-hidden")')
+    expect(rows).to_have_count(0)
+    page.evaluate('qa.emit("window-shown")')
+    expect(rows.first).to_be_visible()
+    assert first_visible() == wide
+    for _ in range(16):
+        page.keyboard.press('ArrowDown')
+    chosen = page.locator('.item.selected')
+    saved_id = chosen.get_attribute('data-id')
+    saved_top = next(c['top'] for c in geometry() if c['id'] == saved_id)
+    page.evaluate('qa.emit("window-hidden")')
+    expect(rows).to_have_count(0)
+    page.evaluate('qa.emit("window-shown")')
+    expect(chosen).to_have_attribute('data-id', saved_id)
+    new_top = next(c['top'] for c in geometry() if c['id'] == saved_id)
+    assert abs(new_top - saved_top) <= 1, (saved_id, saved_top, new_top)
+    page.keyboard.press('Enter')
+    assert page.evaluate('qa.calls.filter(c => c.cmd === "paste_clip").at(-1).args.id') == int(saved_id)
+    page.evaluate('qa.historyRows=qa.original; qa.density="standard"; qa.calls=[]; qa.emit("settings-changed")')
+    # Read positions saved by fixed-height releases, even when the old
+    # pixel inset is larger than the entire new single-line card.
+    page.evaluate('qa.emit("window-hidden")')
+    expect(rows).to_have_count(0)
+    page.evaluate("""() => {
+        localStorage.setItem('clipkeep.ui', JSON.stringify({scrollTop: 1510*118+108}));
+        return qa.emit('window-shown');
+    }""")
+    expect(rows.first).to_be_visible()
+    assert first_visible()['id'] == str(7000 - 1510)
+    page.set_viewport_size({'width': 400, 'height': 600})
+    page.get_by_role('button', name='回到列表顶部').click()
+    assert page.evaluate('window.layoutErrors') == []
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get('CLIPKEEP_QA_BROWSER_EXE'))
     page = browser.new_page(viewport={'width': 400, 'height': 600}, user_agent='Windows NT 10.0')
     errors = []
+    page.add_init_script("""window.layoutErrors = [];
+        window.addEventListener('error', e => window.layoutErrors.push(e.message));""")
     page.on('pageerror', lambda error: errors.append(str(error)))
 
     def intercept(route):
@@ -76,6 +183,7 @@ with sync_playwright() as p:
         assert abs(delta) <= 1, (text, delta)
         assert rows.count() < 24
 
+    check_card_layout(page, history, rows)
     expect(rows.first).to_contain_text('记录-0')
     search.fill('早期')
     expect(rows).to_have_count(2)
@@ -356,6 +464,7 @@ with sync_playwright() as p:
     page.keyboard.press('Enter')
     page.keyboard.press('Control+d')
     assert not page.evaluate('qa.calls.some(c => ["paste_clip","delete_clip"].includes(c.cmd))')
+    assert page.evaluate('window.layoutErrors') == []
     assert not errors, errors
     browser.close()
-    print('PASS: history location, paging, density, boundaries, preview, stale responses')
+    print('PASS: variable card heights, history location, paging, density, boundaries, preview, stale responses')

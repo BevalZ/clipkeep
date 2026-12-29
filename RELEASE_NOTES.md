@@ -1,3 +1,15 @@
+## 拾贴 ClipFerry v0.19.1（Windows x64）
+
+- **历史列表**　在「标准」和「舒适」密度下，单行文字卡片会自动变矮，一屏能看到更多记录。长文按窗口宽度换行，最多分别预览三行和四行。图片、色值和「紧凑」列表保留固定高度。
+- **浏览与定位**　混排不同高度的记录时，翻页、方向键选择、定位到历史和返回搜索结果都按卡片的实际位置计算。支持恢复旧版保存的浏览位置。
+- **紧凑模式**　缩小色块预览，避免它把卡片下方的操作按钮挤到下一条记录上。
+
+Windows 安装版支持应用内更新。便携版请先从托盘退出，再替换程序文件。原有历史、备份和设备配对继续使用。Windows 发布包未做 Authenticode 签名，下载校验值见 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.19.1/SHA256SUMS)。Android 继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
+
+[查看操作指南](https://github.com/BevalZ/clipkeep/blob/v0.19.1/README.md)
+
+---
+
 ## 拾贴 ClipFerry v0.19.0（Windows x64）
 
 在搜索框输入 `车票 -退票`，按 `Ctrl+Shift+F` 选「图片文字」，就能从已加入搜索的截图里找车票，同时排除包含「退票」的记录。
