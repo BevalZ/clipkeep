@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const PREVIEW_CHARS: usize = 400;
 const SCHEMA_VERSION: i64 = 6;
+// A negative SQLite cache_size is a budget in KiB, independent of page size.
+const STARTUP_CACHE: i64 = -256;
 const LIST_LIMIT: i64 = 1000;
 
 /// Favorites, pinned, and grouped items are kept forever and don't count toward the size budget;
@@ -154,7 +156,12 @@ fn preview_of(kind: &str, content: &str) -> Option<String> {
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let mut conn = Connection::open(path)?;
-    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA cache_size = -2048; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE;")?;
+    // Integrity checking and the startup repair scan stream the database.
+    // Keep their cache small, then restore the normal budget for interactive work.
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE;",
+    )?;
+    conn.pragma_update(None, "cache_size", STARTUP_CACHE)?;
     conn.set_prepared_statement_cache_capacity(8);
     // Fails fast on a damaged file so the caller can move it aside instead of crashing later.
     let check: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
@@ -170,6 +177,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     // Repair legacy/imported rows whose hashes disagree even though their content is equal.
     // Image files are collected by the caller after the database is opened.
     let _ = deduplicate(&conn)?;
+    conn.pragma_update(None, "cache_size", -2048)?;
     Ok(conn)
 }
 
@@ -389,8 +397,17 @@ fn repair_content_keys(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 pub fn referenced_files(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
-    let mut stmt = conn.prepare("SELECT content FROM clips WHERE kind = 'image'")?;
-    stmt.query_map([], |r| r.get(0))?.collect()
+    // Include pending deletions until their undo window closes. The partial
+    // image index already contains the filename, so no clip body is needed.
+    // This is a one-off startup walk. Don't retain its pages alongside
+    // the file set, or leave a modified page budget on a failed read.
+    let budget: i64 = conn.pragma_query_value(None, "cache_size", |row| row.get(0))?;
+    conn.pragma_update(None, "cache_size", STARTUP_CACHE)?;
+    let files = conn
+        .prepare("SELECT content FROM clips INDEXED BY idx_clips_image_file WHERE kind = 'image'")
+        .and_then(|mut stmt| stmt.query_map([], |r| r.get(0))?.collect());
+    conn.pragma_update(None, "cache_size", budget)?;
+    files
 }
 
 pub fn is_file_referenced(conn: &Connection, file: &str) -> rusqlite::Result<bool> {
@@ -883,6 +900,72 @@ struct QueryFilters {
     ocr_predicate: Option<String>,
 }
 
+// Each path applies the complete image test in the page statement.
+// The bounded probes may be stale on a standalone connection, but they
+// never determine which rows can be returned.
+fn image_page_candidates(
+    conn: &Connection,
+    offset: usize,
+    conditions: &str,
+    args: &[rusqlite::types::Value],
+) -> rusqlite::Result<String> {
+    let sparse = conn
+        .prepare_cached(
+            "SELECT CASE WHEN EXISTS(
+                  SELECT 1 FROM clips INDEXED BY idx_clips_image_file
+                  WHERE kind='image' LIMIT 1 OFFSET 1024
+             ) THEN 0 ELSE EXISTS(
+                  SELECT 1 FROM clips WHERE kind='text' LIMIT 1 OFFSET 1024
+             ) END",
+        )?
+        .query_row([], |row| row.get::<_, bool>(0))?;
+    if sparse {
+        // Sort narrow keys first, then load cards only for the requested page.
+        return Ok(format!(
+            "(SELECT id AS match_id FROM clips INDEXED BY idx_clips_image_file
+              WHERE kind='image' AND {conditions} {ORDER} LIMIT ? OFFSET ?)
+             CROSS JOIN clips ON clips.id=match_id {ORDER}"
+        ));
+    }
+    // For common terms a shallow page can stop early too. Sample a
+    // bounded set of images, never restrict the real query to these rows.
+    let common = || -> rusqlite::Result<bool> {
+        let sql = format!(
+            "SELECT count(*) >= 8 FROM (
+                SELECT id, kind, content, note, source, delete_at
+                FROM clips INDEXED BY idx_clips_image_file WHERE kind='image' LIMIT 16
+             ) AS clips WHERE {conditions}"
+        );
+        conn.prepare_cached(&sql)?
+            .query_row(rusqlite::params_from_iter(args), |row| row.get(0))
+    };
+    let predicate = if offset < 512 && (args.is_empty() || common()?) {
+        // Let shallow pages stop as soon as they have enough rows.
+        "kind='image'"
+    } else {
+        let dense = conn
+            .prepare_cached(
+                "SELECT count(*) >= 16 FROM (SELECT kind FROM clips ORDER BY id DESC LIMIT 32)
+                 WHERE kind='image'",
+            )?
+            .query_row([], |row| row.get::<_, bool>(0))?;
+        if !dense {
+            // Skip text bodies while walking the live order index.
+            "id IN (SELECT id FROM clips INDEXED BY idx_clips_image_file WHERE kind='image')"
+        } else if !args.is_empty() {
+            "kind='image'"
+        } else {
+            // Both endpoints of idx_clips_match prove an image-only history.
+            // CASE keeps the per-row lookup lazy even if SQLite reorders OR.
+            "CASE WHEN (SELECT min(kind) FROM clips)='image' AND (SELECT max(kind) FROM clips)='image'
+                  THEN 1 ELSE kind='image' END"
+        }
+    };
+    Ok(format!(
+        "clips INDEXED BY idx_clips_order WHERE {predicate} AND {conditions} {ORDER} LIMIT ? OFFSET ?"
+    ))
+}
+
 fn build_query_filters(
     conn: &Connection,
     scope: Scope,
@@ -1027,36 +1110,41 @@ pub(crate) fn list_at_page(
         return Ok(Vec::new());
     }
 
+    // Only plain /img or /ocr in the default scope and order qualify.
+    // Cleanup, custom orderings and any future filters keep the general path.
+    use crate::search::{KindFilter, ParsedQuery, Sort};
+    let plain_image = matches!(scope, Scope::All)
+        && parsed
+            == ParsedQuery {
+                kind: Some(KindFilter::Image),
+                ocr_only: parsed.ocr_only,
+                keyword: parsed.keyword,
+                ..Default::default()
+            };
+    let image_page = plain_image && !parsed.ocr_only;
+    // The image page supplies its own kind predicate. Reuse the ordinary
+    // keyword builder for exact, escaped, negative and cross-field terms.
+    let terms = ParsedQuery {
+        keyword: parsed.keyword,
+        ..Default::default()
+    };
     let QueryFilters {
         predicates: mut filters,
         mut args,
         order_index,
         ocr_predicate,
-    } = build_query_filters(conn, scope, &parsed, reference_ms)?;
+    } = build_query_filters(
+        conn,
+        scope,
+        if image_page { &terms } else { &parsed },
+        reference_ms,
+    )?;
     if parsed.clean {
         filters.push(format!("NOT {KEEP_FOREVER}"));
     }
+    let conditions = filters.join(" AND ");
+    let where_clause = format!("WHERE {conditions}");
 
-    // Opt in only when the two partial indexes cover every filter.
-    // New filters, cleanup, custom orderings and scopes keep the general query.
-    use crate::search::{KindFilter, ParsedQuery};
-    let plain_ocr = ocr_predicate.filter(|_| {
-        matches!(scope, Scope::All)
-            && parsed
-                == ParsedQuery {
-                    kind: Some(KindFilter::Image),
-                    ocr_only: true,
-                    keyword: parsed.keyword,
-                    ..Default::default()
-                }
-    });
-    let where_clause = if filters.is_empty() {
-        String::new()
-    } else {
-        format!("WHERE {}", filters.join(" AND "))
-    };
-
-    use crate::search::Sort;
     let order = match parsed.sort {
         Sort::Recent => ORDER,
         Sort::Frequent => "ORDER BY use_count DESC, updated_at DESC, id DESC",
@@ -1071,7 +1159,10 @@ pub(crate) fn list_at_page(
     // Never send saved OCR bodies in the list or fetch them for text clips.
     let has_ocr = "CASE WHEN kind='image' THEN EXISTS(SELECT 1 FROM image_ocr WHERE clip_id=clips.id) ELSE 0 END";
     if parsed.content_filters.is_empty() {
-        let candidates = if let Some(predicate) = &plain_ocr
+        let candidates = if image_page {
+            image_page_candidates(conn, offset, &conditions, &args)?
+        } else if plain_image
+            && let Some(predicate) = &ocr_predicate
             && use_ocr_index(conn, predicate, &args, offset)?
         {
             ocr_page_candidates(predicate)
@@ -1091,7 +1182,7 @@ pub(crate) fn list_at_page(
         );
         args.push((page_limit as i64).into());
         args.push((offset as i64).into());
-        if !parsed.has_filter() || plain_ocr.is_some() {
+        if !parsed.has_filter() || plain_image {
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt.query_map(rusqlite::params_from_iter(args), map_clip_row)?;
             return rows.collect();
@@ -1568,7 +1659,17 @@ pub fn next_delete(conn: &Connection) -> rusqlite::Result<Option<i64>> {
 }
 
 pub fn finish_deletes(conn: &Connection, now: i64) -> rusqlite::Result<Vec<String>> {
-    write_atomic(conn, || delete_where(conn, "delete_at <= ?1", [now]))
+    // Collect only filenames from the rows actually deleted. A separate
+    // kind='image' lookup can scan every image even when nothing is due.
+    write_atomic(conn, || {
+        let mut stmt = conn.prepare(
+            "DELETE FROM clips INDEXED BY idx_delete_at WHERE delete_at <= ?1
+             RETURNING CASE WHEN kind='image' THEN content END",
+        )?;
+        stmt.query_map([now], |row| row.get::<_, Option<String>>(0))?
+            .filter_map(Result::transpose)
+            .collect()
+    })
 }
 
 pub fn preview_expiry(conn: &Connection, cutoff: i64) -> rusqlite::Result<CleanSummary> {

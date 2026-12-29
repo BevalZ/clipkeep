@@ -3,6 +3,8 @@ use clipkeep_core_tests::db::{self, NewClip, RawClip, Scope};
 use rusqlite::{Connection, OpenFlags};
 use std::{hint::black_box, path::Path, time::Instant};
 
+#[path = "storage_perf/panel.rs"]
+mod panel;
 #[path = "storage_perf/search.rs"]
 mod search;
 
@@ -18,10 +20,14 @@ fn measure(name: &str, repeats: usize, mut run: impl FnMut()) {
 }
 
 fn report(name: &str, mut samples: Vec<f64>) {
+    report_unit(name, &mut samples, "ms");
+}
+
+fn report_unit(name: &str, samples: &mut [f64], unit: &str) {
     let repeats = samples.len();
     samples.sort_by(f64::total_cmp);
     println!(
-        "{name}: p50={:.3} ms p95={:.3} ms",
+        "{name}: p50={:.3} {unit} p95={:.3} {unit}",
         samples[repeats / 2],
         samples[(repeats * 95 / 100).min(repeats - 1)]
     );
@@ -44,29 +50,47 @@ fn main() {
         .map(|v| v.parse().unwrap())
         .unwrap_or(10_000);
     let mode = std::env::args().nth(3);
+    let mixed = mode.as_deref() == Some("--panel-mixed");
+    let panel = mixed || mode.as_deref() == Some("--panel");
+    let stride = if panel {
+        std::env::args()
+            .nth(4)
+            .map(|v| v.parse().unwrap())
+            .unwrap_or(10)
+    } else {
+        10
+    };
     let writes_only = mode.as_deref() == Some("--search-writes");
     let evaluate_search = mode.as_deref() == Some("--search") || writes_only;
-    if evaluate_search {
-        assert!(count >= 100, "--search requires at least 100 rows");
+    if evaluate_search || panel {
+        assert!(
+            count >= 100,
+            "search and panel benchmarks require at least 100 rows"
+        );
     }
     let directory = tempfile::Builder::new()
         .prefix("clipkeep-perf-")
-        .tempdir_in(root)
+        .tempdir_in(&root)
         .unwrap();
     let path = directory.path().join("history.db");
+    if mode.as_deref() == Some("--panel-sample") {
+        // A new process isolates the memory measurement from fixture generation.
+        std::fs::copy(Path::new(&root).join("history.db"), &path).unwrap();
+        return panel::sample(&path, count);
+    }
     let mut conn = db::open(&path).unwrap();
     let group = db::create_group(&conn, "benchmark").unwrap();
     let start = Instant::now();
     {
         let tx = conn.transaction().unwrap();
         for index in 0..count {
-            let image = index % 10 == 0;
+            let image = stride != 0 && index.is_multiple_of(stride);
             let mut content = if image {
                 format!("{:064x}.png", index)
             } else {
                 body(index)
             };
-            let meta = if evaluate_search {
+            let meta = if evaluate_search || panel {
                 search::fixture(index, image, &mut content)
             } else {
                 Default::default()
@@ -91,6 +115,9 @@ fn main() {
             )
             .unwrap();
         }
+        if mixed {
+            panel::shuffle(&tx, count);
+        }
         tx.commit().unwrap();
     }
     println!(
@@ -98,6 +125,10 @@ fn main() {
         rusqlite::version(),
         start.elapsed().as_secs_f64()
     );
+    if panel {
+        drop(conn);
+        return panel::run(&path, count, stride, mixed);
+    }
     if evaluate_search {
         // No timestamp-changing duplicate saves before the fixed search corpus.
         drop(conn);
