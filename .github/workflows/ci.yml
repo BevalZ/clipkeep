@@ -21,6 +21,43 @@ jobs:
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable runner required' }
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version
-          python -m pip install comtypes pillow pywin32
+          python -m pip install comtypes==1.5.1 pillow==13.0.0 pywin32==312
       - name: Verify public hashes before exercising isolated portable upgrades and backup restores
         run: python -Bu native/tests/c6/windows.py
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install pywin32==312 psutil
+      - name: Install, upgrade, roll back and upgrade again
+        run: python -Bu native/tests/c6/installer.py
+
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 -B scripts/test_release_assets.py -v
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 52472545047
+          github-token: ${{ github.token }}
+          pattern: release-*
+          merge-multiple: true
+          path: release-assets
+      - name: Verify anonymous downloads against original v0.19.1 Actions build
+        run: python3 -B scripts/release.py verify --windows-only

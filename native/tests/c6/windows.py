@@ -248,6 +248,13 @@ def run(root):
                 import_backup(panel, source, count, duplicates)
                 if repeat:
                     import_backup(panel, source, count, 260)
+                    if version == NEW:
+                        # Duplicate images must never overwrite an existing local correction.
+                        changed = deepcopy(expected)
+                        changed["clips"][1]["meta"]["ocrText"] = "冲突文字"
+                        conflict = root / f"{label}-conflict.ckbak"
+                        conflict.write_text(json.dumps(changed), encoding="utf-8")
+                        import_backup(panel, conflict, count, 260)
             if edit:
                 extra = dict(expected["clips"][0], text=edit)
                 addition = root / f"{label}-extra.ckbak"
@@ -256,11 +263,8 @@ def run(root):
                 expected["clips"].append(extra)
             panel.select("导出", out)
             prefix = f"已导出 {len(expected['clips'])} 条到 "
-            saved = panel.expect(prefix).split(prefix, 1)[1].split(" ", 1)[0]
-            print("SAVED", saved)
-            if not out.is_file() and Path(saved) == out.with_suffix(".ckbak.ckbak"):
-                Path(saved).rename(out)
-            assert out.is_file(), [file.name for file in root.glob("*.ckbak")]
+            panel.expect(prefix + str(out))
+            assert out.is_file()
         read_export(out, expected, first=first)
         check_db(folder, expected)
         return out

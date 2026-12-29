@@ -7,7 +7,10 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import tomllib
+
+from release_assets import asset_names, manifest, verify_public
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "release-assets"
@@ -49,22 +52,8 @@ def gh(*args):
 def publish(windows_only=False):
     value = version(windows_only=windows_only)
     tag = f"v{value}"
-    expected = ["windows-x64-setup.exe", "windows-x64-portable.exe"]
-    allowed = {f"clipkeep-{value}-{name}" for name in expected} | {"SHA256SUMS"}
-    if not windows_only:
-        expected.extend(["android.apk", "android.aab"])
-        allowed |= {f"clipkeep-{value}-android.apk", f"clipkeep-{value}-android.aab", "android-signature.txt"}
-    assert all(p.name in allowed for p in ASSETS.iterdir()), "Unexpected release artifact"
-    for name in expected:
-        path = ASSETS / f"clipkeep-{value}-{name}"
-        assert path.is_file() and path.stat().st_size > 0, f"Missing {path}"
-    checksums = []
-    for path in sorted(ASSETS.iterdir()):
-        if path.name != "SHA256SUMS":
-            with path.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            checksums.append(f"{digest}  {path.name}\n")
-    (ASSETS / "SHA256SUMS").write_text("".join(checksums))
+    checksums = manifest(ASSETS, asset_names(value, windows_only))
+    (ASSETS / "SHA256SUMS").write_bytes(checksums)
     # Refuse to replace an already published version or move an existing tag.
     releases = json.loads(gh("api", "repos/{owner}/{repo}/releases", "--paginate"))
     assert not any(r["tag_name"] == tag for r in releases), f"Release {tag} already exists"
@@ -82,9 +71,17 @@ def publish(windows_only=False):
     print(gh("release", "view", tag, "--json", "url", "--jq", ".url"))
 
 
+def verify(windows_only=False):
+    value = version(windows_only=windows_only)
+    checksums = manifest(ASSETS, asset_names(value, windows_only))
+    with tempfile.TemporaryDirectory(prefix="clipferry-verify-") as tmp:
+        verify_public(os.environ["GITHUB_REPOSITORY"], value, windows_only,
+                      hashlib.sha256(checksums).hexdigest(), Path(tmp) / "public")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["version", "collect", "publish"])
+    parser.add_argument("command", choices=["version", "collect", "publish", "verify"])
     parser.add_argument("--target")
     parser.add_argument("--platform")
     parser.add_argument("--windows-only", action="store_true")
@@ -93,5 +90,7 @@ if __name__ == "__main__":
         print(f"version={version(windows_only=args.windows_only)}")
     elif args.command == "collect":
         collect(args.target, args.platform, windows_only=args.windows_only)
-    else:
+    elif args.command == "publish":
         publish(windows_only=args.windows_only)
+    else:
+        verify(windows_only=args.windows_only)
