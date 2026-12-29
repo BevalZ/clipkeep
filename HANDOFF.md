@@ -2,6 +2,14 @@
 
 更新于 2026-12-29（UTC）。Windows x64 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
 
+## C4 Windows 实机路径补测
+
+**进行中。** 2026-12-29 UTC，从 C3 收尾提交 `94fdd22` 接续。只补输入法、焦点及发送 Ctrl+V 前检查的缺口，不改产品、工作流或版本，不发版。
+
+**已有覆盖**　保留 [Windows 手工验收登记](RELIABILITY.md#windows-桌面验收)和 [v0.18.2 复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)。复核 [N3 的原生桌面日志](https://github.com/BevalZ/clipkeep/actions/runs/52431626636/job/162192299363)，独立 QA 提交 `56bc765` 完成 14 项 Tauri 交互、10 次取消和 7 次正常发送或重试。该次测试用原生窗口模拟资源管理器。中文组词见[浏览器模拟记录](#n2-第-3-项--快速筛选)。这些结果不计作真实中文输入法或实际资源管理器验收。
+
+**下一步**　补充可重复的 Windows 脚本与报告步骤。当前主机为 Manjaro Linux x86_64，无法在本机操作 Windows 中文输入法、资源管理器和 WebView2。实机验收可用手工报告，待负责人提供报告或安排可交互桌面。在此之前保留 C4 进行中、C7 阻塞，勿重复领取。
+
 ## C3 局域网防重放
 
 **C3 已完成。** 2026-12-29 UTC，负责人委托 Morrow 代行决策门授权，本次明确授权 C3 设计与实现。发布仍须负责人单独授权。N3 收尾基线 [`94eabc9`](https://github.com/BevalZ/clipkeep/actions/runs/52434668054) → [`5783d6b`](https://github.com/BevalZ/clipkeep/commit/5783d6b0138c75985256a3f791f9147467a41a1b)。Windows 候选版仍为 v0.19.0。未修改 Android、数据库、配对文件格式、工作流或版本，未运行 Release。
@@ -46,7 +54,7 @@ gh release list --limit 1
 )
 ```
 
-**下一步**　按 [SPEC §5](SPEC.md#5-分块表顺序按-clip-12-重排先选型与设计后落地最后故障注入与发布演练做完整回归) 接续 C4，补齐 Windows 输入法、焦点与发送 Ctrl+V 前的检查。C8 的桌面实现已在 C3 提前完成，待 C4、C7 后以届时的候选版复核，复用以上互通用例，不重复开发。
+**收尾**　[`94fdd22`](https://github.com/BevalZ/clipkeep/commit/94fdd22b5ba0f86f9a5d7b24ed7991a83b904729) 仅更新本文件与 SPEC。[CI 52443531641](https://github.com/BevalZ/clipkeep/actions/runs/52443531641) 四项均通过。另存 6 份收尾记录，用 `(cd artifacts/c3/closure && sha256sum --check --strict SHA256SUMS)` 复核。已接续 [C4](#c4-windows-实机路径补测)。C8 的桌面实现已在 C3 提前完成，待 C4、C7 后以届时的候选版复核，复用以上互通用例，不重复开发。
 
 ## N3 性能机制优化
 
