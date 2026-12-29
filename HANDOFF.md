@@ -6,7 +6,7 @@
 
 候选版 v0.19.0。N2 已在 `a2a4d92` 完成。N3 从 `650c4cc` 开始，C2 与 C1 均已完成。**负责人 2026-12-29 决定维持现有全文扫描，不引入 unicode61 或 trigram 索引。** 详见 [C1 报告](PERFORMANCE.md#n3-c1--全文搜索评估)和[通过的 CI](https://github.com/BevalZ/clipkeep/actions/runs/52343537162)。
 
-**数据库路径已验收，N3 等待负责人决定 Windows 实机抽测安排。** `659b52a` 记录 G-C1，`8485f97` 完成数据库优化、基准和回归。主库保持 schema 6，未触碰用户数据库，版本保持 0.19.0。未改工作流、未运行 Release、未发布。
+**数据库路径已验收，N3 正在独立 QA 分支补测 Windows 整机表现。** `659b52a` 记录 G-C1，`8485f97` 完成数据库优化、基准和回归。主库保持 schema 6，未触碰用户数据库，版本保持 0.19.0。未改工作流、未运行 Release、未发布。
 
 ### 实际验证 · N3 数据库
 
@@ -41,9 +41,11 @@ python3 scripts/release.py version --windows-only
 
 本机原始记录在 `/tmp/clipferry-n3-scan.dImzowXD`。沿用 `before.log`、`before-{0,1,1000}.log`，补测和最终运行见 `final/before-{100000,100,mixed}.log`、`final/after-*.log`、`final/search-{full,writes}.log`、`final/overlap-*.log`、`final/check-final.log`。另见 `final/paired.log` 的逐页对照计数，以及 `final/same-conn.log`、`final/scan-tail.log` 和 `final/vm.log` 的补充核对。面板日志名末尾的数字是图片间隔。`pages.log` 的约 181 ms 为单独 SQL 探测，`v1*.log` 是中间候选，表格只比较基线和最终实现。临时记录可能随系统清理，复现无需这些文件。
 
-### N3 Windows 整机抽测待决策
+### N3 Windows 整机抽测
 
-[SPEC §1](SPEC.md#1-总目标) 的 clip-3 还要求实机端到端抽测。当前仅有数据库指标和 Windows 目标静态检查。待负责人决定是否授权单独安排 Windows 实机及独立 QA 分支，或将整机验收另列后续事项。本次没有操作 QA 分支。在同机、同数据下需分别记录两版启动到首屏可交互、隐藏后的常驻与峰值内存（含 WebView2）、搜索和翻页的 IPC 及渲染停顿。该项确认前不领取 C3。
+2026-12-29 负责人授权独立分支 `qa/n3-windows-04bf679` 在 GitHub Actions Windows 桌面实测，不发版。[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52418847645) 四项通过，含 Windows 144 项 Rust 测试。常规 CI 没有测量桌面性能。
+
+以 N2 结束时的 `a2a4d92` 和 N3 优化后的 `8485f97` 对照，覆盖 C2 及启动、图片分页。两版产品源码仅 `native/src/db.rs` 不同。用同一台机器、同一组合成历史和相同测量逻辑，记录启动到首屏可交互、隐藏后的常驻和运行峰值（含 WebView2）、搜索和翻页的 IPC 及渲染停顿。QA 脚本及工作流只保留在独立分支。
 
 ### 实际验证 · C1
 
