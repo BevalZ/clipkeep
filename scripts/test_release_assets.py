@@ -1,5 +1,7 @@
 """Exercise the release gate without uploading or contacting GitHub."""
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -49,7 +51,8 @@ class ReleaseAssetsTest(unittest.TestCase):
             path.write_bytes(self.files[path.name])
 
     def verify(self):
-        with TemporaryDirectory(dir=self.root) as directory, patch.object(release, "fetch", self.fetch):
+        with (TemporaryDirectory(dir=self.root) as directory,
+              patch.object(release, "fetch", self.fetch), redirect_stdout(StringIO())):
             dest = Path(directory) / "public"
             release.verify_public(self.repo, self.version, self.windows_only, self.expected, dest)
             self.assertEqual({p.name: p.read_bytes() for p in dest.iterdir()}, self.files)
@@ -61,6 +64,19 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.assertEqual(len(self.names), 5)
         self.assertIn("android-signature.txt", self.names)
         self.verify()
+
+    def test_download_failure_stops_verification(self):
+        calls = []
+
+        def fail_on_manifest(url, path, limit):
+            calls.append(path.name)
+            if path.name == "SHA256SUMS":
+                raise TimeoutError("unavailable")
+            self.fetch(url, path, limit)
+
+        with patch.object(release, "fetch", fail_on_manifest), self.assertRaises(TimeoutError):
+            release.verify_public(self.repo, self.version, True, self.expected, self.root / "public")
+        self.assertEqual(calls, ["release.json", "SHA256SUMS"])
 
     def test_incomplete_or_unexpected_build(self):
         self.build(False)

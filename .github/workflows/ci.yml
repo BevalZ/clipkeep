@@ -52,7 +52,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B scripts/test_release_assets.py -v
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           run-id: 52472545047
           github-token: ${{ github.token }}
@@ -61,3 +61,13 @@ jobs:
           path: release-assets
       - name: Verify anonymous downloads against original v0.19.1 Actions build
         run: python3 -B scripts/release.py verify --windows-only
+      - name: Reject a different local build even when the published files agree with one another
+        run: |
+          set -euo pipefail
+          printf 'test-only change' >> release-assets/clipkeep-0.19.1-windows-x64-portable.exe
+          if python3 -B scripts/release.py verify --windows-only > "$RUNNER_TEMP/check.log" 2>&1; then
+            echo 'An unexpected build was accepted'
+            exit 1
+          fi
+          grep -F 'published SHA256SUMS differs from the build' "$RUNNER_TEMP/check.log"
+          echo 'PASS the changed local copy was rejected'
