@@ -4,101 +4,90 @@ on:
     branches: [qa/c4-windows-30c5138]
 permissions:
   contents: read
+
 jobs:
-  upgrade:
+  desktop:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     env:
       PYTHONUTF8: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Upgrade from public v0.18.2 to public v0.19.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: ocr-focus-016
+          cache-on-failure: true
+      - name: Prepare isolated desktop
         run: |
-          $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
-          $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/upgrade"
-          $dest = Join-Path $dir 'app'
-          $settings = "$env:APPDATA/com.clipkeep.clipboard"
-          if (Test-Path $settings) { throw 'Expected a clean runner' }
-          New-Item -ItemType Directory $settings
-          '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$settings/settings.json"
-          'enabled' | Set-Content -Encoding utf8NoBOM "$settings/hotkey-diagnostics.enabled"
-          function Confirm-UpgradeState($stage) {
-            python -u native/tests/upgrade_check.py $stage
-            if ($LASTEXITCODE -ne 0) { throw "Upgrade check failed during $stage" }
-          }
-          $env:TEST_DB = "$settings/clipkeep.db"
-          $previous = "$dir/previous.exe"
-          Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.2/clipkeep-0.18.2-windows-x64-setup.exe' -OutFile $previous
-          if ((Get-FileHash $previous).Hash -ne 'cd0f2071e0d1ff56317175762c0c11c07592cda489c6679db2187575cbdb642a') { throw 'Previous digest mismatch' }
-          $new = "$dir/setup.exe"
-          $portable = "$dir/portable.exe"
-          $url = 'https://github.com/BevalZ/clipkeep/releases/download/v0.19.0/clipkeep-0.19.0-windows-x64'
-          Invoke-WebRequest "$url-setup.exe" -OutFile $new
-          Invoke-WebRequest "$url-portable.exe" -OutFile $portable
-          if ((Get-FileHash $new).Hash -ne 'bdc37fbcc6bcab2eb5972f238fbff9f7390f806da9bcdfcf540ba5d5a2b80541') { throw 'Installer digest mismatch' }
-          if ((Get-FileHash $portable).Hash -ne '1ab1c442e4a54eb70c5050be7471eda93d1956e46a5f8149ba03086784c7f1de') { throw 'Portable digest mismatch' }
-          Write-Host 'PASS checked all three public SHA-256 digests'
-          function Get-InstallKey {
-            $entries = @(Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' |
-                         Where-Object { $_.DisplayName -match 'ClipFerry|clipkeep' })
-            if ($entries.Count -ne 1) { throw "Expected one install entry, found $($entries.Count)" }
-            Write-Host "Registry display name $($entries[0].DisplayName), id $($entries[0].PSChildName)"
-            if ($entries[0].DisplayName -cne '拾贴 ClipFerry') { throw 'Unexpected app name' }
-            return $entries[0].PSChildName
-          }
-          function Invoke-InstallerCheck($file,$arguments) {
-            $proc = Start-Process $file -ArgumentList $arguments -PassThru
-            if (!$proc.WaitForExit(90000) -or $proc.ExitCode -ne 0) { throw "Installer failed $file" }
-          }
-          function Confirm-InstalledVersion($version) {
-            $path = "$dest/clipkeep.exe"
-            $actual = (Get-Item $path).VersionInfo.ProductVersion
-            if (!$actual.StartsWith($version) -or !(Test-Path "$dest/uninstall.exe")) { throw "Unexpected install $actual" }
-            Write-Output "PASS installed $actual"
-          }
-          Invoke-InstallerCheck $previous @('/S',"/D=$dest")
-          Confirm-InstalledVersion '0.18.2'
-          $oldKey = Get-InstallKey
-          # Only test history migration on the disposable runner.
-          Remove-Item "$dest/autostart.pending" -ErrorAction SilentlyContinue
-          $app = Start-Process "$dest/clipkeep.exe" -ArgumentList '--minimized' -PassThru
-          try {
-            Confirm-UpgradeState 'ready'
-            if ($app.HasExited) { throw 'Previous release did not start' }
-            Set-Clipboard -Value 'ClipFerry isolated upgrade marker'
-            Confirm-UpgradeState 'before'
-          } finally {
-            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
-          }
-          Remove-Item "$settings/hotkey-diagnostics.log"
-          Invoke-InstallerCheck $new @('/P','/R')
-          Confirm-InstalledVersion '0.19.0'
-          if ((Get-InstallKey) -ne $oldKey) { throw 'Install key changed' }
-          $version = (Get-Item "$dest/clipkeep.exe").VersionInfo
-          if ($version.ProductName -cne '拾贴 ClipFerry' -or $version.CompanyName -cne 'BevalZ' -or $version.FileDescription -cne $version.ProductName) { throw 'Installed metadata wrong' }
-          Write-Host "PASS installed and portable file metadata: $($version.ProductName) $($version.CompanyName)"
-          if ((Get-Item $portable).VersionInfo.ProductName -cne $version.ProductName) { throw 'Portable metadata wrong' }
-          Confirm-UpgradeState 'ready'
-          $updated = Get-Process -Name clipkeep -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dest\clipkeep.exe" }
-          if (!$updated) { throw 'Expected an automatic restart after update' }
-          try {
-            Set-Clipboard -Value 'ClipFerry verified after upgrade'
-            Confirm-UpgradeState 'after'
-          } finally {
-            $updated | Stop-Process
-          }
+          if (Test-Path "$env:APPDATA/com.clipkeep.clipboard.focus-qa") { throw 'Unexpected QA profile' }
+          whoami
+          Get-Process -Id $pid | Select-Object SessionId
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version
+          Get-Process explorer,ctfmon -ErrorAction Continue | Format-List Name,Id,SessionId
+          $langs = New-WinUserLanguageList 'en-US'
+          $langs.Add('zh-CN')
+          Set-WinUserLanguageList -LanguageList $langs -Force
+          Get-WinUserLanguageList | Format-List LanguageTag,InputMethodTips
+          $ime = Get-Item "$env:WINDIR/System32/InputMethod/CHS/ChsIME.exe"
+          $ime.VersionInfo | Format-List FileVersion,ProductName
+          "PINYIN_VERSION=$($ime.VersionInfo.FileVersion)" >> $env:GITHUB_ENV
+          npm --prefix ui ci
+          python -m pip install playwright==1.65.2
 
-      - name: Inspect installed desktop language support
-        if: always()
+      - name: Build the test executable and native controls
         run: |
-          Get-Process -Id $PID | Select-Object SessionId
-          Get-Process explorer,ctfmon -ErrorAction SilentlyContinue | Select-Object Name,Id,SessionId
-          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version
-          Get-WinUserLanguageList
-          Get-WindowsCapability -Online -Name 'Language.Basic*zh-CN*' -ErrorAction Continue
-          Get-ChildItem "$env:WINDIR/System32/InputMethod/CHS" -ErrorAction SilentlyContinue | Select-Object Name
-          Get-ChildItem "$env:WINDIR/IME" -ErrorAction SilentlyContinue | Select-Object Name
-          Write-Host "Microsoft Pinyin binary installed:" (Test-Path "$env:WINDIR/System32/InputMethod/CHS/ChsIME.exe")
+          $qaConfig = Get-Content native/tauri.conf.json -Raw | ConvertFrom-Json
+          $qaConfig.identifier = 'com.clipkeep.clipboard.focus-qa'
+          $qaConfig.productName = 'clipkeep Focus QA'
+          $qaConfig.app.windows[0].title = 'clipkeep Focus QA'
+          $qaConfig.app.windows[0] | Add-Member additionalBrowserArgs '--remote-debugging-port=9224'
+          $env:TAURI_CONFIG = $qaConfig | ConvertTo-Json -Depth 12 -Compress
+          cargo build --manifest-path native/Cargo.toml --locked --bin clipkeep --example focus_probe
+          if ($LASTEXITCODE -ne 0) { throw 'Debug build failed' }
+          cargo test --manifest-path native/Cargo.toml --locked --lib clipboard::paste::tests
+          if ($LASTEXITCODE -ne 0) { throw 'Paste tests failed' }
+      - name: Verify native EDIT targets, Explorer F2 and Microsoft Pinyin in the QA WebView
+        run: |
+          $dir = "$env:APPDATA/com.clipkeep.clipboard.focus-qa"
+          New-Item -ItemType Directory $dir -Force
+          '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/settings.json"
+          'enabled' | Set-Content -Encoding utf8NoBOM "$dir/hotkey-diagnostics.enabled"
+          $vite = Start-Process node -ArgumentList 'node_modules/vite/bin/vite.js' -WorkingDirectory (Resolve-Path ui) -PassThru -NoNewWindow
+          try {
+            for ($i=0; $i -lt 30; $i++) {
+              try { Invoke-WebRequest http://localhost:1420/ -TimeoutSec 1 -UseBasicParsing | Out-Null; break } catch { Start-Sleep 1 }
+            }
+            $app = Start-Process native/target/debug/clipkeep.exe -PassThru -NoNewWindow
+            for ($i=0; $i -lt 30; $i++) {
+              try { $list = Invoke-RestMethod http://127.0.0.1:9224/json/list -TimeoutSec 1; if ($list.url -contains 'http://localhost:1420/') {break} } catch {}
+              Start-Sleep 1
+            }
+            $list | Select-Object url,title
+            Start-Sleep 2
+            if ($app.HasExited) { throw 'QA process exited' }
+            python -u native/tests/c4_desktop.py $app.Id native/target/debug/examples/focus_probe.exe
+            if ($LASTEXITCODE -ne 0) { throw 'C4 check incomplete' }
+          } finally {
+            if ($app -and !$app.HasExited) { $app.Kill() }
+            if (!$vite.HasExited) { $vite.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: c4-windows-report
+          path: ${{ runner.temp }}/c4-report/*
+          if-no-files-found: warn
+          retention-days: 30

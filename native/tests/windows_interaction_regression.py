@@ -45,7 +45,7 @@ OBSERVE_COMPOSITION = """el => {
 }"""
 
 
-def check_ime(page, target, user):
+def check_ime(page, target, user, drive=None):
     token = uuid.uuid4().hex[:12]
 
     def seed(text):
@@ -68,6 +68,8 @@ def check_ime(page, target, user):
     expect(other).to_be_visible()
     expect(page.locator(".filter-trigger")).to_be_enabled()
     search.evaluate(OBSERVE_COMPOSITION)
+    if drive:
+        drive()
     print("在搜索框中用中文输入法键入 piao，停一秒后用候选键选「票」。不要粘贴或按第二次确认。", flush=True)
     page.wait_for_function("""() => {
         const el = document.querySelector('.search input');

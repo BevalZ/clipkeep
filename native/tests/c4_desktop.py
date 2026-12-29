@@ -1,0 +1,182 @@
+"""Drive only a GitHub-hosted desktop with native keys and generated content."""
+from contextlib import closing
+import ctypes as c
+from ctypes import wintypes as w
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import time
+import traceback
+from datetime import datetime, timezone
+
+from windows_interaction_regression import (
+    Probe, check_ime, check_paste, explorer_editor, expect, qa_page, sync_playwright, wait_for,
+)
+
+if not (__debug__ and os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"):
+    raise SystemExit("Use a disposable Windows runner")
+app_pid = int(sys.argv[1])
+probe = Path(sys.argv[2]).resolve(strict=True)
+root = Path(os.environ["RUNNER_TEMP"])
+out = root/"c4-report"
+out.mkdir()
+user = c.windll.user32
+user.GetShellWindow.restype = user.GetForegroundWindow.restype = w.HWND
+user.GetKeyboardLayout.restype = c.c_void_p
+user.GetClipboardSequenceNumber.restype = w.DWORD
+user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
+user.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
+user.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
+report = {"commit": os.environ["GITHUB_SHA"], "platform": platform.platform(),
+          "ime": "Microsoft Pinyin " + os.environ["PINYIN_VERSION"],
+          "started": datetime.now(timezone.utc).isoformat(), "result":"INCOMPLETE"}
+
+class Keyboard(c.Structure):
+    _fields_ = [('vk', c.c_ushort), ('scan', c.c_ushort), ('flags', c.c_uint),
+                ('time', c.c_uint), ('info', c.c_size_t)]
+
+class Input(c.Structure):
+    _fields_ = [('kind', c.c_uint), ('keyboard', Keyboard), ('padding', c.c_uint64)]
+
+def keys(*codes):
+    assert c.sizeof(Input)==40
+    events = [(vk,0) for vk in codes]+[(vk,2) for vk in reversed(codes)]
+    items = (Input * len(events))(*(Input(1,Keyboard(key,user.MapVirtualKeyW(key,0),flags)) for key,flags in events))
+    assert user.SendInput(len(items),items,40)==len(items)
+
+def pid(window):
+    n=w.DWORD()
+    user.GetWindowThreadProcessId(window,c.byref(n))
+    return n.value
+
+def current_language():
+    thread=user.GetWindowThreadProcessId(user.GetForegroundWindow(),None)
+    return user.GetKeyboardLayout(thread) & 0xffff
+
+def caption(window, fn):
+    value=c.create_unicode_buffer(512)
+    fn(window,value,len(value))
+    return value.value
+
+def verify_explorer(page):
+    directory=root/'ClipFerry-C4-Explorer'
+    directory.mkdir()
+    sample=directory/'ClipFerry-rename-test.txt'
+    sample.write_text('temporary',encoding='utf-8')
+    shell=pid(user.GetShellWindow())
+    assert shell
+    print("Desktop shell PID",shell)
+    def active():
+        fg=user.GetForegroundWindow()
+        return fg if fg and pid(fg)==shell and directory.name in caption(fg,user.GetWindowTextW) else None
+    subprocess.Popen(['explorer.exe','/select,',str(sample)])
+    window=wait_for("test folder",active,timeout=20)
+    time.sleep(1)
+    assert window==active() and not page.evaluate("api.isMainVisible()")
+    keys(0x71)
+    editor=wait_for('native file name Edit', lambda:explorer_editor(user),timeout=8)
+    assert editor[0]==window
+    def edit():
+        assert explorer_editor(user)==editor
+        value = c.create_unicode_buffer(256)
+        user.SendMessageW(w.HWND(editor[1]),13,len(value),c.byref(value))
+        start,end=w.DWORD(),w.DWORD()
+        user.SendMessageW(w.HWND(editor[1]),0xb0,c.byref(start),c.byref(end))
+        assert value.value in (sample.stem,sample.name)
+        return [start.value,end.value]
+    sel=edit()
+    assert sel[1]>sel[0]
+    seq=user.GetClipboardSequenceNumber()
+    assert seq
+    print('Explorer PID, root class, edit class, selection',shell,caption(window,user.GetClassNameW),caption(editor[1],user.GetClassNameW),sel)
+    with closing(Probe(probe)) as action:
+        assert edit()==sel
+        assert action.call("hotkey")
+        wait_for('panel over edit',lambda:page.evaluate('api.isMainVisible()'))
+        expect(page.locator('.search input')).to_be_disabled()
+        expect(page.get_by_role('status')).to_contain_text("资源管理器正在重命名")
+        assert page.evaluate('api.getRenameSafeMode()') and not page.evaluate('document.hasFocus()')
+        for _ in range(15):
+            assert sel==edit()
+            time.sleep(.05)
+        assert action.call("hotkey")
+        wait_for('panel dismissed',lambda:not page.evaluate('api.isMainVisible()'))
+        time.sleep(.2)
+        assert sel==edit() and seq==user.GetClipboardSequenceNumber()
+        keys(27)
+        wait_for('F2 canceled',lambda: explorer_editor(user) is None)
+        assert sample.read_text()=='temporary'
+    user.PostMessageW(w.HWND(window),0x10,0,0)
+    return dict(shellPID=shell,selection=sel,editPreserved=True,searchDisabled=True,
+                sequenceUnchanged=True,renameCanceled=True)
+
+def pinyin(page):
+    def type_pinyin():
+        assert pid(user.GetForegroundWindow())==app_pid
+        print("Current input language",hex(current_language()))
+        if current_language()!=0x804:
+            keys(0x5b,0x20)
+            time.sleep(1.5)
+        lang=current_language()
+        print("Selected input language",hex(lang))
+        assert lang==0x804
+        search=page.locator('.search input')
+        expect(search).to_be_focused()
+        def enter_word():
+            for char in 'PIAO':
+                assert pid(user.GetForegroundWindow())==app_pid
+                keys(ord(char))
+                time.sleep(.15)
+            time.sleep(1)
+            print('Physical key result',search.evaluate('el=>[el.value,el.c4]'))
+        enter_word()
+        if not search.evaluate('el=>el.c4.started') and search.input_value()=='piao':
+            for _ in range(4): keys(8)
+            keys(0x10)
+            time.sleep(.4)
+            enter_word()
+        assert search.evaluate('el=>el.c4.updated && el.c4.filterBlocked && !el.c4.ended')
+        assert pid(user.GetForegroundWindow())==app_pid
+        keys(0x31)
+        time.sleep(.5)
+        print('After selecting first candidate',search.evaluate('el=>[el.value,el.c4]'))
+        assert search.input_value()=='票'
+    with closing(Probe(probe,'--target')) as target:
+        try:
+            result=check_ime(page,target,user,drive=type_pinyin)
+            assert result['endTrusted']
+            return result
+        finally:
+            target.call('restore-clipboard')
+
+def attempt(name,fn):
+    try:
+        value=fn()
+        print('PASS',name,value)
+        report[name]=value
+    except Exception as exc:
+        report[name]={"failure":type(exc).__name__}
+        traceback.print_exc()
+        failed.append(name)
+    finally:
+        save()
+
+def save():
+    (out/'c4.json').write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding='utf-8')
+
+failed=[]
+attempt('paste',lambda: check_paste(probe,text_only=True))
+for name,fn in [('explorer',verify_explorer),('composition',pinyin)]:
+    with sync_playwright() as p:
+        page,_=qa_page(p)
+        report['webview']=page.evaluate('navigator.userAgent')
+        report['version']=page.evaluate("async () => (await import('/node_modules/@tauri-apps/api/app.js')).getVersion()")
+        attempt(name,lambda:fn(page))
+report['finished']=datetime.now(timezone.utc).isoformat()
+report['result']='INCOMPLETE' if failed else 'PASS'
+save()
+assert not failed,failed
