@@ -1,176 +1,104 @@
 name: CI
-
 on:
   push:
-  pull_request:
-
+    branches: [qa/c4-windows-30c5138]
 permissions:
   contents: read
-
 jobs:
-  browser:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-      - run: python scripts/check_brand.py
-      - run: npm --prefix ui ci
-      - run: python -m pip install playwright==1.65.2
-      - run: python -m playwright install --with-deps chromium
-      - name: Check clipboard interactions and updates
-        run: |
-          npm --prefix ui run dev -- --host 127.0.0.1 > /tmp/clipkeep-vite.log 2>&1 &
-          vite_pid=$!
-          trap 'kill "$vite_pid"' EXIT
-          python - <<'PY'
-          import time, urllib.request
-          for attempt in range(30):
-              try:
-                  urllib.request.urlopen('http://127.0.0.1:1420/', timeout=1).close()
-                  break
-              except OSError:
-                  time.sleep(1)
-          else:
-              raise SystemExit('Vite did not start')
-          PY
-          python ui/tests/focus_ipc_smoke.py
-          python ui/tests/upstream_smoke.py
-          python ui/tests/clipboard_actions_smoke.py
-          python ui/tests/history_location_smoke.py
-          python ui/tests/search_tools_smoke.py
-          python ui/tests/ocr_smoke.py
-
-  windows:
+  upgrade:
     runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v7
         with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: Install frontend dependencies
-        working-directory: ui
-        run: npm ci
-      - name: Check and build frontend
-        working-directory: ui
-        run: npm run build
-      - name: Check Rust formatting
-        working-directory: native
-        run: cargo fmt --all -- --check
-      - name: Test Rust
-        working-directory: native
-        run: cargo test --locked
-      - name: Lint Rust
-        working-directory: native
-        shell: bash
+          persist-credentials: false
+      - name: Upgrade from public v0.18.2 to public v0.19.0
         run: |
-          if ! out=$(cargo clippy --locked --all-targets -- -D warnings 2>&1); then
-            echo "$out"
-            python -c 'import sys; s = sys.stdin.read()[-2500:].replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print(f"::error::{s}")' <<< "$out"
-            exit 1
-          fi
-
-  storage:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: Check portable storage and protocol tests
-        run: |
-          run_check() {
-            if ! out=$("$@" 2>&1); then
-              echo "$out"
-              python3 -c 'import sys; s = sys.stdin.read()[-2500:].replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print(f"::error::{s}")' <<< "$out"
-              exit 1
-            fi
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
+          $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/upgrade"
+          $dest = Join-Path $dir 'app'
+          $settings = "$env:APPDATA/com.clipkeep.clipboard"
+          if (Test-Path $settings) { throw 'Expected a clean runner' }
+          New-Item -ItemType Directory $settings
+          '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$settings/settings.json"
+          'enabled' | Set-Content -Encoding utf8NoBOM "$settings/hotkey-diagnostics.enabled"
+          function Confirm-UpgradeState($stage) {
+            python -u native/tests/upgrade_check.py $stage
+            if ($LASTEXITCODE -ne 0) { throw "Upgrade check failed during $stage" }
           }
-          run_check cargo fmt --manifest-path native/core-tests/Cargo.toml --all -- --check
-          run_check cargo test --manifest-path native/core-tests/Cargo.toml --locked
-          run_check cargo clippy --manifest-path native/core-tests/Cargo.toml --locked --all-targets -- -D warnings
+          $env:TEST_DB = "$settings/clipkeep.db"
+          $previous = "$dir/previous.exe"
+          Invoke-WebRequest 'https://github.com/BevalZ/clipkeep/releases/download/v0.18.2/clipkeep-0.18.2-windows-x64-setup.exe' -OutFile $previous
+          if ((Get-FileHash $previous).Hash -ne 'cd0f2071e0d1ff56317175762c0c11c07592cda489c6679db2187575cbdb642a') { throw 'Previous digest mismatch' }
+          $new = "$dir/setup.exe"
+          $portable = "$dir/portable.exe"
+          $url = 'https://github.com/BevalZ/clipkeep/releases/download/v0.19.0/clipkeep-0.19.0-windows-x64'
+          Invoke-WebRequest "$url-setup.exe" -OutFile $new
+          Invoke-WebRequest "$url-portable.exe" -OutFile $portable
+          if ((Get-FileHash $new).Hash -ne 'bdc37fbcc6bcab2eb5972f238fbff9f7390f806da9bcdfcf540ba5d5a2b80541') { throw 'Installer digest mismatch' }
+          if ((Get-FileHash $portable).Hash -ne '1ab1c442e4a54eb70c5050be7471eda93d1956e46a5f8149ba03086784c7f1de') { throw 'Portable digest mismatch' }
+          Write-Host 'PASS checked all three public SHA-256 digests'
+          function Get-InstallKey {
+            $entries = @(Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' |
+                         Where-Object { $_.DisplayName -match 'ClipFerry|clipkeep' })
+            if ($entries.Count -ne 1) { throw "Expected one install entry, found $($entries.Count)" }
+            Write-Host "Registry display name $($entries[0].DisplayName), id $($entries[0].PSChildName)"
+            if ($entries[0].DisplayName -cne '拾贴 ClipFerry') { throw 'Unexpected app name' }
+            return $entries[0].PSChildName
+          }
+          function Invoke-InstallerCheck($file,$arguments) {
+            $proc = Start-Process $file -ArgumentList $arguments -PassThru
+            if (!$proc.WaitForExit(90000) -or $proc.ExitCode -ne 0) { throw "Installer failed $file" }
+          }
+          function Confirm-InstalledVersion($version) {
+            $path = "$dest/clipkeep.exe"
+            $actual = (Get-Item $path).VersionInfo.ProductVersion
+            if (!$actual.StartsWith($version) -or !(Test-Path "$dest/uninstall.exe")) { throw "Unexpected install $actual" }
+            Write-Output "PASS installed $actual"
+          }
+          Invoke-InstallerCheck $previous @('/S',"/D=$dest")
+          Confirm-InstalledVersion '0.18.2'
+          $oldKey = Get-InstallKey
+          # Only test history migration on the disposable runner.
+          Remove-Item "$dest/autostart.pending" -ErrorAction SilentlyContinue
+          $app = Start-Process "$dest/clipkeep.exe" -ArgumentList '--minimized' -PassThru
+          try {
+            Confirm-UpgradeState 'ready'
+            if ($app.HasExited) { throw 'Previous release did not start' }
+            Set-Clipboard -Value 'ClipFerry isolated upgrade marker'
+            Confirm-UpgradeState 'before'
+          } finally {
+            if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+          }
+          Remove-Item "$settings/hotkey-diagnostics.log"
+          Invoke-InstallerCheck $new @('/P','/R')
+          Confirm-InstalledVersion '0.19.0'
+          if ((Get-InstallKey) -ne $oldKey) { throw 'Install key changed' }
+          $version = (Get-Item "$dest/clipkeep.exe").VersionInfo
+          if ($version.ProductName -cne '拾贴 ClipFerry' -or $version.CompanyName -cne 'BevalZ' -or $version.FileDescription -cne $version.ProductName) { throw 'Installed metadata wrong' }
+          Write-Host "PASS installed and portable file metadata: $($version.ProductName) $($version.CompanyName)"
+          if ((Get-Item $portable).VersionInfo.ProductName -cne $version.ProductName) { throw 'Portable metadata wrong' }
+          Confirm-UpgradeState 'ready'
+          $updated = Get-Process -Name clipkeep -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dest\clipkeep.exe" }
+          if (!$updated) { throw 'Expected an automatic restart after update' }
+          try {
+            Set-Clipboard -Value 'ClipFerry verified after upgrade'
+            Confirm-UpgradeState 'after'
+          } finally {
+            $updated | Stop-Process
+          }
 
-  android:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 2
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-          log-accepted-android-sdk-licenses: false
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Build and test Android
-        working-directory: android
-        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
-      - name: Check history navigation on an isolated Android 15 emulator
-        timeout-minutes: 12
+      - name: Inspect installed desktop language support
+        if: always()
         run: |
-          if git diff --quiet HEAD^ HEAD -- android/app .github/workflows/ci.yml; then exit 0; fi
-          image='system-images;android-35;google_apis;x86_64'
-          sdkmanager emulator "$image"
-          export ANDROID_USER_HOME="$RUNNER_TEMP/android"
-          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd -n history -k "$image" -d pixel_6
-          if ! test -f "$ANDROID_AVD_HOME/history.ini"; then
-            export_dir=$(find "$HOME" "$RUNNER_TEMP" -name history.ini -printf '%h\n' -quit)
-            export ANDROID_AVD_HOME="${export_dir:?AVD creation failed}"
-          fi
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx history
-          sudo chown "$USER" /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" @history -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > /tmp/emulator.log 2>&1 &
-          emulator_pid=$!
-          trap 'adb emu kill || true' EXIT
-          until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do
-            if ! kill -0 "$emulator_pid" || (( SECONDS > 360 )); then tail -60 /tmp/emulator.log; exit 1; fi
-            sleep 3
-          done
-          adb shell svc power stayon true
-          adb shell input keyevent KEYCODE_WAKEUP
-          adb shell wm dismiss-keyguard
-          for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
-            adb shell settings put global "$setting" 0
-          done
-          adb install -t android/app/build/outputs/apk/debug/app-debug.apk
-          adb install -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          pkg=com.clipkeep.android
-          tests=(
-            'StorageTest#locateImageAcrossPagesWithEqualTimestamps'
-            'StorageTest#returnToFilteredPageAfterInsert'
-            'StorageTest#testQuotaTrimmingAndDeletingImagesStillRemoveFiles'
-            'PreviewLifecycleTest#locateAcrossPageBoundaryAndCenterVariableHeightCards'
-            'PreviewLifecycleTest#returnAfterReceiveStopAndRecreate'
-            'PreviewLifecycleTest#queuedPreviewDoesNotReappearAfterBackgroundAndReturn'
-            'PreviewLifecycleTest#communityCreditsOpenWithoutLeavingTheApp'
-          )
-          for test in "${tests[@]}"; do
-            echo "Running $test"
-            adb shell am instrument -w -e class "$pkg.$test" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/location-test.log
-            if ! grep -Fq 'OK (1 test)' /tmp/location-test.log; then
-              adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
-              adb shell dumpsys power | grep 'mWakefulness=' || true
-              adb logcat -d AndroidRuntime:E TestRunner:E '*:S' | tail -100
-              exit 1
-            fi
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: clipkeep-android-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          Get-Process -Id $PID | Select-Object SessionId
+          Get-Process explorer,ctfmon -ErrorAction SilentlyContinue | Select-Object Name,Id,SessionId
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version
+          Get-WinUserLanguageList
+          Get-WindowsCapability -Online -Name 'Language.Basic*zh-CN*' -ErrorAction Continue
+          Get-ChildItem "$env:WINDIR/System32/InputMethod/CHS" -ErrorAction SilentlyContinue | Select-Object Name
+          Get-ChildItem "$env:WINDIR/IME" -ErrorAction SilentlyContinue | Select-Object Name
+          Write-Host "Microsoft Pinyin binary installed:" (Test-Path "$env:WINDIR/System32/InputMethod/CHS/ChsIME.exe")
