@@ -22,7 +22,29 @@ def wait_for(label, read, timeout=10):
     raise AssertionError(label)
 
 
-def run(probe_path):
+def qa_page(playwright):
+    if not __debug__:
+        raise RuntimeError("Run QA with Python assertions enabled")
+    browser = playwright.chromium.connect_over_cdp(os.environ.get("CLIPKEEP_QA_CDP", "http://127.0.0.1:9224"))
+    pages = [page for ctx in browser.contexts for page in ctx.pages if page.url == "http://localhost:1420/"]
+    if len(pages) != 1:
+        raise RuntimeError("Expected one QA WebView2 page at http://localhost:1420/")
+    page = pages[0]
+    page.evaluate('async () => { window.api = (await import("/src/api.ts")).api }')
+    view = page.evaluate("api.getSettings()")
+    expected = Path(os.environ["APPDATA"]) / "com.clipkeep.clipboard.focus-qa"
+    if Path(view["dataDir"]).resolve() != expected.resolve() or view["portableData"]:
+        raise RuntimeError("Refusing to operate outside the isolated QA profile")
+    settings = view["settings"]
+    assert settings["hotkeyEnabled"] and settings["hotkey"] == "ctrl+alt+v"
+    assert not settings["keepOnBlur"] and not page.evaluate("api.getCapturePaused()")
+    if page.evaluate("api.isMainVisible()"):
+        page.evaluate("api.hideWindow().catch(() => {})")
+    wait_for("QA panel did not hide", lambda: not page.evaluate("api.isMainVisible()"), timeout=4)
+    return page, settings
+
+
+def run(probe_path, *, text_only=False):
     user = c.windll.user32
     sequence = user.GetClipboardSequenceNumber
     sequence.restype = c.c_uint
@@ -31,19 +53,13 @@ def run(probe_path):
     png = user.RegisterClipboardFormatW("PNG")
     assert png
     with sync_playwright() as p:
-        browser = p.chromium.connect_over_cdp(os.environ.get("CLIPKEEP_QA_CDP", "http://127.0.0.1:9224"))
-        page = next(page for ctx in browser.contexts for page in ctx.pages if page.url == "http://localhost:1420/")
-        page.evaluate('async () => { window.api = (await import("/src/api.ts")).api }')
-        view = page.evaluate("api.getSettings()")
-        assert Path(view["dataDir"]).name == "com.clipkeep.clipboard.focus-qa"
-        settings = view["settings"]
-        assert settings["hotkey"] == "ctrl+alt+v" and not settings["keepOnBlur"]
-        assert settings["captureImages"]
-        page.evaluate("api.hideWindow().catch(() => {})")
+        page, settings = qa_page(p)
+        assert text_only or settings["captureImages"]
         target = Probe(probe_path, "--target")
         keys = Probe(probe_path)
         marker = "拾贴🚢" + uuid.uuid4().hex[:12]
         image_query = "api.listClips('all', null, '/img', 0, 20)"
+        checks = []
 
         def matches(text):
             return page.evaluate("text => api.listClips('all', null, text, 0, 20)", text)
@@ -66,7 +82,7 @@ def run(probe_path):
             assert offered.read_bytes() == expected
 
         def exercise(name, index, method, args, *, text=None, formats=(), replace=None,
-                     timeout=False, file=None, caret=None):
+                     timeout=False, file=None, caret=None, switch_field=False):
             target.call("focus", index=index)
             before = target.call("text")
             count = target.call("paste-count")
@@ -85,8 +101,9 @@ def run(probe_path):
                 assert "128" in draft["text"]
                 args = [args[0], {**draft, "text": text}, True]
             original = sequence()
-            assert keys.call("modifier", down=True)
+            started = time.monotonic()
             try:
+                assert keys.call("modifier", down=True)
                 # The IPC must stay in flight while the user holds Ctrl.
                 page.evaluate("""([method, args]) => {
                     window.pasteResult = api[method](...args).then(() => "ok", String)
@@ -98,16 +115,30 @@ def run(probe_path):
                 assert user.GetClipboardOwner() == owner
                 assert all(user.IsClipboardFormatAvailable(fmt) for fmt in formats)
                 selected = sequence()
+                assert selected != 0
                 if replace is not None:
                     assert keys.call("clipboard", text=replace)
                     assert sequence() != selected
+                if switch_field:
+                    # Change only the child EDIT while the original target waits for Ctrl up.
+                    target.call("focus", index=1-index, text=before[1-index])
+                    assert target.call("status") == {"foreground": True, "field": 1-index}
+                    assert sequence() == selected and user.GetClipboardOwner() == owner
                 held = sequence()
+                if text_only:
+                    # A delayed Ctrl release on its own can cause the same timeout as
+                    # switching EDITs. Reject a sample that missed focus::WAIT_LIMIT.
+                    assert user.GetAsyncKeyState(17) & 0x8000
                 if timeout:
                     time.sleep(.65)
             finally:
                 assert keys.call("modifier", down=False)
+            held_ms = (time.monotonic() - started) * 1000
+            if text_only:
+                assert held_ms < 500, f"{name}: Ctrl release missed the 500 ms window"
             result = page.evaluate("pasteResult")
-            if replace is None:
+            cancelled = replace is not None or switch_field
+            if not cancelled:
                 assert result == "ok", (name, result)
                 wait_for("missing Ctrl+V", lambda: target.call("paste-count") == count + 1)
                 if text is not None:
@@ -117,28 +148,41 @@ def run(probe_path):
                 if file is not None:
                     verify_file(owner, file)
             else:
-                assert "剪贴板已变化" in result and "手动粘贴" not in result, (name, result)
+                if switch_field:
+                    assert "原输入框" in result and "焦点" in result, (name, result)
+                    assert target.call("status") == {"foreground": True, "field": 1-index}
+                else:
+                    assert "剪贴板已变化" in result and "手动粘贴" not in result, (name, result)
                 time.sleep(.15)  # Let the target process any incorrectly queued input.
                 assert target.call("paste-count") == count
                 assert target.call("selection", index=index) == [1, 1]
                 assert target.call("text") == before
             assert sequence() == held, "Unexpected second clipboard write"
             assert target.call("text")[1-index] == before[1-index]
-            print("PASS", name, "cancelled" if replace is not None else "sent", flush=True)
+            delta = target.call("paste-count") - count
+            assert delta == (0 if cancelled else 1)
+            checks.append({"case": name, "field": index, "sequenceChanged": selected != held,
+                           "focusSwitched": switch_field, "ctrlVReceived": delta,
+                           "ctrlHoldMs": round(held_ms, 2)})
+            print("PASS", name, "cancelled" if cancelled else "sent", flush=True)
 
         try:
             keys.call("clipboard", text=marker)
             clip = wait_for("text not captured", lambda: matches(marker))[0]["id"]
-            old = {row["id"] for row in page.evaluate(image_query)}
-            set_test_image()
-            image = wait_for("image not captured", lambda: next(
-                (row["id"] for row in page.evaluate(image_query) if row["id"] not in old
-                 and (row["width"], row["height"]) == (768, 192)), None))
-            source = Path(page.evaluate("id => api.getClipImagePath(id)", image)).read_bytes()
             other = "External" + marker[-6:]
+            if not text_only:
+                old = {row["id"] for row in page.evaluate(image_query)}
+                set_test_image()
+                image = wait_for("image not captured", lambda: next(
+                    (row["id"] for row in page.evaluate(image_query) if row["id"] not in old
+                     and (row["width"], row["height"]) == (768, 192)), None))
+                source = Path(page.evaluate("id => api.getClipImagePath(id)", image)).read_bytes()
             exercise("text", 0, "pasteClip", [clip], text=marker, formats=[13])
             exercise("text", 1, "pasteClip", [clip], replace=other)
             exercise("same text copied again", 0, "pasteClip", [clip], replace=marker)
+            if text_only:
+                exercise("focus moved", 1, "pasteClip", [clip], switch_field=True)
+                return checks
             exercise("modifier timeout", 1, "pasteClip", [clip], replace=other, timeout=True)
             exercise("transformed text", 0, "pasteClip", [clip, marker.upper()], replace=other)
             prefix = "Template" + marker[-6:]
@@ -167,7 +211,8 @@ def run(probe_path):
             finally:
                 target.close()
                 keys.close()
-                page.evaluate("flag => api.updateSettings({pasteImageAsFile:flag})", settings["pasteImageAsFile"])
+                if not text_only:
+                    page.evaluate("flag => api.updateSettings({pasteImageAsFile:flag})", settings["pasteImageAsFile"])
 
 
 if __name__ == "__main__":

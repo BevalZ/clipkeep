@@ -30,7 +30,11 @@
 
 ## Windows 桌面验收
 
-Windows 原生剪贴板和 WebView2 已有手工和独立 QA 分支验收。[v0.18.1 公开版测试](https://github.com/BevalZ/clipkeep/actions/runs/52298519163)和 [v0.18.2 复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)覆盖焦点恢复、输入与粘贴。拾贴在发送 Ctrl+V 前检查剪贴板是否变化，不能控制接收程序实际读取的时机。中文输入法组词和资源管理器重命名分别使用浏览器模拟与原生模拟窗口，待补实机覆盖。[脚本与步骤](native/tests/README.md)独立于主分支常规 CI。见 [验收记录](HANDOFF.md)。
+Windows 原生剪贴板和 WebView2 已有手工验收登记。[v0.18.1 公开版测试](https://github.com/BevalZ/clipkeep/actions/runs/52298519163)、[v0.18.2 复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)和 [N3 独立桌面验收](https://github.com/BevalZ/clipkeep/actions/runs/52431626636/job/162192299363)另有自动化记录。原生 EDIT 焦点恢复、正常粘贴、外部改写、再次复制相同文字、文件和 OCR 路径已有覆盖，保留[既有结果](HANDOFF.md#c4-windows-实机路径补测)。
+
+**发送前的保证**　[写入端](native/src/clipboard/paste.rs)关闭剪贴板后核对所属窗口及非零序号。[粘贴路径](native/src/lib.rs)恢复目标、等待修饰键释放，在调用 `send_paste` 前再次检查[目标焦点](native/src/focus.rs)和剪贴板。检查发现焦点已丢失或剪贴板已改变时取消发送，即使新文字相同。检查、发送按键和接收程序读取是分开的操作。检查后仍可能发生焦点切换或剪贴板改写，无法保证其他程序何时读取或读到什么。
+
+**C4 待实机验证**　此前中文组词使用 Chromium 模拟，资源管理器使用原生模拟窗口。[引导脚本与验收表](native/tests/README.md#c4-中文输入法与资源管理器实机补测)要求真实输入法与资源管理器，并在恢复原控件后单独切换同窗输入框，对照剪贴板变化与 Ctrl+V 接收次数。主分支常规 CI 不运行交互式用例，允许用手工实机报告验收。
 
 ## C3 局域网接收与旧版互通
 
