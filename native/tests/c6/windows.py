@@ -49,11 +49,19 @@ def choose_file(pid, path):
         if len(dialogs) == 1:
             dialog, = dialogs
             edits = []
+            controls = []
 
             def child(hwnd, _):
                 if win32gui.GetClassName(hwnd) == "Edit" and win32gui.IsWindowVisible(hwnd):
                     parent = win32gui.GetParent(hwnd)
-                    if ctypes.windll.user32.GetDlgCtrlID(parent) == 1148 or ctypes.windll.user32.GetDlgCtrlID(hwnd) == 1152:
+                    child_id = ctypes.windll.user32.GetDlgCtrlID(hwnd)
+                    parent_id = ctypes.windll.user32.GetDlgCtrlID(parent)
+                    controls.append((child_id, parent_id, win32gui.GetClassName(parent)))
+                    # Save As can use different control IDs. Identify the prefilled backup name.
+                    buf = ctypes.create_unicode_buffer(256)
+                    win32gui.SendMessage(hwnd, win32con.WM_GETTEXT, len(buf), ctypes.addressof(buf))
+                    if (parent_id == 1148 or child_id == 1152
+                            or buf.value.startswith("clipferry-backup-")):
                         edits.append(hwnd)
                 return True
 
@@ -67,6 +75,8 @@ def choose_file(pid, path):
                 win32gui.PostMessage(button, win32con.BM_CLICK, 0, 0)
                 return
         time.sleep(.1)
+    if len(dialogs) == 1:
+        print("File picker controls", controls)
     raise TimeoutError(f"Expected one native file picker for {pid}, found {len(dialogs)}")
 
 
