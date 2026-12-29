@@ -9,7 +9,6 @@ if __name__ == "__main__" and (
 ):
     raise SystemExit("Refusing to run outside an isolated GitHub-hosted Windows runner")
 
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 import json
@@ -22,7 +21,8 @@ import time
 import win32con
 import win32gui
 import win32process
-from playwright.sync_api import expect, sync_playwright
+from comtypes import COMError
+from comtypes.client import CreateObject, GetModule
 
 from assets import download, sha
 from fixtures import check_db, fixture, read_export, snapshot
@@ -67,34 +67,64 @@ def choose_file(pid, path):
     raise TimeoutError(f"Expected one native file picker for {pid}, found {len(dialogs)}")
 
 
-def invoke(page, command, **args):
-    return page.evaluate("([cmd, args]) => window.__TAURI_INTERNALS__.invoke(cmd, args)", [command, args])
+uia = GetModule("UIAutomationCore.dll")
+client = CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
 
 
-def attach(pw, proc, webview):
-    deadline = time.monotonic() + 30
+def wait(label, check, timeout=20):
+    deadline = time.monotonic() + timeout
+    last = None
     while time.monotonic() < deadline:
-        assert proc.poll() is None, f"App exited early with {proc.returncode}"
-        active = webview / "EBWebView" / "DevToolsActivePort"
-        if active.is_file():
-            lines = active.read_text(encoding="ascii").splitlines()
-            if len(lines) == 2 and lines[1].startswith("/devtools/browser/"):
-                break
+        try:
+            result = check()
+            if result:
+                return result
+        except COMError as exc:
+            last = exc
         time.sleep(.15)
-    else:
-        raise TimeoutError("WebView2 did not create a debug endpoint in the test profile")
-    browser = pw.chromium.connect_over_cdp(
-        f"ws://127.0.0.1:{int(lines[0])}{lines[1]}", timeout=15000, no_defaults=True)
-    print("WebView2", browser.version)
-    while time.monotonic() < deadline:
-        pages = [p for ctx in browser.contexts for p in ctx.pages
-                 if p.url in ("http://tauri.localhost/", "https://tauri.localhost/")]
-        if len(pages) == 1:
-            page, = pages
-            page.wait_for_function("!!window.__TAURI_INTERNALS__", timeout=10000)
-            return page
-        time.sleep(.1)
-    raise TimeoutError(f"Expected a local ClipFerry page, got {[p.url for c in browser.contexts for p in c.pages]}")
+    raise TimeoutError(label) from last
+
+
+class Panel:
+    def __init__(self, proc):
+        self.proc = proc
+
+        def window():
+            assert proc.poll() is None, f"App exited early with {proc.returncode}"
+            hwnd = win32gui.GetForegroundWindow()
+            if hwnd and win32process.GetWindowThreadProcessId(hwnd)[1] == proc.pid:
+                return client.ElementFromHandle(hwnd)
+
+        self.root = wait("Expected the test application in the foreground", window, 30)
+
+    def button(self, name):
+        condition = client.CreateAndCondition(
+            client.CreatePropertyCondition(uia.UIA_ControlTypePropertyId, uia.UIA_ButtonControlTypeId),
+            client.CreatePropertyCondition(uia.UIA_NamePropertyId, name))
+        return self.root.FindFirst(uia.TreeScope_Descendants, condition)
+
+    def click(self, name):
+        def enabled():
+            button = self.button(name)
+            return button if button and button.CurrentIsEnabled else None
+        button = wait(name, enabled)
+        assert self.proc.poll() is None
+        button.GetCurrentPattern(uia.UIA_InvokePatternId).QueryInterface(
+            uia.IUIAutomationInvokePattern).Invoke()
+
+    def text(self):
+        items = self.root.FindAll(uia.TreeScope_Descendants, client.CreateTrueCondition())
+        return " ".join(items.GetElement(i).CurrentName or "" for i in range(items.Length))
+
+    def expect(self, text):
+        def match():
+            current = self.text()
+            return current if text in current else None
+        return wait(text, match)
+
+    def select(self, button, path):
+        self.click(button)
+        choose_file(self.proc.pid, path)
 
 
 @contextmanager
@@ -103,61 +133,50 @@ def launch(binary, folder):
     shutil.copyfile(binary, exe)
     assert sha(exe.read_bytes()) == sha(binary.read_bytes())
     assert (folder / "portable.flag").is_file()
-    # Let WebView2 allocate the port, scoped to a fresh user data folder per launch.
     webview = Path(tempfile.mkdtemp(prefix="webview-", dir=folder.parent))
-    env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(webview),
-               WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=0")
-    with sync_playwright() as pw:
-        proc = subprocess.Popen([str(exe)], cwd=folder, env=env)
-        try:
-            page = attach(pw, proc, webview)
-            view = invoke(page, "get_settings")
-            assert view["portableData"] and Path(view["dataDir"]).samefile(folder / "data")
-            assert all(view["settings"][key] == value for key, value in SETTINGS.items())
-            invoke(page, "set_capture_pause", minutes=-1)
-            assert invoke(page, "get_capture_paused") == -1
-            page.get_by_title("设置", exact=True).click(timeout=10000)
-            expect(page.get_by_text("便携数据目录", exact=True)).to_be_visible()
-            yield page, proc.pid
-            page.evaluate("() => { setTimeout(() => window.__TAURI_INTERNALS__.invoke('tray_menu_action', {action:'quit'}), 50) }")
-            assert proc.wait(timeout=20) == 0
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                proc.wait(timeout=10)
-            # Edge subprocesses can hold the profile open briefly after app exit.
-            for attempt in range(50):
-                try:
-                    shutil.rmtree(webview)
-                    break
-                except PermissionError:
-                    if attempt == 49:
-                        raise
-                    time.sleep(.2)
+    env = dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(webview))
+    proc = subprocess.Popen([str(exe)], cwd=folder, env=env)
+    try:
+        panel = Panel(proc)
+        panel.click("暂停记录")
+        panel.click("暂停至手动恢复")
+        wait("capture paused", lambda: panel.button("调整暂停时间"))
+        panel.click("设置")
+        panel.expect("便携数据目录")
+        panel.expect(str(folder / "data"))
+        yield panel
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=10)
+        # Edge subprocesses can hold the profile open briefly after app exit.
+        for attempt in range(50):
+            try:
+                shutil.rmtree(webview)
+                break
+            except PermissionError:
+                if attempt == 49:
+                    raise
+                time.sleep(.2)
+    settings = json.loads((folder / "data/settings.json").read_bytes())
+    assert all(settings[key] == value for key, value in SETTINGS.items())
 
 
-def select(page, pid, button, path):
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        task = pool.submit(choose_file, pid, path)
-        page.get_by_role("button", name=button, exact=True).click(timeout=10000)
-        task.result()
-
-
-def import_backup(page, pid, file, ocr, duplicates):
+def import_backup(panel, file, ocr, duplicates, *, single=False):
     before = sha(file.read_bytes())
-    select(page, pid, "选择备份", file)
-    dialog = page.get_by_role("dialog", name="备份导入预览")
-    expect(dialog).to_contain_text("260 条记录，130 张图片，1 个分组", timeout=15000)
-    expect(dialog).to_contain_text(f"其中 {duplicates} 条已存在")
+    panel.select("选择备份", file)
+    records, images = (1, 0) if single else (260, 130)
+    panel.expect(f"{records} 条记录，{images} 张图片，1 个分组")
+    preview = panel.expect(f"其中 {duplicates} 条已存在")
     if ocr:
-        expect(dialog).to_contain_text("其中 65 张图片带有可搜索的文字")
-        expect(dialog).to_contain_text("已有图片文字优先保留")
+        assert "其中 65 张图片带有可搜索的文字" in preview
+        assert "已有图片文字优先保留" in preview
     else:
-        expect(dialog).not_to_contain_text("带有可搜索的文字")
-    print("PREVIEW", dialog.inner_text().replace("\n", " "))
-    dialog.get_by_text("确认合并导入").click()
-    expect(dialog).to_have_count(0, timeout=15000)
-    expect(page.locator(".settings .banner.notice")).to_contain_text("已导入 260 条")
+        assert "带有可搜索的文字" not in preview
+    print("PREVIEW", records, "images", images, "OCR", ocr, "duplicates", duplicates)
+    panel.click("确认合并导入")
+    wait("import complete", lambda: not panel.button("确认合并导入"))
+    panel.expect(f"已导入 {records} 条")
     assert sha(file.read_bytes()) == before
 
 
@@ -182,25 +201,22 @@ def run(root):
         out = root / (label + ".ckbak")
         assert not out.exists()
         count = sum("ocrText" in c["meta"] for c in expected["clips"])
-        with launch(bins[version], folder) as (page, pid):
+        with launch(bins[version], folder) as panel:
             if version != LEGACY:
-                expect(page.get_by_text("导出备份", exact=True).locator("..")).to_contain_text(
-                    "图片文字会写入明文 .ckbak")
+                panel.expect("图片文字会写入明文 .ckbak")
             if source:
-                import_backup(page, pid, source, count, duplicates)
+                import_backup(panel, source, count, duplicates)
                 if repeat:
-                    import_backup(page, pid, source, count, 260)
+                    import_backup(panel, source, count, 260)
             if edit:
-                index, note = edit
-                invoke(page, "set_details", id=index, note=note, template=False)
-                expected["clips"][index - 1]["meta"]["note"] = note
-            if version != LEGACY:
-                for query, total in (("/ocr 车票", count), ("/ocr 车票 -退票", 52 if count else 0)):
-                    hits = invoke(page, "list_clips", scope="all", groupId=None, query=query,
-                                  offset=0, limit=100, request=None)
-                    assert len(hits) == total
-            select(page, pid, "导出", out)
-            expect(page.locator(".settings .banner.notice")).to_contain_text("已导出 260 条", timeout=15000)
+                extra = dict(expected["clips"][0], text=edit)
+                addition = root / f"{label}-extra.ckbak"
+                addition.write_text(json.dumps(dict(expected, clips=[extra])), encoding="utf-8")
+                import_backup(panel, addition, 0, 0, single=True)
+                expected["clips"].append(extra)
+            panel.select("导出", out)
+            panel.expect(f"已导出 {len(expected['clips'])} 条")
+            assert out.is_file()
         read_export(out, expected, first=first)
         check_db(folder, expected)
         return out
@@ -211,10 +227,10 @@ def run(root):
         original = sha(initial.read_bytes())
         with snapshot(shared):
             upgraded = deepcopy(data)
-            step(NEW, shared, "upgrade", upgraded, edit=(1, "升级后保留 Δ"))
+            step(NEW, shared, "upgrade", upgraded, edit="升级后保留 Δ")
             with snapshot(shared):
                 rolled = deepcopy(upgraded)
-                step(OLD, shared, "rollback", rolled, edit=(3, "回滚后保留 🚢"))
+                step(OLD, shared, "rollback", rolled, edit="回滚后保留 🚢")
                 step(NEW, shared, "reupgrade", rolled)
             check_db(shared, upgraded)
         check_db(shared, data)

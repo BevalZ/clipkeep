@@ -21,6 +21,6 @@ jobs:
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable runner required' }
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version
-          python -m pip install playwright==1.65.2 pillow pywin32
+          python -m pip install comtypes pillow pywin32
       - name: Verify public hashes before exercising isolated portable upgrades and backup restores
         run: python -Bu native/tests/c6/windows.py
