@@ -17,6 +17,7 @@
 
 ## 3. 当前状态（证据，统一格式：commit/命令/环境/报告，clip-16）
 
+- **v0.19.0 已发布**　2026-12-29 负责人单独授权先发布 Windows x64。[正式版](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.0) 对应 `22a1967`，[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52457290032) 与 [Release](https://github.com/BevalZ/clipkeep/actions/runs/52457348903) 均通过。已在 Linux x64 上核对公开下载、SHA256SUMS、构建产物与旧版更新检查。Android 保持 v0.15.0。C4 仍待 Windows 实机验收，C7 保持阻塞。[发布核验与证据](HANDOFF.md#v0190-发布核验)
 - **C0 复核**　2026-12-28 在 Linux x64 核实 [v0.18.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.1) 已于 11:58:54 UTC 发布，远端标签对应主分支提交 `4d7ed8e`。后续 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 对应 `8f601db`，是本阶段的实际 Windows 开发基线。两个版本的正式发布、下载、校验和 Actions 构建产物均已复核。[命令与证据](HANDOFF.md#c0-发布复核)
 - N3 前性能基线（10 万条合成历史，Linux tmpfs，release 构建，数据库路径）：普通全文子串搜索中位数约 218 ms（仍扫描正文）；/ocr 在 1 万张已保存文字时约 26.9 ms；定位与空筛选毫秒级。不含 IPC/WebView2/实体磁盘。
 - **N3 C2**　`ad1b3ee`，Linux x64 tmpfs，10 万条历史、1 万张保存文字的图片，`/ocr 票据` 偏移 9,997 热 p50 / p95 为 9.149 / 9.432 ms。[基准及 clip-5 提案](PERFORMANCE.md#n3-c2--图片文字分页) · [实际验证](HANDOFF.md#实际验证--c2)

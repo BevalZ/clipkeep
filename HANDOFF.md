@@ -1,6 +1,15 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-29（UTC）。Windows x64 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-29（UTC）。Windows x64 [v0.19.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.0) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+
+## v0.19.0 发布核验
+
+负责人单独授权先发布 Windows x64。2026-12-29 05:39:12 UTC，[Release 52457348903](https://github.com/BevalZ/clipkeep/actions/runs/52457348903) 从主分支 [`22a1967`](https://github.com/BevalZ/clipkeep/commit/22a19673eb42d240edb1c28267836f4f83888f18) 发布正式版，跳过 Android。仅新增 [v0.19.0](https://github.com/BevalZ/clipkeep/tree/v0.19.0) 标签，原有 21 个标签未变。GitHub 最新稳定版、标签、发布说明与该提交一致。
+
+- **下载**　[安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.19.0/clipkeep-0.19.0-windows-x64-setup.exe)和[便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.19.0/clipkeep-0.19.0-windows-x64-portable.exe)经公开链接和 GitHub CLI 两路下载，均通过 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.19.0/SHA256SUMS) 严格校验，逐字节匹配 Actions 构建产物。解包后的 `clipkeep.exe` 与便携版仅相差 Tauri 打包类型标记。两者均为 x64，文件属性显示「拾贴 ClipFerry」0.19.0，未做 Authenticode 签名。
+- **回归**　[主分支 CI 52457290032](https://github.com/BevalZ/clipkeep/actions/runs/52457290032) 四项作业成功。Windows CI 和 Release 各通过 153 项 Rust 测试。Linux x64 本地回归通过 94 项核心测试、15 项分页、基准和启动测试，以及 142 项桌面测试，包含两次 Windows 构建均跳过的 Android v0.15.0 双向 TCP 互通测试。按 Windows 换行符重建的 10 个 JS 和 CSS 文件与公开 EXE 内嵌资源逐字节一致。用包内资源和模拟 IPC 运行的六组浏览器回归均通过。
+- **升级范围**　v0.18.2 的更新检查代码能从公开信息识别 v0.19.0 的安装包地址、大小和摘要。同版不会重复提示升级。本次没有在 Windows 上执行公开安装包覆盖升级。[N1 实测](#n1-名称与二开来源)使用的是候选包。[C4 实机补测](#c4-windows-实机路径补测)仍待完成。
+- **证据**　[复核命令](#续接)见文末。本机 `artifacts/v0.19.0/` 保存公开下载，`artifacts/v0.19.0-qa/` 保存构建压缩包和核验记录，两处均通过各自的 `sha256sum --check --strict SHA256SUMS`。详见本机 `artifacts/v0.19.0-verification.md`。
 
 ## C4 Windows 实机路径补测
 
@@ -28,11 +37,11 @@ for run in 52431626636 52444483933 52445872504; do
 done
 ```
 
-**下一步**　等待负责人提供[手工验收报告](native/tests/README.md#c4-中文输入法与资源管理器实机补测)，或安排并授权可交互的 Windows 桌面，完成真实中文输入法、资源管理器和发送前四组对照。手工实机报告可替代交互式 CI。收到证据后在本块续验，勿重复领取。C4 仍为「进行中」，C7 保持「阻塞」。未触发独立 QA 或 Release 工作流。
+**下一步**　等待负责人提供[手工验收报告](native/tests/README.md#c4-中文输入法与资源管理器实机补测)，或安排并授权可交互的 Windows 桌面，完成真实中文输入法、资源管理器和发送前四组对照。手工实机报告可替代交互式 CI。收到证据后在本块续验，勿重复领取。C4 仍为「进行中」，C7 保持「阻塞」。本块未触发独立 QA，以上[正式发布](#v0190-发布核验)不改变实机验收结论。
 
 ## C3 局域网防重放
 
-**C3 已完成。** 2026-12-29 UTC，负责人委托 Morrow 代行决策门授权，本次明确授权 C3 设计与实现。发布仍须负责人单独授权。N3 收尾基线 [`94eabc9`](https://github.com/BevalZ/clipkeep/actions/runs/52434668054) → [`5783d6b`](https://github.com/BevalZ/clipkeep/commit/5783d6b0138c75985256a3f791f9147467a41a1b)。Windows 候选版仍为 v0.19.0。未修改 Android、数据库、配对文件格式、工作流或版本，未运行 Release。
+**C3 已完成。** 2026-12-29 UTC，负责人委托 Morrow 代行决策门授权，本次明确授权 C3 设计与实现。发布仍须负责人单独授权。N3 收尾基线 [`94eabc9`](https://github.com/BevalZ/clipkeep/actions/runs/52434668054) → [`5783d6b`](https://github.com/BevalZ/clipkeep/commit/5783d6b0138c75985256a3f791f9147467a41a1b)。C3 收尾时 Windows 候选版为 v0.19.0。本块未修改 Android、数据库、配对文件格式、工作流或版本，未运行 Release。
 
 **接收行为**　按 G-C2 实现[有界会话缓存](native/src/lan/receive.rs)。同一进程和本机接收密钥下，最近 4,096 次文本和图片与最近 256 次配对分别保留。单帧使用认证通过的 nonce，分块使用整次传输的 ID。重复请求在写文件、更新数据库、写剪贴板及通知前拒绝，不会因来源 IP 改变而绕过。主动重发相同内容可正常保存。旧单帧 `OK` 仍未绑定请求。重启、淘汰、旧版接收端和首次延迟送达均在保证范围外。详见 [LAN 0.4 互通矩阵与回退](LAN_PROTOCOL.md#互通矩阵)。
 
@@ -83,7 +92,7 @@ SUMS
 
 候选版 v0.19.0。N2 已在 `a2a4d92` 完成。N3 从 `650c4cc` 开始，C2 与 C1 均已完成。**负责人 2026-12-29 决定维持现有全文扫描，不引入 unicode61 或 trigram 索引。** 详见 [C1 报告](PERFORMANCE.md#n3-c1--全文搜索评估)和[通过的 CI](https://github.com/BevalZ/clipkeep/actions/runs/52343537162)。
 
-**N3 已完成。** `659b52a` 记录 G-C1，`8485f97` 完成数据库优化、基准和回归，`17be45c` 修复隐藏主窗口提前抢前台。[Windows 整机抽测](#n3-windows-整机抽测)与[修复后全套复跑](https://github.com/BevalZ/clipkeep/actions/runs/52431626636)已核验。主库保持 schema 6，未触碰用户数据库，版本保持 0.19.0。主分支未改工作流。未运行 Release，未创建或移动标签，最新公开版仍为 v0.18.2。
+**N3 已完成。** `659b52a` 记录 G-C1，`8485f97` 完成数据库优化、基准和回归，`17be45c` 修复隐藏主窗口提前抢前台。[Windows 整机抽测](#n3-windows-整机抽测)与[修复后全套复跑](https://github.com/BevalZ/clipkeep/actions/runs/52431626636)已核验。主库保持 schema 6，未触碰用户数据库，版本保持 0.19.0。主分支未改工作流。N3 收尾时未运行 Release，未创建或移动标签，当时的最新公开版为 v0.18.2。
 
 ### 实际验证 · N3 数据库
 
@@ -236,12 +245,12 @@ done
 
 ## N1 名称与二开来源
 
-Windows 开发版使用 v0.19.0，目前未发布。对外名称为「拾贴 ClipFerry」。[README](README.md) 和设置页说明桌面主体与 UI 源自 Fomovet/clipkeep，区分上游后续移植与本分支新增的 Android、互传、图片文字和历史功能。逐项保留原因见 [BRANDING.md](BRANDING.md)。
+N1 验收时使用 v0.19.0 开发版。对外名称为「拾贴 ClipFerry」。[README](README.md) 和设置页说明桌面主体与 UI 源自 Fomovet/clipkeep，区分上游后续移植与本分支新增的 Android、互传、图片文字和历史功能。逐项保留原因见 [BRANDING.md](BRANDING.md)。
 
 - **升级**　程序属性中的产品名和说明使用新名称，NSIS 继续沿用旧安装身份。Windows 自启动插件明确使用旧 Run 值，安装程序保留原目录和卸载键。发布包文件名继续匹配旧更新器。
 - **兼容性**　数据目录、数据库 schema、备份标识和格式、Android 包名、图片 URI、局域网协议未改。导入导出共用备份标识与版本常量。
 - **验收**　Linux x64 上运行 `python3 scripts/check_brand.py`、`python3 scripts/release.py version --windows-only`、Rust 格式和严格 Clippy（含 Windows GNU 目标）、94 项核心与 132 项桌面测试。覆盖旧库升级、便携历史和配对隔离、旧备份与 OCR 元数据往返、Android 兼容向量。前端类型检查、构建和五组浏览器回归通过，验证新旧项目链接、致谢和最小窗口宽度。
-- **Windows 实测**　[独立 QA 分支](https://github.com/BevalZ/clipkeep/actions/runs/52325389187/job/161830432811)使用公开 v0.18.2 安装包，再原位安装 N1 候选包。核对了旧卸载键、唯一的已安装应用条目、安装后与便携程序的文件属性、自动重启、旧记录和新采集。此后把原有备份头标识提取为常量并补充断言，仍需在最终待发布提交上重新验收。
+- **Windows 实测**　[独立 QA 分支](https://github.com/BevalZ/clipkeep/actions/runs/52325389187/job/161830432811)使用公开 v0.18.2 安装包，再原位安装 N1 候选包。核对了旧卸载键、唯一的已安装应用条目、安装后与便携程序的文件属性、自动重启、旧记录和新采集。此后把原有备份头标识提取为常量并补充断言。公开包的覆盖安装仍待实机复测。
 
 ## C0 发布复核
 
@@ -315,26 +324,25 @@ verify_dir=$(mktemp -d) && (
 
 ## 续接
 
-三个推荐项、剪贴板改写保护和快速搜索修复均已交付。按 [SPEC 分块表](SPEC.md) 推进，任何新发布均需负责人单独授权。恢复工作时先核对主分支、标签和进行中的工作流，避免漏掉比本文更新的提交。不要重复发布或移动已有标签。独立 QA 分支仅用于隔离的 Windows 桌面验收，工作流和脚本保留在该分支上。
+v0.19.0 已发布。下一步续验 [C4](#c4-windows-实机路径补测)，按 [SPEC 分块表](SPEC.md) 推进，任何新发布均需负责人单独授权。恢复工作时先核对主分支、标签和进行中的工作流，避免漏掉比本文更新的提交。不要重复发布或移动已有标签。独立 QA 分支仅用于隔离的 Windows 桌面验收，工作流和脚本保留在该分支上。
 
 ```sh
 git status --short --branch
-git ls-remote origin refs/heads/main refs/tags/v0.18.2
+git ls-remote origin refs/heads/main refs/tags/v0.19.0
 gh run list --branch main --limit 5
-gh run list --branch qa/paste-guard-z4taqtdl --limit 3
-gh run view 52321715905 --json headSha,conclusion,jobs,url
-gh run list --branch main --commit "$(git rev-parse 'v0.18.2^{commit}')"
-gh release view v0.18.2 --json url,tagName,isDraft,isPrerelease,assets
+gh run view 52457348903 --json headSha,conclusion,jobs,url
+gh run list --branch main --commit "$(git rev-parse 'v0.19.0^{commit}')"
+gh release view v0.19.0 --json url,tagName,isDraft,isPrerelease,assets
 verify_dir=$(mktemp -d) && (
   set -e
-  gh release download v0.18.2 --dir "$verify_dir"
+  gh release download v0.19.0 --dir "$verify_dir"
   (cd "$verify_dir" && sha256sum --strict -c SHA256SUMS)
-  gh run download 52320154918 --name release-windows-x64 --dir "$verify_dir/build"
+  gh run download 52457348903 --name release-windows-x64 --dir "$verify_dir/build"
   for kind in setup portable; do
-    file="clipkeep-0.18.2-windows-x64-$kind.exe"
+    file="clipkeep-0.19.0-windows-x64-$kind.exe"
     cmp "$verify_dir/$file" "$verify_dir/build/$file"
   done
 )
 ```
 
-下载中断可在新的临时目录重试。Actions 构建产物有保留期限，过期后仍可用公开下载和 `SHA256SUMS` 复核。下一次仅发布 Windows 时，用 `python3 scripts/release.py version --windows-only` 核对版本及锁文件。未获负责人本次发布授权前，不运行发布工作流、不创建或移动版本标签。
+下载中断可在新的临时目录重试。Actions 构建产物有保留期限，过期后仍可用公开下载和 `SHA256SUMS` 复核。下次发布应先更新版本和发布说明。仅发布 Windows 时，用 `python3 scripts/release.py version --windows-only` 核对版本及锁文件。本次授权仅适用于 v0.19.0。
