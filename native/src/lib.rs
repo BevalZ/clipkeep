@@ -1,6 +1,8 @@
 mod atomic_file;
 mod backup;
 mod clipboard;
+#[cfg(test)]
+mod consistency_tests;
 mod db;
 #[cfg(any(windows, test))]
 mod dib;
@@ -145,6 +147,14 @@ impl Core {
             .read()
             .map(|s| s.max_storage_bytes())
             .unwrap_or_default()
+    }
+
+    fn enforce_current_limit(&self) -> CmdResult<Vec<String>> {
+        // A newer patch may have relaxed the limit while we waited for the DB.
+        // Use the same DB -> settings lock order as a normal save.
+        let conn = self.conn()?;
+        let settings = self.settings.read().map_err(to_err)?;
+        db::enforce_storage(&conn, settings.max_storage_bytes()).map_err(to_err)
     }
 
     // Called under the DB lock at startup, on saves and when the policy changes.
@@ -2052,8 +2062,14 @@ async fn update_settings(app: AppHandle, patch: SettingsPatch) -> CmdResult<Sett
         .map_err(to_err)?
 }
 
-fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> {
-    let core = app.state::<Core>();
+// Serialize the persisted patch and its immediate runtime effects. No
+// database lock may be acquired while holding the settings write lock.
+fn commit_settings(
+    core: &Core,
+    patch: SettingsPatch,
+    mut set_hotkey: impl FnMut(bool, &str) -> bool,
+    set_capture_images: impl FnOnce(bool),
+) -> CmdResult<(Settings, Settings)> {
     let mut current = core.settings.write().map_err(to_err)?;
     let old = current.clone();
     let new = patch.apply(&old);
@@ -2070,17 +2086,21 @@ fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> 
     if win::hotkey_label(&new.hotkey).is_none() {
         return Err("未知的快捷键".into());
     }
-    if !win::set_hotkey(new.hotkey_enabled, &new.hotkey) {
+    if !set_hotkey(new.hotkey_enabled, &new.hotkey) {
         return Err("无法注册快捷键，可能已被其他应用占用".into());
     }
     if let Err(error) = core.settings_file.save(&new) {
-        win::set_hotkey(old.hotkey_enabled, &old.hotkey);
+        set_hotkey(old.hotkey_enabled, &old.hotkey);
         return Err(to_err(error));
     }
     *current = new.clone();
-    drop(current);
-    clipboard::set_capture_images(new.capture_images);
+    set_capture_images(new.capture_images);
+    Ok((old, new))
+}
 
+fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> {
+    let core = app.state::<Core>();
+    let (old, new) = commit_settings(&core, patch, win::set_hotkey, clipboard::set_capture_images)?;
     let _ = app.emit("settings-changed", ());
     if new.mask_sensitive != old.mask_sensitive {
         let _ = app.emit("clips-changed", "privacy");
@@ -2095,7 +2115,7 @@ fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> 
         changed(app);
     }
     if new.max_storage_mb != old.max_storage_mb {
-        let files = db::enforce_storage(&*core.conn()?, new.max_storage_bytes()).map_err(to_err)?;
+        let files = core.enforce_current_limit()?;
         core.drop_files(&files);
         changed(app);
     }

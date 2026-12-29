@@ -4,22 +4,9 @@ use crate::{db, images};
 use std::io::Cursor;
 
 fn receiver(path: &Path) -> Core {
-    let lan = LanService::new(path);
-    lan.set_copy_received(true).unwrap();
-    Core {
-        db: Mutex::new(db::open(Path::new(":memory:")).unwrap()),
-        history: None,
-        images: images::ImageStore::new(path).unwrap(),
-        lan,
-        settings: Default::default(),
-        settings_file: crate::SettingsFile::new(path),
-        position_dirty: Default::default(),
-        data_dir: path.to_owned(),
-        portable_data: false,
-        next_expiry_check: Default::default(),
-        pending_import: Default::default(),
-        pending_import_revision: Default::default(),
-    }
+    let core = Core::for_test(path);
+    core.lan.set_copy_received(true).unwrap();
+    core
 }
 
 fn receiver_key(core: &Core) -> [u8; 32] {

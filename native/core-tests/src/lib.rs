@@ -16,7 +16,7 @@ mod ocr;
 #[path = "../../src/lan_address.rs"]
 mod lan_address;
 #[path = "../../src/recovery.rs"]
-mod recovery;
+pub mod recovery;
 #[path = "../../src/search.rs"]
 pub mod search;
 

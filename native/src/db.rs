@@ -2112,6 +2112,46 @@ mod tests {
     }
 
     #[test]
+    fn sqlite_full_preserves_the_original_failure_and_allows_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        let conn = open(&path).unwrap();
+        add(&conn, "keep", 4);
+        let pages: i64 = conn
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        // Exhaust SQLite pages in this fixture only, not space on the host.
+        conn.pragma_update(None, "max_page_count", pages).unwrap();
+        let text = "x".repeat(512 * 1024);
+        let incoming = NewClip {
+            kind: KIND_TEXT,
+            content: &text,
+            hash: &text_hash(&text),
+            width: None,
+            height: None,
+            size: text.len() as i64,
+            source: None,
+            app_name: None,
+        };
+        let error = upsert(&conn, &incoming, 0).unwrap_err();
+        assert_eq!(
+            error.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DiskFull),
+            "{error}"
+        );
+        assert!(conn.is_autocommit());
+        assert_eq!(texts(&conn), vec!["keep"]);
+        assert_totals(&conn);
+        conn.pragma_update(None, "max_page_count", pages + 2048)
+            .unwrap();
+        upsert(&conn, &incoming, 0).unwrap();
+        drop(conn);
+        let reopened = open(&path).unwrap();
+        assert_eq!(texts(&reopened).len(), 2);
+        assert_totals(&reopened);
+    }
+
+    #[test]
     fn rejected_incoming_item_rolls_back_quota_trimming_and_preserves_history() {
         let conn = mem();
         let original = add(&conn, "keep", 4);
