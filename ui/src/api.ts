@@ -1,5 +1,6 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
+import { ref } from "vue";
 
 export interface Clip {
   id: number;
@@ -61,6 +62,7 @@ export interface Settings {
   ignoreSensitive: boolean;
   blockSensitiveSync: boolean;
   theme: Theme;
+  material: Material;
   checkUpdateOnStart: boolean;
   pasteImageAsFile: boolean;
   confirmDelete: boolean;
@@ -93,6 +95,7 @@ export interface CleanOutcome {
 }
 
 export type Theme = "system" | "light" | "dark";
+export type Material = "classic" | "mist";
 
 export interface SettingsView {
   settings: Settings;
@@ -127,10 +130,23 @@ export type Scope = "all" | "fav" | "group";
 export type SettingsPatch = Partial<Omit<Settings, "windowX" | "windowY">>;
 // Keep ordering across component unmounts too; each caller still receives its own failure.
 let settingsWrites: Promise<unknown> = Promise.resolve();
-function updateSettings(patch: SettingsPatch): Promise<Settings> {
+async function updateSettings(patch: SettingsPatch): Promise<Settings> {
   const result = settingsWrites.then(() => invoke<Settings>("update_settings", { patch }));
   settingsWrites = result.catch(() => {});
-  return result;
+  if (!patch.material) return result;
+
+  // Writes are ordered. A successful earlier choice is still the rollback
+  // target if the latest one fails, even after leaving Settings.
+  ++appearanceRead;
+  const write = ++materialWrite;
+  paintMaterial(patch.material);
+  try {
+    const saved = await result;
+    cacheMaterial(saved.material);
+    return saved;
+  } finally {
+    if (write === materialWrite) paintMaterial(savedMaterial);
+  }
 }
 
 export const api = {
@@ -243,8 +259,47 @@ export type UpdateState =
 
 // The chosen theme is cached so the next window paints in it before settings load.
 const THEME_KEY = "clipkeep.theme";
+const APPEARANCE_KEY = "clipferry.appearance";
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 let currentTheme: Theme = "system";
+let savedMaterial: Material = "classic";
+let appearanceRead = 0;
+let materialWrite = 0;
+export const panelMaterial = ref<Material>("classic");
+
+function paintMaterial(value: Material) {
+  panelMaterial.value = value;
+  const root = document.documentElement;
+  if (root.dataset.material !== value) root.dataset.material = value;
+}
+
+function cacheMaterial(value: Material) {
+  savedMaterial = value === "mist" ? "mist" : "classic";
+  try {
+    const entry = JSON.stringify({ material: savedMaterial });
+    if (localStorage.getItem(APPEARANCE_KEY) !== entry) localStorage.setItem(APPEARANCE_KEY, entry);
+  } catch {
+    // Native settings remain authoritative when browser storage is disabled.
+  }
+}
+
+// Main window only. getSettings waits for already queued writes, but a
+// read in flight can return after a later preview or settings change.
+export async function loadAppearanceSettings() {
+  const read = ++appearanceRead;
+  const view = await api.getSettings();
+  if (read === appearanceRead) {
+    applyTheme(view.settings.theme);
+    try {
+      if (localStorage.getItem(THEME_KEY) !== currentTheme) localStorage.setItem(THEME_KEY, currentTheme);
+    } catch {
+      // Only the main window writes this cache. The tray can read an older snapshot.
+    }
+    cacheMaterial(view.settings.material);
+    paintMaterial(savedMaterial);
+  }
+  return view;
+}
 
 function paintTheme() {
   const dark = currentTheme === "dark" || (currentTheme === "system" && systemDark.matches);
@@ -254,21 +309,19 @@ function paintTheme() {
 export function applyTheme(theme: Theme) {
   currentTheme = theme;
   paintTheme();
-  try {
-    localStorage.setItem(THEME_KEY, theme);
-  } catch {
-    // The cache only avoids a flash on open.
-  }
 }
 
 export function initTheme() {
   try {
     const cached = localStorage.getItem(THEME_KEY);
     if (cached === "light" || cached === "dark" || cached === "system") currentTheme = cached;
+    const appearance = localStorage.getItem(APPEARANCE_KEY);
+    if (appearance && JSON.parse(appearance)?.material === "mist") savedMaterial = "mist";
   } catch {
-    // Fall back to following the system.
+    // A malformed material cache must not discard a valid light/dark choice.
   }
   paintTheme();
+  paintMaterial(savedMaterial);
   systemDark.addEventListener("change", paintTheme);
 }
 

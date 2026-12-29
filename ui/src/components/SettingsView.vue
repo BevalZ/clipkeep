@@ -1,25 +1,36 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, type CleanSummary, type Density, type ImportPreview, type LanState, type SettingsPatch, type SettingsView, type StorageUsage, type Theme } from "../api";
+import { api, loadAppearanceSettings, panelMaterial, type CleanSummary, type ImportPreview, type LanState, type Settings, type SettingsPatch, type SettingsView, type StorageUsage } from "../api";
 import { formatSize, useUpdate } from "../update";
 import ClipIcon from "./ClipIcon.vue";
 
 defineEmits<{ back: [] }>();
 
-const densityOptions: { id: Density; label: string }[] = [
-  { id: "compact", label: "紧凑" },
-  { id: "standard", label: "标准" },
-  { id: "comfortable", label: "舒适" },
-];
-const themeOptions: { id: Theme; label: string }[] = [
-  { id: "system", label: "跟随系统" },
-  { id: "light", label: "浅色" },
-  { id: "dark", label: "深色" },
-];
+const appearance = {
+  theme: {
+    name: "外观", desc: "可随系统自动切换浅色和深色。",
+    options: { system: "跟随系统", light: "浅色", dark: "深色" },
+  },
+  material: {
+    name: "界面材质", desc: "轻透时背景不透明度为 85%，卡片保持实底。",
+    options: { classic: "经典", mist: "轻透" },
+  },
+  density: {
+    name: "列表密度", desc: "",
+    options: { compact: "紧凑", standard: "标准", comfortable: "舒适" },
+  },
+} satisfies {
+  [K in "theme" | "material" | "density"]: { name: string; desc: string; options: Record<Settings[K], string> }
+};
 
 const view = ref<SettingsView | null>(null);
 const s = computed(() => view.value?.settings);
+const selectedAppearance = computed(() => ({
+  theme: s.value?.theme,
+  material: panelMaterial.value,
+  density: s.value?.density ?? "standard",
+}));
 const autostart = ref(false);
 const lan = ref<LanState | null>(null);
 const peerName = ref("");
@@ -130,6 +141,7 @@ let storageTimer: number | undefined;
 let importExpiryTimer: number | undefined;
 let storageRequest = 0;
 let settingsRequest = 0;
+let materialRequest = 0;
 let disposed = false;
 const unlisteners: UnlistenFn[] = [];
 
@@ -174,7 +186,7 @@ function queueStorageRefresh() {
 }
 
 async function load(request?: number) {
-  const v = await api.getSettings();
+  const v = await loadAppearanceSettings();
   if (disposed || (request !== undefined && request !== settingsRequest)) return;
   view.value = v;
   storageDraft.value = v.settings.maxStorageMb;
@@ -184,6 +196,7 @@ async function load(request?: number) {
 async function save(patch: SettingsPatch) {
   if (!view.value) return;
   const request = ++settingsRequest;
+  if (patch.material) materialRequest = request;
   view.value.settings = { ...view.value.settings, ...patch };
   error.value = "";
   try {
@@ -192,13 +205,13 @@ async function save(patch: SettingsPatch) {
     view.value.settings = saved;
     storageDraft.value = view.value.settings.maxStorageMb;
   } catch (e) {
-    if (disposed) return;
+    if (disposed || (patch.material && request !== materialRequest)) return;
     error.value = String(e);
     if (request !== settingsRequest) return;
     try {
       await load(request);
     } catch (reloadError) {
-      error.value += `；重新读取设置失败：${String(reloadError)}`;
+      if (!disposed && request === settingsRequest) error.value += `；重新读取设置失败：${String(reloadError)}`;
     }
   }
 }
@@ -442,19 +455,15 @@ onUnmounted(() => {
 
       <h3><ClipIcon name="general" />常规</h3>
       <div class="card">
-        <div class="row">
+        <div v-for="(row, key) in appearance" :key="key" class="row">
           <div class="label">
-            <div class="name">外观</div>
-            <div class="desc">可随系统自动切换浅色和深色。</div>
+            <div class="name">{{ row.name }}</div>
+            <div v-if="row.desc" class="desc">{{ row.desc }}</div>
           </div>
-          <div class="segmented" role="group" aria-label="外观">
-            <button v-for="option in themeOptions" :key="option.id" type="button" :class="{ active: s.theme === option.id }" :aria-pressed="s.theme === option.id" @click="save({ theme: option.id })">{{ option.label }}</button>
-          </div>
-        </div>
-        <div class="row">
-          <div class="label"><div class="name">列表密度</div></div>
-          <div class="segmented" role="group" aria-label="列表密度">
-            <button v-for="option in densityOptions" :key="option.id" type="button" :class="{ active: option.id === (s.density ?? 'standard') }" :aria-pressed="option.id === (s.density ?? 'standard')" @click="save({ density: option.id })">{{ option.label }}</button>
+          <div class="segmented" role="group" :aria-label="row.name">
+            <button v-for="(label, id) in row.options" :key="id" type="button"
+              :class="{ active: selectedAppearance[key] === id }" :aria-pressed="selectedAppearance[key] === id"
+              @click="selectedAppearance[key] !== id && save({ [key]: id })">{{ label }}</button>
           </div>
         </div>
         <label class="row">

@@ -1,4 +1,4 @@
-"""Updater, colour preview, delayed responses and tray readiness with Tauri mock IPC."""
+"""Appearance, updater, colour preview, delayed responses and tray readiness with mock IPC."""
 import os
 from playwright.sync_api import expect, sync_playwright
 
@@ -6,7 +6,7 @@ MOCK = r'''
 import {mockIPC, mockWindows} from '/node_modules/@tauri-apps/api/mocks.js';
 import {emit} from '/node_modules/@tauri-apps/api/event.js';
 mockWindows(location.search.includes('tray') ? 'tray_menu' : 'main');
-window.qa = {calls:[], settings:{theme:'light',keepOnBlur:false,captureImages:true,
+window.qa = {calls:[], holdRead:location.search.includes('holdRead'), settings:{theme:'light',keepOnBlur:false,captureImages:true,
   checkUpdateOnStart:true,pasteImageAsFile:false,maxStorageMb:500,hotkeyEnabled:true,hotkey:'win+v'},
   update:{kind:'idle'}, holdGroups:false, holdUpdate:true, groupReplies:[], updateReplies:[]};
 mockIPC(async (cmd,args={}) => {
@@ -19,8 +19,25 @@ mockIPC(async (cmd,args={}) => {
   }
   if(cmd==='list_clips') return [{id:1,kind:'text',preview:'#1234',color:'#1234',size:5,
     truncated:false,favorite:false,pinned:false,updatedAt:Date.now(),source:null,groupId:null,thumb:null}];
-  if(cmd==='get_settings') return {settings:structuredClone(qa.settings),hotkeys:[],dataDir:'mock'};
-  if(cmd==='update_settings') { Object.assign(qa.settings,args.patch); return structuredClone(qa.settings); }
+  if(cmd==='get_settings') {
+    const view = {settings:structuredClone(qa.settings),hotkeys:[],dataDir:'mock'};
+    if(qa.holdRead) {
+      qa.holdRead=false;
+      await new Promise(resolve=>qa.releaseRead=resolve);
+    }
+    if(qa.failRead) throw '读取设置失败';
+    return view;
+  }
+  if(cmd==='update_settings') {
+    if(qa.holdWrite) {
+      qa.holdWrite=false;
+      await new Promise(resolve=>qa.releaseWrite=resolve);
+    }
+    if(qa.failWrite) { qa.failWrite=false; throw '保存外观失败'; }
+    Object.assign(qa.settings,args.patch);
+    void emit('settings-changed');
+    return structuredClone(qa.settings);
+  }
   if(cmd==='get_update_state') {
     if(qa.holdUpdate) return new Promise(resolve=>qa.updateReplies.push(resolve));
     return structuredClone(qa.update);
@@ -33,6 +50,152 @@ mockIPC(async (cmd,args={}) => {
   return false;
 },{shouldMockEvents:true});
 '''
+
+
+def check_material(page, event):
+    root = page.locator('html')
+    group = page.get_by_role('group', name='界面材质')
+    classic = group.get_by_role('button', name='经典')
+    mist = group.get_by_role('button', name='轻透')
+    shell = page.locator('.shell')
+
+    def selected(value):
+        expect(root).to_have_attribute('data-material', value)
+        expect(classic).to_have_attribute('aria-pressed', str(value == 'classic').lower())
+        expect(mist).to_have_attribute('aria-pressed', str(value == 'mist').lower())
+
+    def cached(value):
+        page.wait_for_function("v=>JSON.parse(localStorage.getItem('clipferry.appearance'))?.material===v", arg=value)
+
+    selected('classic')  # The old settings fixture has no material.
+    page.set_viewport_size({'width': 340, 'height': 380})
+    assert group.evaluate("el=>el.getBoundingClientRect().right<=innerWidth && el.scrollWidth<=el.clientWidth")
+    page.evaluate('qa.holdRead=true')
+    event('settings-changed')
+    page.wait_for_function('!!qa.releaseRead')
+    page.evaluate('qa.holdWrite=true')
+    classic.focus()
+    page.keyboard.press('Tab')
+    expect(mist).to_be_focused()
+    assert mist.evaluate("b=>b.matches(':focus-visible') && getComputedStyle(b).outlineStyle!='none'")
+    page.keyboard.press('Space')
+    selected('mist')
+    expect(shell).to_have_css('background-color', 'rgba(246, 248, 252, 0.85)')
+    expect(shell).to_have_css('opacity', '1')
+    cached('classic')  # Preview only, persistence is deliberately blocked.
+    page.evaluate('qa.releaseWrite()')
+    cached('mist')
+    page.evaluate('qa.releaseRead()')  # Pre-preview snapshot arrives last.
+    page.wait_for_function('qa.settings.material==="mist"')
+    selected('mist')
+    cached('mist')
+    assert page.evaluate('qa.calls.filter(c=>c.cmd==="update_settings").map(c=>c.args.patch)') == [{'material': 'mist'}]
+
+    # A succeeds after B has been chosen. B fails, so A must remain saved.
+    page.evaluate('qa.holdWrite=true; qa.releaseWrite=null')
+    classic.press('Enter')
+    selected('classic')
+    mist.click()
+    selected('mist')
+    page.evaluate('qa.holdWrite=true; qa.releaseWrite(); qa.releaseWrite=null')
+    page.wait_for_function('!!qa.releaseWrite')
+    cached('classic')
+    selected('mist')
+    page.evaluate('qa.failWrite=true; qa.releaseWrite()')
+    expect(page.locator('.banner.error')).to_contain_text('保存外观失败')
+    selected('classic')
+    cached('classic')
+
+    # A failure from a superseded choice must not leave an error on the winner.
+    page.evaluate('qa.holdWrite=qa.failWrite=true; qa.releaseWrite=null')
+    mist.click()
+    selected('mist')
+    classic.click()
+    selected('classic')
+    page.evaluate('qa.releaseWrite()')
+    page.wait_for_function('qa.calls.filter(c=>c.cmd==="update_settings").length===5')
+    expect(page.locator('.banner.error')).to_have_count(0)
+    selected('classic')
+
+    # A failed reread cannot leave a rejected preview selected.
+    page.evaluate('qa.failWrite=qa.failRead=true')
+    mist.click()
+    expect(page.locator('.banner.error')).to_contain_text('重新读取设置失败')
+    selected('classic')
+    page.evaluate('qa.failRead=false')
+    mist.click()
+    cached('mist')
+    page.get_by_role('button', name='跟随系统', exact=True).click()
+    page.emulate_media(color_scheme='dark')
+    expect(root).to_have_attribute('data-theme', 'dark')
+    expect(shell).to_have_css('background-color', 'rgba(30, 32, 37, 0.85)')
+    selected('mist')
+    page.emulate_media(forced_colors='active')
+    assert shell.evaluate("el=>getComputedStyle(el).backgroundColor.startsWith('rgb(')")
+    page.emulate_media(forced_colors='none', color_scheme='light')
+    expect(root).to_have_attribute('data-theme', 'light')
+    selected('mist')
+    page.get_by_role('button', name='浅色', exact=True).click()
+    page.wait_for_function("qa.settings.theme==='light'")
+    density = page.get_by_role('group', name='列表密度')
+    for label, value in [('紧凑', 'compact'), ('舒适', 'comfortable'), ('标准', 'standard')]:
+        density.get_by_role('button', name=label).click()
+        expect(shell).to_have_class(f'shell {value}')
+        assert page.evaluate('qa.calls.filter(c=>c.cmd==="update_settings").at(-1).args.patch') == {'density': value}
+        selected('mist')
+    # Out-of-order settings snapshots must not reset the list density or the colour mode.
+    page.evaluate('qa.releaseRead=null; qa.holdRead=true')
+    event('settings-changed')
+    page.wait_for_function('!!qa.releaseRead')
+    density.get_by_role('button', name='紧凑').click()
+    expect(shell).to_have_class('shell compact')
+    page.get_by_role('button', name='深色', exact=True).click()
+    expect(root).to_have_attribute('data-theme', 'dark')
+    page.evaluate('qa.releaseRead()')
+    expect(shell).to_have_class('shell compact')
+    expect(root).to_have_attribute('data-theme', 'dark')
+    selected('mist')
+    density.get_by_role('button', name='标准').click()
+    page.get_by_role('button', name='浅色', exact=True).click()
+    expect(root).to_have_attribute('data-theme', 'light')
+    expect(shell).to_have_class('shell standard')
+    page.set_viewport_size({'width': 400, 'height': 600})
+
+
+def check_material_startup(page):
+    root = page.locator('html')
+    # Delay the native read to observe the first frame independently.
+    page.goto('http://127.0.0.1:1420/?holdRead')
+    page.wait_for_function('!!qa.releaseRead')
+    expect(root).to_have_attribute('data-material', 'mist')
+    page.evaluate('qa.releaseRead()')
+    expect(root).to_have_attribute('data-material', 'classic')
+    page.evaluate("""() => {
+        localStorage.setItem('clipkeep.theme', 'dark')
+        localStorage.setItem('clipferry.appearance', '{')
+    }""")
+    page.reload()
+    page.wait_for_function('!!qa.releaseRead')
+    expect(root).to_have_attribute('data-theme', 'dark')
+    expect(root).to_have_attribute('data-material', 'classic')
+    page.evaluate('qa.releaseRead()')
+    expect(root).to_have_attribute('data-theme', 'light')
+    page.add_init_script("Object.defineProperty(window, 'localStorage', {get(){throw Error('disabled')}})")
+    page.goto('http://127.0.0.1:1420/')
+    page.get_by_role('button', name='设置', exact=True).click()
+    page.get_by_role('button', name='轻透').click()
+    page.wait_for_function('qa.settings.material==="mist"')
+    expect(root).to_have_attribute('data-material', 'mist')
+    # Losing the Settings component must not lose the rollback target.
+    page.evaluate('qa.holdWrite=true; qa.failWrite=true')
+    page.get_by_role('button', name='经典').click()
+    expect(root).to_have_attribute('data-material', 'classic')
+    page.keyboard.press('Escape')
+    expect(page.locator('.settings')).to_have_count(0)
+    page.evaluate('qa.releaseWrite()')
+    expect(root).to_have_attribute('data-material', 'mist')
+    expect(page.locator('.item.selected')).to_be_visible()
+
 
 with sync_playwright() as p:
     browser = p.chromium.launch(
@@ -60,6 +223,7 @@ with sync_playwright() as p:
     expect(page.locator('.settings-btn .update-dot')).to_be_visible()
 
     page.get_by_role('button', name='设置', exact=True).click()
+    check_material(page, event)
     credits = page.locator('.row').filter(has_text='特别感谢')
     expect(page.locator('.update-row .name')).to_contain_text('拾贴 ClipFerry v0.4.2')
     expect(credits).to_contain_text('桌面端主体和界面源自 Fomovet/clipkeep')
@@ -89,6 +253,10 @@ with sync_playwright() as p:
 
     # Group/status replies from a hidden session must not repopulate its view.
     page.get_by_role('button', name='返回 (Esc)').click()
+    expect(page.locator('.item.selected')).to_have_css('background-color', 'rgb(238, 243, 253)')
+    page.locator('.item.selected').click(button='right')
+    expect(page.locator('.clip-menu')).to_have_css('background-color', 'rgb(255, 255, 255)')
+    page.keyboard.press('Escape')
     page.evaluate('qa.holdGroups=true')
     event('window-shown')
     page.wait_for_function('qa.groupReplies.length===1')
@@ -98,11 +266,15 @@ with sync_playwright() as p:
     event('window-shown')
     expect(page.locator('.hex-preview')).to_be_visible()
 
+    page.evaluate("localStorage.setItem('clipkeep.theme', 'dark')")
     page.goto('http://127.0.0.1:1420/?tray=1')
     page.wait_for_function('qa.calls.some(c=>c.cmd==="tray_menu_ready")')
     expect(page.get_by_role('button', name='打开主页面')).to_be_visible()
+    expect(page.locator('.tray-shell')).to_have_css('background-color', 'rgb(255, 255, 255)')
+    assert page.evaluate("localStorage.getItem('clipkeep.theme')") == 'dark'
     calls = page.evaluate('qa.calls.map(c=>c.cmd)')
     assert calls.index('get_settings') < calls.index('tray_menu_ready')
+    check_material_startup(page)
     assert not errors, errors
     browser.close()
-    print('PASS: colour row, update event ordering/download/cancel/install, settings patch, hidden replies, tray readiness')
+    print('PASS: material preview/cache/rollback, colour row, update ordering/download/cancel/install, settings patch, hidden replies, tray readiness')

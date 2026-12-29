@@ -214,6 +214,26 @@ button:focus-visible {
   overflow: hidden;
 }
 
+/* Tint only the window base. Keep text surfaces, including selection, opaque. */
+@media (forced-colors: none) {
+  :root[data-material="mist"] .shell {
+    background: rgb(246 248 252 / 85%);
+    --selected: #eef3fd;
+    --accent-soft: #e9effd;
+    --danger-soft: #fae9e8;
+  }
+  :root[data-material="mist"][data-theme="dark"] .shell {
+    background: rgb(30 32 37 / 85%);
+    --selected: #2e3544;
+    --accent-soft: #303849;
+    --danger-soft: #3e3035;
+  }
+  :root[data-material="mist"] .list .empty {
+    background: var(--surface-2);
+    border-radius: var(--r-md);
+  }
+}
+
 .switch {
   appearance: none;
   flex-shrink: 0;

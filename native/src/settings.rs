@@ -21,6 +21,28 @@ pub enum Theme {
     Dark,
 }
 
+// Accept only strings on disk and over IPC. Serde's default enum decoder
+// would also accept an object such as {"mist": null}.
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(rename_all = "lowercase", try_from = "String")]
+pub enum Material {
+    #[default]
+    Classic,
+    Mist,
+}
+
+impl TryFrom<String> for Material {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "classic" => Ok(Self::Classic),
+            "mist" => Ok(Self::Mist),
+            _ => Err("未知的界面材质"),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -41,6 +63,7 @@ pub struct Settings {
     pub block_sensitive_sync: bool,
     pub density: Density,
     pub theme: Theme,
+    pub material: Material,
     pub check_update_on_start: bool,
     pub paste_image_as_file: bool,
     pub confirm_delete: bool,
@@ -63,6 +86,7 @@ pub struct SettingsPatch {
     block_sensitive_sync: Option<bool>,
     density: Option<Density>,
     theme: Option<Theme>,
+    material: Option<Material>,
     check_update_on_start: Option<bool>,
     paste_image_as_file: Option<bool>,
     confirm_delete: Option<bool>,
@@ -88,6 +112,7 @@ impl SettingsPatch {
                 .unwrap_or(current.block_sensitive_sync),
             density: self.density.unwrap_or(current.density),
             theme: self.theme.unwrap_or(current.theme),
+            material: self.material.unwrap_or(current.material),
             check_update_on_start: self
                 .check_update_on_start
                 .unwrap_or(current.check_update_on_start),
@@ -123,6 +148,7 @@ impl Default for Settings {
             block_sensitive_sync: false,
             density: Density::default(),
             theme: Theme::System,
+            material: Material::default(),
             check_update_on_start: true,
             paste_image_as_file: false,
             confirm_delete: true,
@@ -267,6 +293,57 @@ mod tests {
         let (bad, clean) = Settings::merge_tolerant(&serde_json::json!({ "theme": "sepia" }));
         assert!(!clean);
         assert_eq!(bad.theme, Theme::System);
+    }
+
+    #[test]
+    fn material_round_trips_independently_of_theme() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = SettingsFile::new(dir.path());
+        std::fs::write(&file.path, r#"{"theme":"dark","windowX":15}"#).unwrap();
+        let legacy = file.load();
+        assert_eq!(legacy.material, Material::Classic);
+        assert!(!dir.path().join("settings.json.bad").exists());
+
+        let patch: SettingsPatch = serde_json::from_str(r#"{"material":"mist"}"#).unwrap();
+        file.save(&patch.apply(&legacy)).unwrap();
+        let saved = file.load();
+        assert_eq!(serde_json::to_value(&saved).unwrap()["material"], "mist");
+        assert_eq!(saved.theme, Theme::Dark);
+        assert_eq!(saved.window_x, Some(15));
+        let theme: SettingsPatch = serde_json::from_str(r#"{"theme":"system"}"#).unwrap();
+        assert_eq!(theme.apply(&saved).material, Material::Mist);
+
+        let reset: SettingsPatch = serde_json::from_str(r#"{"material":"classic"}"#).unwrap();
+        assert!(reset.apply(&saved) == legacy);
+        let no_change: SettingsPatch = serde_json::from_str(r#"{"material":null}"#).unwrap();
+        assert!(no_change.apply(&saved) == saved);
+    }
+
+    #[test]
+    fn invalid_material_rejects_the_patch_but_only_repairs_that_field_on_disk() {
+        let raw = r#"{"material":"glass","theme":"light","confirmDelete":false}"#;
+        assert!(serde_json::from_str::<SettingsPatch>(raw).is_err());
+        for value in [r#""Mist""#, "1", "false", r#"{"mist":null}"#] {
+            let json = format!(r#"{{"material":{value},"theme":"dark"}}"#);
+            assert!(
+                serde_json::from_str::<SettingsPatch>(&json).is_err(),
+                "{json}"
+            );
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = SettingsFile::new(dir.path());
+        std::fs::write(&file.path, raw).unwrap();
+        let repaired = file.load();
+        assert_eq!(repaired.material, Material::Classic);
+        assert_eq!(repaired.theme, Theme::Light);
+        assert!(!repaired.confirm_delete);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("settings.json.bad")).unwrap(),
+            raw
+        );
+        let json: Value = serde_json::from_slice(&std::fs::read(file.path).unwrap()).unwrap();
+        assert_eq!(json["material"], "classic");
     }
 
     #[test]

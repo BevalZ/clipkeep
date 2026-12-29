@@ -13,7 +13,7 @@ mockIPC(async (cmd,args={}) => {
   qa.calls.push({cmd,args});
   if(cmd==='plugin:window|is_visible') return true;
   if(cmd==='list_groups') return [{id:9, name:'工作',sortOrder:0}];
-  if(cmd==='get_settings') return {settings:{theme:qa.theme,density:'standard'},hotkeys:[]};
+  if(cmd==='get_settings') return {settings:{theme:qa.theme,material:qa.material,density:'standard'},hotkeys:[]};
   if(cmd==='get_update_state') return {kind:'idle'};
   if(cmd==='get_capture_paused') return 0;
   if(cmd==='preview_clean_clips') {
@@ -66,6 +66,24 @@ with sync_playwright() as p:
 
     expect(rows.first).to_contain_text('记录-1')
     search.fill('长列表')
+    expect(rows.first).to_contain_text('记录-1001')
+    for _ in range(12):
+        press('ArrowDown')
+    selected = page.locator('.item.selected')
+    expect(selected).to_have_attribute('data-id', '1013')
+    history = page.locator('.list')
+    top = history.evaluate('el=>el.scrollTop')
+    assert top > 0
+    search.evaluate('el=>{qa.input=el;qa.calls=[]}')
+    for material in ('mist', 'classic'):
+        page.evaluate('v=>{qa.material=v;return qa.emit("settings-changed")}', material)
+        expect(page.locator('html')).to_have_attribute('data-material', material)
+        expect(search).to_have_value('长列表')
+        assert search.evaluate('el=>el===qa.input && el===document.activeElement')
+        assert history.evaluate('el=>el.scrollTop') == top
+        expect(selected).to_have_attribute('data-id', '1013')
+        assert not page.evaluate('qa.calls.some(c=>c.cmd==="list_clips")')
+    history.evaluate('el=>el.scrollTop=0')
     for base in (1000, 2000, 3000):
         if base != 1000:
             press('Tab')

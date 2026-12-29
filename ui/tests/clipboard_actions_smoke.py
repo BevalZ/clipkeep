@@ -51,7 +51,15 @@ mockIPC(async (cmd, args = {}) => {
   if (cmd === 'get_update_state') return {kind:'idle'};
   if (cmd === 'get_capture_paused') return 0;
   if (cmd === 'set_capture_pause') return emit('capture-paused-changed', args.minutes > 0 ? Date.now()+500 : args.minutes);
-  if (cmd === 'get_clip_text') return qa.text;
+  if (cmd === 'get_clip_text') {
+    if (qa.readError) throw '读取全文失败';
+    return qa.text;
+  }
+  if (cmd === 'update_clip_text') {
+    if (qa.writeError) throw '保存文本失败';
+    qa.text = args.text;
+    return;
+  }
   if (cmd === 'paste_clip' && qa.hold) return new Promise((resolve,reject) => {qa.reject = reject;});
   if (cmd === 'get_lan_state') return {peers:qa.peers, lastSent:qa.lastSent, localCodes:[]};
   if (cmd === 'send_clip_to_peer' && args.id === qa.failId) throw '设备离线';
@@ -129,6 +137,63 @@ with sync_playwright() as playwright:
     page.get_by_text('URL 解码', exact=True).click()
     expect(page.get_by_role('status')).to_have_text('URL 编码无效')
     assert len(calls('paste_clip')) == 4
+
+    # Double-click edits the displayed full text. Keep selection across CRLFs and scrolling.
+    panel = page.locator('.preview-panel')
+    content = panel.locator('.preview-content')
+    editor = panel.get_by_role('textbox', name='编辑文本')
+    page.evaluate(r"qa.text = 'first\r\n'.repeat(30) + 'target'")
+    rows.first.hover()
+    page.keyboard.press('Space')
+    expect(content).to_contain_text('target')
+    content.click()
+    expect(editor).to_have_count(0)
+    top, position = content.evaluate("""el => {
+        el.scrollTop = el.scrollHeight;
+        const range = document.createRange();
+        range.setStart(el.firstChild, el.textContent.indexOf('target'));
+        range.setEnd(el.firstChild, el.textContent.length);
+        const word = range.getBoundingClientRect(), box = el.getBoundingClientRect();
+        return [el.scrollTop, {x:word.left - box.left + 6, y:word.top - box.top + 4}];
+    }""")
+    assert top > 0
+    content.dblclick(position=position)
+    expect(editor).to_be_focused()
+    assert editor.evaluate('el=>el.value.slice(el.selectionStart,el.selectionEnd)') == 'target'
+    assert abs(editor.evaluate('el=>el.scrollTop') - top) <= 1
+    page.keyboard.insert_text('draft')
+    page.keyboard.press('Escape')
+    expect(content).to_contain_text('target')
+    assert not calls('update_clip_text')
+    content.dblclick()
+    editor.fill('修改后的正文')
+    page.evaluate('qa.writeError=true')
+    editor.press('Control+Enter')
+    expect(panel).to_contain_text('保存文本失败')
+    expect(editor).to_have_value('修改后的正文')
+    page.evaluate('qa.writeError=false')
+    editor.press('Control+Enter')
+    expect(content).to_have_text('修改后的正文')
+    assert calls('update_clip_text') == [{'id': 1, 'text': '修改后的正文'}] * 2
+    page.keyboard.press('Escape')
+    page.evaluate('qa.text=JSON.stringify({id:42})')
+    page.keyboard.press('Space')
+    panel.get_by_text('格式化 JSON', exact=True).click()
+    content.dblclick()
+    expect(editor).to_have_value('{\n  "id": 42\n}')
+    editor.press('Escape')
+    panel.get_by_text('编辑', exact=True).click()
+    expect(editor).to_be_focused()
+    editor.press('Escape')
+    page.keyboard.press('Escape')
+    page.evaluate('qa.readError=true')
+    page.keyboard.press('Space')
+    expect(panel).to_contain_text('读取全文失败')
+    content.dblclick()
+    expect(editor).to_have_count(0)
+    page.keyboard.press('Escape')
+    page.evaluate('qa.readError=false')
+    assert len(calls('update_clip_text')) == 2
 
     page.get_by_title('暂停记录', exact=True).click()
     page.get_by_text('暂停 5 分钟', exact=True).click()

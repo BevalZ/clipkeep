@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, applyTheme, loadUi, saveUi, type BatchAction, type CleanPreview, type Clip, type Density, type Group, type LanPeer, type OcrDraft, type Scope, type TemplatePreview } from "./api";
+import { api, loadAppearanceSettings, loadUi, saveUi, type BatchAction, type CleanPreview, type Clip, type Density, type Group, type LanPeer, type OcrDraft, type Scope, type TemplatePreview } from "./api";
 import {
   applySuggestion,
   filterSuggestions,
@@ -56,6 +56,8 @@ const commandSuggestions = computed(() => filterSuggestions(searchState.value));
 const knownTags = shallowRef<string[]>([]);
 const searchFocused = ref(false);
 const composingSearch = ref(false);
+// Arrows and hover select a result while keyboard focus stays in Search.
+let browsedId: number | null = null;
 const quickFiltersOpen = ref(false);
 const tagQuery = computed(() => {
   const keyword = searchState.value.keyword;
@@ -709,6 +711,7 @@ function selectScope(s: Scope, groupId: number | null = null) {
 // Invalidate synchronously with the new view, before the debounce or IPC.
 // Removing stale rows protects pointer actions as well as keyboard shortcuts.
 function invalidateResults() {
+  browsedId = null;
   cancelRead();
   historyError.value = "";
   searchOrigin.value = null;
@@ -1338,10 +1341,25 @@ function closePreview() {
   }
 }
 
-function startEditing() {
+function startEditing(event?: MouseEvent) {
+  if (previewClip.value?.kind !== "text" || previewBusy.value || previewError.value || editing.value) return;
+  const source = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  const selection = window.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  const top = source?.scrollTop ?? 0;
   draftText.value = previewDisplayText.value;
+  // Preserve the double-clicked word, including after CRLFs normalized by textarea.
+  const offset = (n: number) => draftText.value.slice(0, n).replace(/\r\n/g, "\n").length;
+  const word = source && range && range.startContainer === source.firstChild && range.endContainer === source.firstChild
+    ? [offset(range.startOffset), offset(range.endOffset)] : null;
   editing.value = true;
-  nextTick(() => editorEl.value?.focus());
+  nextTick(() => {
+    const editor = editorEl.value;
+    if (!editor || !editing.value) return;
+    editor.focus({ preventScroll: true });
+    if (word) editor.setSelectionRange(word[0], word[1]);
+    editor.scrollTop = top;
+  });
 }
 
 function transferFromPreview(shouldPaste: boolean) {
@@ -1837,6 +1855,7 @@ function move(delta: number) {
   } else {
     selected.value = Math.min(clips.value.length - 1, Math.max(0, selected.value + delta));
   }
+  browsedId = clips.value[selected.value].id;
   const list = listEl.value;
   if (!list) return;
   const top = spaceAbove.value + offsets.value[selected.value] + 6;
@@ -1873,6 +1892,15 @@ function pasteNumbered(index: number) {
   });
 }
 
+function spacePreviewsImage(e: KeyboardEvent, clip: Clip) {
+  const input = searchEl.value;
+  const { active, keyword, pending, clean } = searchState.value;
+  if (e.shiftKey || e.altKey || clip.kind !== "image" || !input || pending || clean || tagsOpen.value ||
+      !active.some(token => token.canonical === "/img")) return false;
+  if (input.selectionStart !== input.selectionEnd) return false;
+  return browsedId === clip.id || (active.length === 1 && !keyword && input.selectionEnd === query.value.length);
+}
+
 function onKey(e: KeyboardEvent) {
   if (!windowShown.value) {
     // WebView2 can focus the page just before the prepared input. Redirect
@@ -1885,6 +1913,8 @@ function onKey(e: KeyboardEvent) {
   }
   // IME confirmation/navigation belongs to the input method, including WebView's 229 fallback.
   if (e.isComposing || e.keyCode === 229 || composingSearch.value) return;
+  const space = e.key === " " || e.code === "Space";
+  if (e.target === searchEl.value && !space) browsedId = null;
   if (details.value) {
     if (e.key === "Escape") {
       closeDetails();
@@ -1945,8 +1975,8 @@ function onKey(e: KeyboardEvent) {
     } else if (!editing.value && e.key === "Delete" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       requestDelete(previewClip.value, true);
       e.preventDefault();
-    } else if (!editing.value && (e.key === " " || e.code === "Space")) {
-      closePreview();
+    } else if (!editing.value && space) {
+      if (!e.repeat) closePreview();
       e.preventDefault();
     } else if (!editing.value && e.key === "Enter" && previewClip.value.kind === "image") {
       if (!e.repeat && !ocrBusy.value && !previewBusy.value && !previewError.value && !transferBusy.value) {
@@ -2164,10 +2194,10 @@ function onKey(e: KeyboardEvent) {
     else handled = false;
   } else if (
     current &&
-    (e.key === " " || e.code === "Space") &&
-    (ctrl || !query.value || document.activeElement !== searchEl.value)
+    space &&
+    (ctrl || !query.value || document.activeElement !== searchEl.value || spacePreviewsImage(e, current))
   ) {
-    void openPreview(current);
+    if (!e.repeat) void openPreview(current);
   } else if (ctrl && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
     if (!e.repeat && !resultsPending.value && clips.value.length) pasteNumbered(Number(e.key) - 1);
   } else handled = false;
@@ -2200,6 +2230,7 @@ function backToTop() {
 
 function onHidden() {
   historyError.value = "";
+  browsedId = null;
   composingSearch.value = false;
   searchOrigin.value = null;
   knownTags.value = [];
@@ -2359,8 +2390,11 @@ onMounted(async () => {
   await syncSettings();
 });
 
+let settingsRead = 0;
 async function syncSettings() {
-  const { settings, hotkeys } = await api.getSettings();
+  const read = ++settingsRead;
+  const { settings, hotkeys } = await loadAppearanceSettings();
+  if (read !== settingsRead) return;
   hotkey.value = settings.hotkeyEnabled ? hotkeys.find((h) => h.id === settings.hotkey)?.label ?? "" : "";
   const nextDensity = settings.density ?? "standard";
   if (page.value === "settings" && density.value !== nextDensity) {
@@ -2373,7 +2407,6 @@ async function syncSettings() {
   }
   pinnedWindow.value = settings.keepOnBlur;
   confirmDelete.value = settings.confirmDelete ?? true;
-  applyTheme(settings.theme);
 }
 
 onUnmounted(() => {
@@ -2440,6 +2473,7 @@ onUnmounted(() => {
             :aria-expanded="paletteOpen || tagsOpen"
             @compositionstart="composingSearch = true"
             @compositionend="composingSearch = false"
+            @pointerdown="browsedId = null"
             @focus="searchFocused = true; quickFiltersOpen = false"
             @blur="searchFocused = false"
           />
@@ -2456,7 +2490,8 @@ onUnmounted(() => {
         </div>
 
         <div v-if="windowShown && searchState.active.length" class="active-filters" aria-label="已启用的筛选指令">
-          <span v-for="(token, idx) in searchState.active" :key="`${token.start}-${idx}`" class="filter-chip" :title="token.raw">
+          <span v-for="(token, idx) in searchState.active" :key="`${token.start}-${idx}`" class="filter-chip"
+            :title="token.canonical === '/img' ? token.raw + ' · 选图后按 Space 预览，Shift+Space 输入空格' : token.raw">
             <ClipIcon :name="token.icon" class="tiny" />
             <span>{{ token.label }}</span>
             <button
@@ -2599,7 +2634,7 @@ onUnmounted(() => {
           class="item"
           :class="{ 'text-card': isTextCard(c), selected: picked.length ? picked.includes(c.id) : i === selected, pinned: c.pinned, located: !picked.length && c.id === locatedId }"
           :title="itemHint(c, i)"
-          @mousemove="selected = i"
+          @mousemove="selected = i; browsedId = c.id"
           @click.capture="dismissMenuBeforeItemClick"
           @click="chooseClip(c, $event)"
           :draggable="canSortPins && c.pinned"
@@ -2842,7 +2877,8 @@ onUnmounted(() => {
         </template>
         <template v-else>
           <div v-if="previewBusy && !previewImageSrc" class="preview-loading">正在加载原图…</div>
-          <div v-else-if="previewImageSrc" class="preview-image-stage">
+          <div v-else-if="previewImageSrc" class="preview-image-stage"
+            :title="windows ? '双击编辑图片文字' : undefined" @dblclick.left="windows && openImageText()">
             <img class="preview-image" :src="previewImageSrc" :alt="previewClip.source || '剪贴板图片'" draggable="false" />
           </div>
           <footer class="preview-foot">
@@ -2865,8 +2901,8 @@ onUnmounted(() => {
           <button type="button" class="color-copy-btn" :title="`复制 ${previewColorVariants.hsl}`" @click="copyPlainText(previewColorVariants.hsl, ' HSL')">HSL</button>
         </div>
         <div v-if="previewBusy && !fullText" class="preview-loading">正在读取全文…</div>
-        <textarea v-else-if="editing" ref="editorEl" v-model="draftText" class="preview-editor" spellcheck="false"></textarea>
-        <pre v-else class="preview-content">{{ previewDisplayText }}</pre>
+        <textarea v-else-if="editing" ref="editorEl" v-model="draftText" class="preview-editor" aria-label="编辑文本" spellcheck="false"></textarea>
+        <pre v-else class="preview-content" title="双击编辑文本" @dblclick.left="startEditing">{{ previewDisplayText }}</pre>
         <footer class="preview-foot">
           <span>{{ editing ? 'Ctrl+Enter 保存 · Esc 取消' : 'Space / Esc 关闭 · 可选区复制' }}</span>
           <div class="preview-actions">
@@ -2874,7 +2910,7 @@ onUnmounted(() => {
             <button v-if="!editing && previewJsonValue !== null" class="preview-action secondary" @click="jsonFormatted = !jsonFormatted">{{ jsonFormatted ? '查看原文' : '格式化 JSON' }}</button>
             <button v-if="!editing && previewJsonValue !== null && jsonFormatted" class="preview-action secondary" @click="copyPlainText(previewDisplayText, '格式化 JSON')">复制格式化</button>
             <button v-if="editing" class="preview-action" :disabled="previewBusy" @click="savePreview">保存</button>
-            <button v-else class="preview-action" :disabled="previewBusy || !!previewError" @click="startEditing">编辑</button>
+            <button v-else class="preview-action" :disabled="previewBusy || !!previewError" @click="startEditing()">编辑</button>
           </div>
         </footer>
       </template>

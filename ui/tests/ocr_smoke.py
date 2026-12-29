@@ -28,6 +28,7 @@ mockIPC(async (cmd, args={}) => {
   if (cmd === 'get_settings') return {settings:structuredClone(qa.settings), hotkeys:[], dataDir:'mock'};
   if (cmd === 'list_clips') {
     if (args.query.startsWith('/ocr') && !qa.saved?.includes(args.query.slice(4).trim())) return [];
+    if (args.query.startsWith('/img')) return [image, {...image,id:43,source:'second.png'}];
     return [{...image, hasOcr:!!qa.saved, size:image.size+(qa.saved ? new Blob([qa.saved]).size : 0)}];
   }
   if (cmd === 'locate_clip') return qa.missing ? null : {offset:0, rows:[image]};
@@ -90,6 +91,8 @@ with sync_playwright() as p:
     copy = panel.get_by_role('button', name='仅复制', exact=True)
     paste = panel.get_by_role('button', name='粘贴', exact=True)
     alert = panel.get_by_role('alert')
+    search = page.locator('.search input')
+    preview = image.locator('.preview-image')
 
     def open_image():
         item.hover()
@@ -103,13 +106,81 @@ with sync_playwright() as p:
         expect(editor).to_be_focused()
         assert panel.evaluate('el=>el.scrollWidth===el.clientWidth')
 
+    # A filter by itself previews the visible selection even with focus in Search.
+    # A held Space must not toggle the panel again, or change the query.
+    def check_space(query, name='receipt.png'):
+        expect(search).to_be_focused()
+        before = page.evaluate('qa.calls.filter(c=>c==="list_clips").length')
+        for _ in range(2):
+            page.keyboard.down('Space')
+            page.keyboard.down('Space')
+            page.keyboard.up('Space')
+            if not _:
+                expect(preview).to_have_attribute('alt', name)
+            else:
+                expect(panel).to_have_count(0)
+            expect(search).to_have_value(query)
+        expect(search).to_be_focused()
+        assert page.evaluate('qa.calls.filter(c=>c==="list_clips").length') == before
+
+    search.fill('/img')
+    expect(item).to_have_count(2)
+    for props in ({'isComposing': True}, {'keyCode': 229}):
+        assert search.evaluate("""(el, props) => el.dispatchEvent(new KeyboardEvent('keydown',
+            {bubbles:true, cancelable:true, key:' ', code:'Space', ...props}))""", props)
+        expect(panel).to_have_count(0)
+    check_space('/img')
+    search.press('Shift+Space')
+    expect(search).to_have_value('/img ')
+    expect(item).to_have_count(2)
+    check_space('/img ')
+    page.keyboard.insert_text('收据')
+    expect(item).to_have_count(2)
+    search.press('Space')
+    expect(search).to_have_value('/img 收据 ')
+    page.keyboard.insert_text('12')
+    expect(item).to_have_count(2)
+    search.press('ArrowDown')
+    check_space('/img 收据 12', 'second.png')
+    item.first.hover()
+    check_space('/img 收据 12')
+    search.click()
+    search.press('End')
+    search.press('Space')
+    expect(search).to_have_value('/img 收据 12 ')
+    search.fill('/img')
+    expect(item).to_have_count(2)
+    search.press('ArrowLeft')
+    search.press('Space')
+    expect(search).to_have_value('/im g')
+    search.fill('/IMAGE ')
+    expect(item).to_have_count(1)
+    check_space('/IMAGE ')
+    search.press('Control+a')
+    search.press('Space')
+    expect(search).to_have_value(' ')
+    search.fill('//img')
+    expect(item).to_have_count(1)
+    item.hover()
+    search.press('Space')
+    expect(search).to_have_value('//img ')
+    search.fill('')
+    expect(item).to_have_count(1)
+    assert not page.evaluate('qa.reads || qa.transfers.length || qa.saves.length')
+
     open_image()
     page.evaluate('qa.error="没有识别到文字"')
-    read.click()
+    preview.click()
+    assert page.evaluate('qa.reads') == 0
+    preview.dblclick()
     expect(alert).to_have_text("没有识别到文字")
     expect(image).to_be_visible()
     page.evaluate('qa.error=null')
-    recognize()
+    preview.dblclick()
+    expect(editor).to_have_value('总计 128.00\n已付款')
+    expect(editor).to_be_focused()
+    editor.press('Space')
+    expect(editor).to_have_value('总计 128.00\n已付款 ')
     assert page.evaluate('qa.transfers.length') == 0
     editor.fill("  已核对\n金额 128.00  ")
     copy.click()
@@ -126,8 +197,9 @@ with sync_playwright() as p:
     page.keyboard.press('Control+Enter')
     expect(image).to_be_visible()
     assert 'paste_clip' not in page.evaluate('qa.calls')
-    image.get_by_role('button', name='继续编辑').click()
+    preview.dblclick()
     expect(editor).to_have_value(expected['draft']['text'])
+    expect(editor).to_be_focused()
     assert page.evaluate('qa.reads') == 2
     page.evaluate("qa.emit('rename-safe-mode-changed', true)")
     expect(panel.get_by_role('note')).to_contain_text('暂时只读')
@@ -183,8 +255,10 @@ with sync_playwright() as p:
     # Late results must not repopulate the next session, even for the same image ID.
     open_image()
     page.evaluate('qa.hold=true')
-    read.click()
+    preview.dblclick()
     page.wait_for_function('!!qa.finish')
+    preview.dblclick()
+    assert page.evaluate('qa.reads') == 3
     page.keyboard.press('Enter')
     expect(image).to_be_visible()
     await_hide = """async () => {await qa.emit('window-hidden'); await qa.emit('window-shown')}"""
@@ -293,14 +367,15 @@ with sync_playwright() as p:
     expect(item.locator('.ocr-flag')).to_be_visible()
     expect(item).not_to_contain_text('票据号')
     assert not page.evaluate('JSON.stringify(localStorage).includes("票据号")')
-    search = page.locator('.search input')
     search.fill('/ocr 票据号')
     expect(page.get_by_text('图片文字', exact=True)).to_be_visible()
     expect(item.locator('.ocr-flag')).to_be_visible()
     page.keyboard.press('Control+Space')
     expect(view).to_be_enabled()
-    view.click()
+    preview.dblclick()
     expect(editor).to_have_value('票据号 301\n更正金额 128.50')
+    expect(editor).to_be_focused()
+    assert page.evaluate('qa.calls.filter(c=>c==="get_image_ocr").length') == 1
     assert page.evaluate('qa.reads') == reads
     editor.fill('票据号 302')
     expect(update).to_be_enabled()
