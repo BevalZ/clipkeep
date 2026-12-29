@@ -6,7 +6,9 @@
 
 候选版 v0.19.0。N2 已在 `a2a4d92` 完成。N3 从 `650c4cc` 开始，C2 与 C1 均已完成。**负责人 2026-12-29 决定维持现有全文扫描，不引入 unicode61 或 trigram 索引。** 详见 [C1 报告](PERFORMANCE.md#n3-c1--全文搜索评估)和[通过的 CI](https://github.com/BevalZ/clipkeep/actions/runs/52343537162)。
 
-**数据库路径已验收，N3 正在独立 QA 分支补测 Windows 整机表现。** `659b52a` 记录 G-C1，`8485f97` 完成数据库优化、基准和回归。主库保持 schema 6，未触碰用户数据库，版本保持 0.19.0。未改工作流、未运行 Release、未发布。
+**N3 已完成。** `659b52a` 记录 G-C1，`8485f97` 完成数据库优化、基准和回归，`17be45c` 修复隐藏主窗口提前抢前台。[Windows 整机抽测](#n3-windows-整机抽测)与[修复后全套复跑](https://github.com/BevalZ/clipkeep/actions/runs/52431626636)已核验。主库保持 schema 6，未触碰用户数据库，版本保持 0.19.0。主分支未改工作流。未运行 Release，未创建或移动标签，最新公开版仍为 v0.18.2。
+
+**下一步**　按 [SPEC §5](SPEC.md#5-分块表顺序按-clip-12-重排先选型与设计后落地最后故障注入与发布演练做完整回归)，C3 防重放升级设计保留「阻塞」，等待后续安排。本次未领取 C3，未开启新决策门。
 
 ### 实际验证 · N3 数据库
 
@@ -43,9 +45,38 @@ python3 scripts/release.py version --windows-only
 
 ### N3 Windows 整机抽测
 
-2026-12-29 负责人授权独立分支 `qa/n3-windows-04bf679` 在 GitHub Actions Windows 桌面实测，不发版。[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52418847645) 四项通过，含 Windows 144 项 Rust 测试。常规 CI 没有测量桌面性能。
+负责人于 2026-12-29 授权在独立分支 `qa/n3-windows-04bf679` 对照 N2 `a2a4d92` 与 N3。主测和新目录复测的 N3 为 `8485f97`，桌面产品只差 `native/src/db.rs`，包含 C2。修复复测用 `17be45c`，另差主窗口初始焦点一行配置。每个完整测量任务内使用同一台 GitHub 托管 Windows Server 2025 x64 桌面和同一份合成库，10 万条历史、1 万张 PNG 及缩略图和已保存的 OCR 文字。每版预热一次后测 21 对，交替先后，各任务独立统计。[完整数据与方法](PERFORMANCE.md#n3-windows-整机抽测)逐项列出 p50 / p95、查询及计时边界。
 
-以 N2 结束时的 `a2a4d92` 和 N3 优化后的 `8485f97` 对照，覆盖 C2 及启动、图片分页。两版产品源码仅 `native/src/db.rs` 不同。用同一台机器、同一组合成历史和相同测量逻辑，记录启动到首屏可交互、隐藏后的常驻和运行峰值（含 WebView2）、搜索和翻页的 IPC 及渲染停顿。QA 脚本及工作流只保留在独立分支。
+- **主测**　[`5572225` · 52421875825](https://github.com/BevalZ/clipkeep/actions/runs/52421875825)，复用 WebView2 目录。启动至首屏可交互从 1,678.216 / 1,697.385 降到 1,535.828 / 1,551.030 ms，21/21 对更快。含 WebView2 的合计工作集峰值从 374.125 / 378.215 降至 371.418 / 372.574 MiB，隐藏后第 2～3 秒从 274.266 / 277.543 变为 274.750 / 275.125 MiB。主进程常驻工作集中位数少 1.59 MiB，合计多 0.48 MiB。
+- **交互**　[搜索与八次连续翻页](PERFORMANCE.md#搜索与八次连续翻页)覆盖 `00000017`、`/img MissingNeedle`、`/img`、`/ocr 票据` 及图片偏移 80、160、240、320、400、480、560、640。主测全文搜索总耗时中位数 636.8 → 623.5 ms，图片无匹配 406.3 → 187.8 ms。偏移 240 的 IPC 中位数增加 5.5 ms。偏移 640 的 IPC 从 39.6 降至 23.9 ms，返回至可见从 38.5 变为 38.6 ms。偏移 9,997 只测 IPC，图片 256.8 → 18.7 ms，图片文字 48.1 → 17.0 ms。两版各 252 次界面操作，帧回调最大间隔 29.0 → 25.3 ms。
+- **反向复测**　[`57ee5c6` · 52425827581](https://github.com/BevalZ/clipkeep/actions/runs/52425827581)，每次新建 WebView2 目录。首屏 1,383.118 / 1,409.092 → 1,265.997 / 1,322.761 ms，21/21 对更快。合计工作集中位数在隐藏后第 2～3 秒增加 2.80 MiB，第 9～10 秒减少 1.74 MiB。不能保证长期常驻下降。[首次冷启动](PERFORMANCE.md#首次冷启动与新目录复测)只在每台桌面第一次启动时明显变慢，前三台桌面先运行 N3 为 9.14 秒，换成 N2 为 9.20 和 18.89 秒。大部分等待在观测到 6 个 WebView2 进程前已发生。首次值保留在第 0 轮，不混入重启统计。
+- **焦点缺陷**　[预检 52424664312](https://github.com/BevalZ/clipkeep/actions/runs/52424664312)在退出后检查原 EDIT 时失败，未计入统计。`52425827581` 确认面板已隐藏，隐藏后、约 10 秒、退出后三个时点，两版均为原窗口在前台 21/21、原 EDIT 获焦 0/21，文字不变。两版均报“没有可恢复的原输入窗口”。焦点在隐藏时已经丢失。
+- **定位和修复**　[无性能探针的三组对照 52428641935](https://github.com/BevalZ/clipkeep/actions/runs/52428641935)确认两版隐藏主窗口在记录外部目标前就占了前台，最小化启动也会抢焦点。仅把初始 `focus` 设为 `false` 后，直接启动再 Esc 回到原 EDIT 从 0/2 变成 2/2，最小化保留焦点从 0/1 变成 1/1，三组后续快捷键恢复均为 6/6。[`17be45c`](https://github.com/BevalZ/clipkeep/commit/17be45c3d6932bd0e5c6eb69a3a75a0de97cc107) 只改 [Tauri 配置](native/tauri.conf.json)一行，正常显示仍显式聚焦。见[前台时间线与原因](PERFORMANCE.md#隐藏原窗口与输入框焦点)。
+- **修复复测**　[`71a502e` · 52430511948 的桌面任务](https://github.com/BevalZ/clipkeep/actions/runs/52430511948/job/162188501675)通过。三个时点原 EDIT 均为 N2 0/21、修复版 21/21。首屏 1,991.939 / 2,084.780 → 1,852.355 / 1,941.952 ms，19/21 对更快。合计工作集峰值中位数 373.973 → 367.492 MiB，隐藏后第 2～3 秒 274.035 → 272.902 MiB，第 9～10 秒 269.363 → 267.211 MiB。偏移 640 的 IPC 中位数 44.9 → 27.9 ms，返回至可见 34.9 → 34.4 ms。偏移 160 总耗时 p95 升至 109.5 ms。
+- **快速输入**　[52430511948](https://github.com/BevalZ/clipkeep/actions/runs/52430511948) 两个 early-input 任务在准备图片时因测试探针不认识 `png-file` 失败，均未发送搜索按键。QA 分支 `56bc765` 只补回该测试命令。[全套复跑 52431626636](https://github.com/BevalZ/clipkeep/actions/runs/52431626636) 中 Chromium、Edge 各 76/76 次 Win+V 搜索完整，原光标、文字和剪贴板均保留，另 4 次先翻页再搜索，Enter 均仅粘贴首条新结果一次。两轮的[原生剪贴板、OCR 和焦点回归](PERFORMANCE.md#快速输入与原生回归)均通过。
+- **全套复跑**　[52431626636 的桌面任务](https://github.com/BevalZ/clipkeep/actions/runs/52431626636/job/162192299558)另测 21 对。修复版三个时点均再次恢复原 EDIT 21/21。首屏 1,984.376 / 2,141.232 → 1,876.186 / 2,017.514 ms，17/21 对更快。合计工作集峰值 374.422 / 379.594 → 367.219 / 370.855 MiB，隐藏后第 2～3 秒中位数少 2.90 MiB，第 9～10 秒少 3.77 MiB。全文总耗时中位数 616.1 → 608.8 ms，偏移 640 的 IPC 44.6 → 28.0 ms，返回至可见 34.1 → 34.6 ms。偏移 240 的 IPC 中位数增加 2.4 ms。[两次修复后对照](PERFORMANCE.md#修复后对照-n2)列出全部八个位置和各自的第 0 轮。两台桌面先运行的 N2 首次分别耗时 11.51、7.68 秒。
+
+[主分支数据库验收 CI](https://github.com/BevalZ/clipkeep/actions/runs/52418847645)、[授权提交 CI](https://github.com/BevalZ/clipkeep/actions/runs/52421089843) 和 [`17be45c` 主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52433534676) 的 Windows、storage、browser、Android 均通过。修复版 Windows Rust 144 项通过，常规 CI 不测桌面性能。收尾复核了[两套 Rust 格式、Clippy、测试、Windows GNU Clippy 及版本](#实际验证--n3-数据库)，结果与上文一致。核对 [Release 最近一次运行](https://github.com/BevalZ/clipkeep/actions/runs/52320154918)、[最新公开版](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2)及 21 个远端标签，均与本次操作前一致。
+
+本地品牌检查、前端构建、[六组浏览器回归](#n2-完成)与 `ui/checks/reliability.js` 通过。另按 [RELIABILITY.md](RELIABILITY.md#复现命令) 检查时，旧 `ui/checks/virtual-list.js` 使用已更名的搜索框并忽略分页参数，原脚本超时。只在临时副本中按当前控件、`offset/limit` 和分段滚动调整，验证 1,000 条的末项、设置返回、隐藏再显示、回顶和请求上限均通过。仓内 [history_location_smoke.py](ui/tests/history_location_smoke.py) 的 2,500 条双向分页原样通过。
+
+从仓库根目录核对运行、版本和发布状态。桌面原包下载及逐轮复算见 [Windows 复现与核对](PERFORMANCE.md#windows-复现与核对)。
+
+```sh
+for rev in 8485f97 17be45c; do
+  git diff --name-only a2a4d92 "$rev" -- native/src native/Cargo.toml native/Cargo.lock native/build.rs 'native/tauri*.json' ui
+done
+git diff 17be45c^ 17be45c -- native/tauri.conf.json
+for run in 52418847645 52421089843 52421875825 52424664312 52425827581 52428641935 52430511948 52431626636 52433534676; do
+  gh run view "$run" --json headBranch,headSha,conclusion,url,jobs --jq '[.headBranch,.headSha,.conclusion,.url, (.jobs[] | [.name,.conclusion])]'
+done
+gh run list --workflow ci.yml --branch main --limit 2
+python3 scripts/release.py version --windows-only
+gh run list --workflow release.yml --limit 1
+gh release list --limit 1
+```
+
+本机原始记录在 `/tmp/clipferry-n3-win.n2yLiwSp/<run ID>/`，各次运行保留 `run.json`、`build.log`、`artifact-info.json`、原始 ZIP 与 `json/`。完整测量另有 `observations.csv`、`paired.json` 和独立复算的 `audit.txt`。预检 `52424664312/preflight-windows.zip` 仅有环境与预热，`52428641935/n3-windows-activation.zip` 是三组焦点诊断。上级目录保留 `rows-{before,after}.txt` 及 `closure/` 下的 `verify-local.log`、`virtual-result.log`、`browser-acceptance.log`。原包、逐轮数据及核对结果另汇总在同一临时根目录的 `N3-Windows-evidence.zip`。临时目录可能被清理。QA 脚本、探针补丁和工作流仅在独立分支。
 
 ### 实际验证 · C1
 
