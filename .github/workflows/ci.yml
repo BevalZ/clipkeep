@@ -43,8 +43,8 @@ jobs:
           New-Item -ItemType File "$env:RUNNER_TEMP/n3/portable.flag"
           rustc --version
           Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors
-          python native/tests/n3/prepare.py prepare
-      - name: Build both release-mode applications with identical QA observers
+          python native/tests/n3/activation.py prepare
+      - name: Build both applications without observers and one initial focus control
         run: |
           $ErrorActionPreference = 'Stop'
           $config = @{ identifier = 'com.clipkeep.clipboard.n3-qa'; productName = '拾贴 ClipFerry' } | ConvertTo-Json -Compress
@@ -57,16 +57,21 @@ jobs:
             Copy-Item target/release/clipkeep.exe "$env:RUNNER_TEMP/n3/$variant.exe"
             Pop-Location
           }
+          Push-Location native
+          node ../ui/node_modules/@tauri-apps/cli/tauri.js build --no-bundle --config "$env:RUNNER_TEMP/n3/initial-focus-off.json" -- --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Control build failed' }
+          Copy-Item target/release/clipkeep.exe "$env:RUNNER_TEMP/n3/initial-focus-off.exe"
+          Pop-Location
       - name: Build the existing disposable Windows EDIT fixture
         run: cargo build --release --locked --manifest-path native/Cargo.toml --example focus_probe --features tauri/custom-protocol
       - name: Seed 100000 records with 10000 real PNGs and saved OCR text
         run: cargo run --release --locked --manifest-path native/core-tests/Cargo.toml --bin n3_seed -- "$env:RUNNER_TEMP/n3/data"
-      - name: Measure 21 fresh-profile pairs, check focus after hiding and sample through ten seconds
-        run: python -u native/tests/n3/measure.py "$env:RUNNER_TEMP/n3" "$env:RUNNER_TEMP/n3-results"
+      - name: Check foreground transitions on direct launch, minimized launch and hotkey activation
+        run: python -u native/tests/n3/activation.py observe
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: n3-windows-measurements
-          path: ${{ runner.temp }}/n3-results/*.json
+          name: n3-windows-activation
+          path: ${{ runner.temp }}/n3-activation/*.json
           if-no-files-found: warn
           retention-days: 30
