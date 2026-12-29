@@ -1,13 +1,18 @@
-## 拾贴 ClipFerry v0.19.0（Windows x64，开发中）
+## 拾贴 ClipFerry v0.19.0（Windows x64）
+
+在搜索框输入 `车票 -退票`，按 `Ctrl+Shift+F` 选「图片文字」，就能从已加入搜索的截图里找车票，同时排除包含「退票」的记录。
 
 - **快速筛选**　输入关键词后，点「筛选」或按 `Ctrl+Shift+F`，即可加上或移除图片、图片文字、备注等条件。保留排除词和已有筛选，提示冲突，防止把普通搜索变成清理操作。
 - **找不到记录时**　可以保留关键词从收藏或分组转到全部记录查找。读取失败时可按原条件重试。
 - **键盘搜索**　按 `Ctrl+F` 回到搜索框并选中当前内容。修正翻到深层记录时 `Ctrl+数字` 可能粘贴范围外记录的问题。
-- **局域网接收**　同一次运行中，近期已处理的传输再次到达时，不会重复保存、写剪贴板或恢复已移除的配对。仍可主动重发相同内容，兼容 Android v0.15.0。重启或记录被淘汰后保护失效。[保护范围](LAN_PROTOCOL.md#c3-桌面接收端防重放)
+- **启动与翻页**　修复启动时隐藏窗口抢走原输入框焦点的问题。降低启动期间的数据库缓存上限，优化图片列表和 `/ocr` 搜索结果的深层翻页，保留原有全文匹配规则。
+- **局域网接收**　同一次运行中，近期已处理的传输再次到达时，桌面端不会重复保存、写剪贴板或恢复已移除的配对。仍可主动重发相同内容，兼容 Android v0.15.0。重启或记录被淘汰后保护失效。[保护范围](https://github.com/BevalZ/clipkeep/blob/v0.19.0/LAN_PROTOCOL.md#c3-桌面接收端防重放)
 - **关于拾贴**　设置页说明桌面主体与界面的原作来源、二次开发者和新增能力，提供原作和拾贴两个项目链接。
 - **Windows 程序名称**　安装后的程序和便携程序在文件属性中显示「拾贴 ClipFerry」。为兼容已有安装和自动更新，下载文件名、安装目录和 `clipkeep.exe` 沿用原名。原有历史、备份和设备配对继续使用。
 
-Android 继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
+Windows 安装版支持应用内更新。便携版请先从托盘退出，再替换程序文件。Windows 发布包未做 Authenticode 签名，下载校验值见 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.19.0/SHA256SUMS)。Android 继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
+
+[查看操作指南](https://github.com/BevalZ/clipkeep/blob/v0.19.0/README.md)
 
 ---
 
