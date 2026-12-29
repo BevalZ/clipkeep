@@ -21,6 +21,12 @@
 
 **证据与限制**　本机 `artifacts/c6/` 保留候选包、历史下载、日志和清单，可在该目录运行 `sha256sum --check --strict SHA256SUMS`。本机匿名下载 v0.19.1 成功后，再次复核时遇到连接超时，校验按预期返回失败。远端独立 CI 的匿名下载成功。CI 候选包的清单仅用于本次验收，正式发布时须以同次 Release 构建重新生成。
 
+### 主分支 CI 收尾复核
+
+2026-12-29 12:57:33 UTC，主分支提交 [`9f86a86e9fb56f00474abdf85ec55d8c9574fe52`](https://github.com/BevalZ/clipkeep/commit/9f86a86e9fb56f00474abdf85ec55d8c9574fe52) 的 [CI run 52524636800](https://github.com/BevalZ/clipkeep/actions/runs/52524636800) 已完成，工作流最终结论为 **success**。四项作业均为 `completed/success`：[`windows`](https://github.com/BevalZ/clipkeep/actions/runs/52524636800/job/162502481996)、[`android`](https://github.com/BevalZ/clipkeep/actions/runs/52524636800/job/162502482401)、[`storage`](https://github.com/BevalZ/clipkeep/actions/runs/52524636800/job/162502482476)、[`browser`](https://github.com/BevalZ/clipkeep/actions/runs/52524636800/job/162502482514)。复核命令为 `gh run view 52524636800 --json databaseId,headBranch,headSha,status,conclusion,jobs,url`、`gh run view 52524636800 --json jobs --jq '.jobs[] | [.name,.status,.conclusion,.databaseId] | @tsv'` 和 `git ls-remote origin refs/heads/main`，复核时远端 `main` 与该提交一致。
+
+本次只推送并运行主分支 CI，**v0.19.2 未发布、未创建或移动标签，Windows 正式版仍为 v0.19.1**。没有触发或修改 Release。§5 分块表复核显示当前没有 `待执行` 块，N1、N2、N3、C1、C2、C3、C4、C5、C6、C7、C8 均已完成，因此本次不重复执行其他块，停在等待负责人发布授权。
+
 ## v0.19.1 发布核验
 
 2026-12-29 07:28:44 UTC，[Release 52472545047](https://github.com/BevalZ/clipkeep/actions/runs/52472545047) 从主分支 [`3993567`](https://github.com/BevalZ/clipkeep/commit/3993567fc8325782f39a318ab3d08997bef97ce1) 发布 Windows x64 正式版。版本检查、桌面构建和发布成功，跳过 Android。公开最新稳定版、标签和发布说明与该提交一致，原有 22 个标签均未变动。
