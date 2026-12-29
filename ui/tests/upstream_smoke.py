@@ -57,17 +57,22 @@ def check_material(page, event):
     group = page.get_by_role('group', name='界面材质')
     classic = group.get_by_role('button', name='经典')
     mist = group.get_by_role('button', name='轻透')
+    pure = group.get_by_role('button', name='苹果风')
     shell = page.locator('.shell')
+    slider = page.get_by_role('slider', name='背景不透明度')
 
     def selected(value):
         expect(root).to_have_attribute('data-material', value)
         expect(classic).to_have_attribute('aria-pressed', str(value == 'classic').lower())
         expect(mist).to_have_attribute('aria-pressed', str(value == 'mist').lower())
+        expect(pure).to_have_attribute('aria-pressed', str(value == 'pure').lower())
+        expect(slider).to_have_count(int(value == 'mist'))
 
     def cached(value):
         page.wait_for_function("v=>JSON.parse(localStorage.getItem('clipferry.appearance'))?.material===v", arg=value)
 
     selected('classic')  # The old settings fixture has no material.
+    expect(group.get_by_role('button')).to_have_count(3)
     page.set_viewport_size({'width': 340, 'height': 380})
     assert group.evaluate("el=>el.getBoundingClientRect().right<=innerWidth && el.scrollWidth<=el.clientWidth")
     page.evaluate('qa.holdRead=true')
@@ -80,7 +85,8 @@ def check_material(page, event):
     assert mist.evaluate("b=>b.matches(':focus-visible') && getComputedStyle(b).outlineStyle!='none'")
     page.keyboard.press('Space')
     selected('mist')
-    expect(shell).to_have_css('background-color', 'rgba(246, 248, 252, 0.85)')
+    expect(shell).to_have_css('background-color', 'rgba(246, 248, 252, 0.88)')
+    expect(slider).to_have_value('88')
     expect(shell).to_have_css('opacity', '1')
     cached('classic')  # Preview only, persistence is deliberately blocked.
     page.evaluate('qa.releaseWrite()')
@@ -128,7 +134,7 @@ def check_material(page, event):
     page.get_by_role('button', name='跟随系统', exact=True).click()
     page.emulate_media(color_scheme='dark')
     expect(root).to_have_attribute('data-theme', 'dark')
-    expect(shell).to_have_css('background-color', 'rgba(30, 32, 37, 0.85)')
+    expect(shell).to_have_css('background-color', 'rgba(30, 32, 37, 0.88)')
     selected('mist')
     page.emulate_media(forced_colors='active')
     assert shell.evaluate("el=>getComputedStyle(el).backgroundColor.startsWith('rgb(')")
@@ -159,7 +165,169 @@ def check_material(page, event):
     page.get_by_role('button', name='浅色', exact=True).click()
     expect(root).to_have_attribute('data-theme', 'light')
     expect(shell).to_have_class('shell standard')
+    check_opacity(page, event, slider, selected, cached)
     page.set_viewport_size({'width': 400, 'height': 600})
+
+
+def check_opacity(page, event, slider, selected, cached):
+    shell = page.locator('.shell')
+    row = page.locator('.opacity-row')
+    expect(slider).to_have_attribute('min', '82')
+    expect(slider).to_have_attribute('max', '100')
+    assert row.evaluate('el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth')
+
+    def writes():
+        return page.evaluate('qa.calls.filter(c=>c.args.patch?.panelOpacity!==undefined).map(c=>c.args.patch)')
+
+    def shown(n):
+        expect(slider).to_have_value(str(n))
+        expect(slider).to_have_attribute('aria-valuetext', f'{n}%')
+        expect(row.locator('span')).to_have_text(f'{n}%')
+        expect(shell).to_have_css('opacity', '1')
+        color = 'rgb(246, 248, 252)' if n == 100 else f'rgba(246, 248, 252, {n / 100})'
+        expect(shell).to_have_css('background-color', color)
+
+    def persisted(n):
+        page.wait_for_function("""n=>JSON.parse(localStorage.getItem('clipferry.appearance')).panelOpacity===n""", arg=n)
+
+    def drag(n):
+        slider.evaluate("""(el,n)=>{
+            for(let i=0;i<50;i++) {
+                el.value=i===49?n:82+i%19;
+                el.dispatchEvent(new Event('input'));
+            }
+        }""", n)
+
+    def release():
+        slider.dispatch_event('change')
+
+    # Input is local. A read while dragging must not replace it or update the cache.
+    drag(93)
+    shown(93)
+    event('settings-changed')
+    shown(93)
+    persisted(88)
+    assert not writes()
+    release()
+    persisted(93)
+    assert writes() == [{'panelOpacity': 93}]
+    drag(93)
+    release()
+    assert len(writes()) == 1
+
+    # Escape cancels the drag, including input/change sent after Escape.
+    drag(82)
+    shown(82)
+    slider.press('Escape')
+    drag(97)
+    release()
+    shown(93)
+    assert len(writes()) == 1
+    slider.press('Home')
+    shown(82)
+    persisted(82)
+    slider.press('End')
+    shown(100)
+    persisted(100)
+    slider.press('ArrowLeft')
+    shown(99)
+    persisted(99)
+    assert writes()[-3:] == [{'panelOpacity': n} for n in (82, 100, 99)]
+
+    # A completed write remains the rollback target when the next write and reread fail.
+    page.evaluate('qa.holdWrite=true; qa.releaseWrite=null')
+    slider.press('ArrowLeft')
+    page.wait_for_function('!!qa.releaseWrite')
+    slider.press('ArrowLeft')
+    shown(97)
+    persisted(99)
+    page.evaluate('qa.holdWrite=true; qa.releaseWrite(); qa.releaseWrite=null')
+    page.wait_for_function('!!qa.releaseWrite')
+    persisted(98)
+    shown(97)
+    page.evaluate('qa.failWrite=qa.failRead=true; qa.releaseWrite()')
+    expect(page.locator('.banner.error')).to_contain_text('重新读取设置失败')
+    shown(98)
+    page.evaluate('qa.failRead=false')
+
+    # Switching to Pure cancels only the draft. Both opaque materials remember Mist's value.
+    drag(82)
+    shown(82)
+    page.get_by_role('button', name='苹果风').press('Enter')
+    selected('pure')
+    cached('pure')
+    expect(shell).to_have_css('background-color', 'rgb(242, 242, 247)')
+    page.get_by_role('button', name='深色', exact=True).click()
+    expect(shell).to_have_css('background-color', 'rgb(25, 25, 27)')
+    page.get_by_role('button', name='浅色', exact=True).click()
+    page.get_by_role('button', name='经典', exact=True).click()
+    selected('classic')
+    cached('classic')
+    page.get_by_role('button', name='轻透', exact=True).click()
+    selected('mist')
+    cached('mist')
+    shown(98)
+    persisted(98)
+    assert len(writes()) == 6
+
+    # A hidden settings view must not leak an uncommitted drag into the next session.
+    slider.dispatch_event('pointerdown')
+    drag(82)
+    shown(82)
+    event('window-hidden')
+    expect(slider).to_have_count(0)
+    event('window-shown')
+    page.locator('.settings-btn').click()
+    shown(98)
+    assert len(writes()) == 6
+    # Drag the native thumb. A canceled pointer can still move before release.
+    slider.scroll_into_view_if_needed()
+    box = slider.bounding_box()
+    x, y = box['x'], box['y'] + box['height'] / 2
+    for cancel in (True, False):
+        page.mouse.move(x + box['width'] - 2, y)
+        page.mouse.down()
+        page.mouse.move(x + 2, y, steps=10)
+        shown(82)
+        assert len(writes()) == 6
+        if cancel:
+            page.keyboard.press('Escape')
+            page.mouse.move(x + box['width'] / 2, y)
+        page.mouse.up()
+        shown(98 if cancel else 82)
+    persisted(82)
+    assert len(writes()) == 7
+    page.emulate_media(forced_colors='active')
+    assert shell.evaluate("el=>getComputedStyle(el).backgroundColor.startsWith('rgb(')")
+    page.emulate_media(forced_colors='none')
+    shown(82)
+    # Test the least favorable flat desktop colors at the lower limit.
+    for theme, desktop in [('dark', 'white'), ('light', 'black')]:
+        page.evaluate('v=>qa.settings.theme=v', theme)
+        event('settings-changed')
+        expect(page.locator('html')).to_have_attribute('data-theme', theme)
+        colors = page.evaluate("""desktop=>{
+            const ctx = document.createElement('canvas').getContext('2d');
+            function paint(color) {
+                ctx.fillStyle = color;
+                ctx.fillRect(0, 0, 1, 1);
+                return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
+            }
+            paint(desktop);
+            const background = paint(getComputedStyle(document.querySelector('.shell')).backgroundColor);
+            const labels = document.querySelectorAll('.settings h3, .settings .foot, .settings .title');
+            return [background, ...Array.from(labels, el => paint(getComputedStyle(el).color))];
+        }""", desktop)
+        background, *labels = map(luminance, colors)
+        for text in labels:
+            assert (max(background, text) + .05) / (min(background, text) + .05) >= 4.5
+
+
+def luminance(rgb):
+    def linear(c):
+        return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+
+    return sum(weight * linear(c / 255) for weight, c in zip((.2126, .7152, .0722), rgb))
 
 
 def check_material_startup(page):
@@ -168,6 +336,13 @@ def check_material_startup(page):
     page.goto('http://127.0.0.1:1420/?holdRead')
     page.wait_for_function('!!qa.releaseRead')
     expect(root).to_have_attribute('data-material', 'mist')
+    expect(page.locator('.shell')).to_have_css('background-color', 'rgba(246, 248, 252, 0.82)')
+    page.evaluate('qa.releaseRead()')
+    expect(root).to_have_attribute('data-material', 'classic')
+    page.evaluate("""localStorage.setItem('clipferry.appearance', JSON.stringify({material:'mist',panelOpacity:50}))""")
+    page.reload()
+    page.wait_for_function('!!qa.releaseRead')
+    expect(page.locator('.shell')).to_have_css('background-color', 'rgba(246, 248, 252, 0.88)')
     page.evaluate('qa.releaseRead()')
     expect(root).to_have_attribute('data-material', 'classic')
     page.evaluate("""() => {
@@ -272,6 +447,11 @@ with sync_playwright() as p:
     expect(page.get_by_role('button', name='打开主页面')).to_be_visible()
     expect(page.locator('.tray-shell')).to_have_css('background-color', 'rgb(255, 255, 255)')
     assert page.evaluate("localStorage.getItem('clipkeep.theme')") == 'dark'
+    page.evaluate("qa.settings.material='pure'")
+    event('settings-changed')
+    expect(page.locator('html')).to_have_attribute('data-material', 'pure')
+    assert page.evaluate("JSON.parse(localStorage.getItem('clipferry.appearance')).material") == 'mist'
+    page.evaluate("localStorage.setItem('clipkeep.theme', 'light')")
     calls = page.evaluate('qa.calls.map(c=>c.cmd)')
     assert calls.index('get_settings') < calls.index('tray_menu_ready')
     check_material_startup(page)

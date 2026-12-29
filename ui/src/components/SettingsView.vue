@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, loadAppearanceSettings, panelMaterial, type CleanSummary, type ImportPreview, type LanState, type Settings, type SettingsPatch, type SettingsView, type StorageUsage } from "../api";
+import { api, loadAppearanceSettings, minOpacity, opacityDraft, panel, panelOpacity, type CleanSummary, type ImportPreview, type LanState, type Settings, type SettingsPatch, type SettingsView, type StorageUsage } from "../api";
 import { formatSize, useUpdate } from "../update";
 import ClipIcon from "./ClipIcon.vue";
 
@@ -13,8 +13,8 @@ const appearance = {
     options: { system: "跟随系统", light: "浅色", dark: "深色" },
   },
   material: {
-    name: "界面材质", desc: "轻透时背景不透明度为 85%，卡片保持实底。",
-    options: { classic: "经典", mist: "轻透" },
+    name: "界面材质", desc: "",
+    options: { classic: "经典", mist: "轻透", pure: "苹果风" },
   },
   density: {
     name: "列表密度", desc: "",
@@ -28,7 +28,7 @@ const view = ref<SettingsView | null>(null);
 const s = computed(() => view.value?.settings);
 const selectedAppearance = computed(() => ({
   theme: s.value?.theme,
-  material: panelMaterial.value,
+  material: panel.value.material,
   density: s.value?.density ?? "standard",
 }));
 const autostart = ref(false);
@@ -141,7 +141,7 @@ let storageTimer: number | undefined;
 let importExpiryTimer: number | undefined;
 let storageRequest = 0;
 let settingsRequest = 0;
-let materialRequest = 0;
+const panelRequests = { material: 0, panelOpacity: 0 };
 let disposed = false;
 const unlisteners: UnlistenFn[] = [];
 
@@ -196,7 +196,8 @@ async function load(request?: number) {
 async function save(patch: SettingsPatch) {
   if (!view.value) return;
   const request = ++settingsRequest;
-  if (patch.material) materialRequest = request;
+  const key = patch.material ? "material" : patch.panelOpacity !== undefined ? "panelOpacity" : null;
+  if (key) panelRequests[key] = request;
   view.value.settings = { ...view.value.settings, ...patch };
   error.value = "";
   try {
@@ -205,7 +206,7 @@ async function save(patch: SettingsPatch) {
     view.value.settings = saved;
     storageDraft.value = view.value.settings.maxStorageMb;
   } catch (e) {
-    if (disposed || (patch.material && request !== materialRequest)) return;
+    if (disposed || (key && request !== panelRequests[key])) return;
     error.value = String(e);
     if (request !== settingsRequest) return;
     try {
@@ -214,6 +215,38 @@ async function save(patch: SettingsPatch) {
       if (!disposed && request === settingsRequest) error.value += `；重新读取设置失败：${String(reloadError)}`;
     }
   }
+}
+
+// A native range can keep sending input/change until the pointer is released
+// even after Escape. Ignore the rest of that gesture, including its last value.
+let canceled = false;
+function cancelOpacity() {
+  if (opacityDraft.value === undefined) return;
+  canceled = true;
+  opacityDraft.value = undefined;
+}
+watch(() => panel.value.material, cancelOpacity);
+
+function opacityKey(event: KeyboardEvent) {
+  if (event.key === "Escape" && opacityDraft.value !== undefined) {
+    event.preventDefault();
+    event.stopPropagation();
+    cancelOpacity();
+  } else if (/^(Arrow|Page|Home|End)/.test(event.key)) {
+    canceled = false;
+  }
+}
+
+function previewOpacity(event: Event) {
+  const input = event.target as HTMLInputElement;
+  if (canceled) input.valueAsNumber = panel.value.panelOpacity;
+  else opacityDraft.value = input.valueAsNumber;
+}
+
+function commitOpacity() {
+  const value = opacityDraft.value;
+  opacityDraft.value = undefined;
+  if (value !== undefined && value !== panel.value.panelOpacity) void save({ panelOpacity: value });
 }
 
 function addIgnoredApp() {
@@ -425,6 +458,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true;
+  cancelOpacity();
   clearImportExpiryTimer();
   if (importPreview.value || importBusy.value) void api.cancelImport().catch(() => {});
   window.clearTimeout(clearTimer);
@@ -455,17 +489,27 @@ onUnmounted(() => {
 
       <h3><ClipIcon name="general" />常规</h3>
       <div class="card">
-        <div v-for="(row, key) in appearance" :key="key" class="row">
-          <div class="label">
-            <div class="name">{{ row.name }}</div>
-            <div v-if="row.desc" class="desc">{{ row.desc }}</div>
+        <template v-for="(row, key) in appearance" :key="key">
+          <div class="row">
+            <div class="label">
+              <div class="name">{{ row.name }}</div>
+              <div v-if="row.desc" class="desc">{{ row.desc }}</div>
+            </div>
+            <div class="segmented" role="group" :aria-label="row.name">
+              <button v-for="(label, id) in row.options" :key="id" type="button"
+                :class="{ active: selectedAppearance[key] === id }" :aria-pressed="selectedAppearance[key] === id"
+                @click="selectedAppearance[key] !== id && save({ [key]: id })">{{ label }}</button>
+            </div>
           </div>
-          <div class="segmented" role="group" :aria-label="row.name">
-            <button v-for="(label, id) in row.options" :key="id" type="button"
-              :class="{ active: selectedAppearance[key] === id }" :aria-pressed="selectedAppearance[key] === id"
-              @click="selectedAppearance[key] !== id && save({ [key]: id })">{{ label }}</button>
+          <div v-if="key === 'material' && panel.material === 'mist'" class="row opacity-row">
+            <label class="name" for="panel-opacity">背景不透明度</label>
+            <input id="panel-opacity" type="range" :min="minOpacity" max="100" step="1"
+              :value="panelOpacity" :aria-valuetext="panelOpacity + '%'"
+              @pointerdown="canceled = false" @pointercancel="cancelOpacity" @keydown="opacityKey"
+              @input="previewOpacity" @change="commitOpacity" />
+            <span>{{ panelOpacity }}%</span>
           </div>
-        </div>
+        </template>
         <label class="row">
           <div class="label">
             <div class="name">开机自启</div>
@@ -1092,6 +1136,21 @@ select:disabled {
   background: var(--elevated);
   color: var(--text);
   box-shadow: var(--shadow-sm), 0 0 0 1px var(--border-strong);
+}
+.opacity-row input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.opacity-row span {
+  width: 4.5ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (forced-colors: active) {
+  .segmented button.active { text-decoration: underline; }
 }
 .btn:disabled {
   opacity: 0.5;

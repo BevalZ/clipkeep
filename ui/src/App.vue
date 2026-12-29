@@ -2393,8 +2393,11 @@ onMounted(async () => {
 let settingsRead = 0;
 async function syncSettings() {
   const read = ++settingsRead;
-  const { settings, hotkeys } = await loadAppearanceSettings();
-  if (read !== settingsRead) return;
+  const view = await loadAppearanceSettings().catch((error) => {
+    if (read === settingsRead && windowShown.value) flash(`读取设置失败：${error}`);
+  });
+  if (!view || read !== settingsRead) return;
+  const { settings, hotkeys } = view;
   hotkey.value = settings.hotkeyEnabled ? hotkeys.find((h) => h.id === settings.hotkey)?.label ?? "" : "";
   const nextDensity = settings.density ?? "standard";
   if (page.value === "settings" && density.value !== nextDensity) {

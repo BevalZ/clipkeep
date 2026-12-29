@@ -13,7 +13,7 @@ mockIPC(async (cmd,args={}) => {
   qa.calls.push({cmd,args});
   if(cmd==='plugin:window|is_visible') return true;
   if(cmd==='list_groups') return [{id:9, name:'工作',sortOrder:0}];
-  if(cmd==='get_settings') return {settings:{theme:qa.theme,material:qa.material,density:'standard'},hotkeys:[]};
+  if(cmd==='get_settings') return {settings:{theme:qa.theme,material:qa.material,panelOpacity:qa.opacity,density:'standard'},hotkeys:[]};
   if(cmd==='get_update_state') return {kind:'idle'};
   if(cmd==='get_capture_paused') return 0;
   if(cmd==='preview_clean_clips') {
@@ -75,9 +75,17 @@ with sync_playwright() as p:
     top = history.evaluate('el=>el.scrollTop')
     assert top > 0
     search.evaluate('el=>{qa.input=el;qa.calls=[]}')
-    for material in ('mist', 'classic'):
-        page.evaluate('v=>{qa.material=v;return qa.emit("settings-changed")}', material)
+    geometry = selected.bounding_box()
+    for material, opacity in [('mist', 82), ('mist', 100), ('pure', 82), ('classic', 82)]:
+        page.evaluate('v=>{[qa.material,qa.opacity]=v;return qa.emit("settings-changed")}', [material, opacity])
         expect(page.locator('html')).to_have_attribute('data-material', material)
+        if material == 'mist':
+            color = 'rgba(246, 248, 252, 0.82)' if opacity == 82 else 'rgb(246, 248, 252)'
+            expect(page.locator('.shell')).to_have_css('background-color', color)
+        if material == 'pure':
+            expect(page.locator('.search')).to_have_css('border-radius', '999px')
+            expect(page.locator('.shell')).to_have_css('background-color', 'rgb(242, 242, 247)')
+        assert selected.bounding_box() == geometry
         expect(search).to_have_value('长列表')
         assert search.evaluate('el=>el===qa.input && el===document.activeElement')
         assert history.evaluate('el=>el.scrollTop') == top

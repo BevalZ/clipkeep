@@ -29,6 +29,7 @@ pub enum Material {
     #[default]
     Classic,
     Mist,
+    Pure,
 }
 
 impl TryFrom<String> for Material {
@@ -38,7 +39,25 @@ impl TryFrom<String> for Material {
         match value.as_str() {
             "classic" => Ok(Self::Classic),
             "mist" => Ok(Self::Mist),
+            "pure" => Ok(Self::Pure),
             _ => Err("未知的界面材质"),
+        }
+    }
+}
+
+/// Integer percentage shared by the settings file and IPC. Only Mist uses it.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(try_from = "u8")]
+pub struct PanelOpacity(u8);
+
+impl TryFrom<u8> for PanelOpacity {
+    type Error = &'static str;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        if (82..=100).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err("背景不透明度须为 82%–100%")
         }
     }
 }
@@ -64,6 +83,7 @@ pub struct Settings {
     pub density: Density,
     pub theme: Theme,
     pub material: Material,
+    pub panel_opacity: PanelOpacity,
     pub check_update_on_start: bool,
     pub paste_image_as_file: bool,
     pub confirm_delete: bool,
@@ -87,6 +107,7 @@ pub struct SettingsPatch {
     density: Option<Density>,
     theme: Option<Theme>,
     material: Option<Material>,
+    panel_opacity: Option<PanelOpacity>,
     check_update_on_start: Option<bool>,
     paste_image_as_file: Option<bool>,
     confirm_delete: Option<bool>,
@@ -113,6 +134,7 @@ impl SettingsPatch {
             density: self.density.unwrap_or(current.density),
             theme: self.theme.unwrap_or(current.theme),
             material: self.material.unwrap_or(current.material),
+            panel_opacity: self.panel_opacity.unwrap_or(current.panel_opacity),
             check_update_on_start: self
                 .check_update_on_start
                 .unwrap_or(current.check_update_on_start),
@@ -149,6 +171,7 @@ impl Default for Settings {
             density: Density::default(),
             theme: Theme::System,
             material: Material::default(),
+            panel_opacity: PanelOpacity(88),
             check_update_on_start: true,
             paste_image_as_file: false,
             confirm_delete: true,
@@ -299,6 +322,7 @@ mod tests {
         std::fs::write(&file.path, r#"{"theme":"dark","windowX":15}"#).unwrap();
         let legacy = file.load();
         assert_eq!(legacy.material, Material::Classic);
+        assert_eq!(legacy.panel_opacity, PanelOpacity(88));
         assert!(!dir.path().join("settings.json.bad").exists());
 
         let patch: SettingsPatch = serde_json::from_str(r#"{"material":"mist"}"#).unwrap();
@@ -317,10 +341,66 @@ mod tests {
     }
 
     #[test]
+    fn opacity_round_trips_and_survives_an_opaque_material() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = SettingsFile::new(dir.path());
+        for opacity in [82, 88, 100] {
+            let patch: SettingsPatch = serde_json::from_value(serde_json::json!({
+                "material": "mist", "panelOpacity": opacity, "theme": "dark"
+            }))
+            .unwrap();
+            let mist = patch.apply(&Settings::default());
+            let pure: SettingsPatch =
+                serde_json::from_str(r#"{"material":"pure","panelOpacity":null}"#).unwrap();
+            file.save(&pure.apply(&mist)).unwrap();
+            let saved = file.load();
+            let json = serde_json::to_value(&saved).unwrap();
+            assert_eq!(json["material"], "pure");
+            assert_eq!(json["panelOpacity"], opacity);
+            assert_eq!(saved.material, Material::Pure);
+            assert_eq!(saved.theme, Theme::Dark);
+            let back: SettingsPatch = serde_json::from_str(r#"{"material":"mist"}"#).unwrap();
+            assert!(back.apply(&saved) == mist);
+        }
+    }
+
+    #[test]
+    fn invalid_opacity_rejects_the_patch_and_repairs_just_one_preference() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = SettingsFile::new(dir.path());
+        for value in [
+            "81", "101", "-1", "256", "88.5", r#""88""#, "true", "[]", "{}",
+        ] {
+            let raw = format!(r#"{{"material":"pure","panelOpacity":{value},"theme":"dark"}}"#);
+            assert!(
+                serde_json::from_str::<SettingsPatch>(&raw).is_err(),
+                "{raw}"
+            );
+            std::fs::write(&file.path, &raw).unwrap();
+            let repaired = file.load();
+            assert_eq!(repaired.panel_opacity, PanelOpacity(88));
+            assert_eq!(repaired.material, Material::Pure);
+            assert_eq!(repaired.theme, Theme::Dark);
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("settings.json.bad")).unwrap(),
+                raw
+            );
+            assert!(file.load() == repaired);
+        }
+    }
+
+    #[test]
     fn invalid_material_rejects_the_patch_but_only_repairs_that_field_on_disk() {
         let raw = r#"{"material":"glass","theme":"light","confirmDelete":false}"#;
         assert!(serde_json::from_str::<SettingsPatch>(raw).is_err());
-        for value in [r#""Mist""#, "1", "false", r#"{"mist":null}"#] {
+        for value in [
+            r#""Mist""#,
+            r#""crystal""#,
+            r#""aero""#,
+            "1",
+            "false",
+            r#"{"mist":null}"#,
+        ] {
             let json = format!(r#"{{"material":{value},"theme":"dark"}}"#);
             assert!(
                 serde_json::from_str::<SettingsPatch>(&json).is_err(),

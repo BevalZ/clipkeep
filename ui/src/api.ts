@@ -1,6 +1,6 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { ref } from "vue";
+import { computed, ref, shallowReactive, watchEffect } from "vue";
 
 export interface Clip {
   id: number;
@@ -63,6 +63,7 @@ export interface Settings {
   blockSensitiveSync: boolean;
   theme: Theme;
   material: Material;
+  panelOpacity: number;
   checkUpdateOnStart: boolean;
   pasteImageAsFile: boolean;
   confirmDelete: boolean;
@@ -95,7 +96,7 @@ export interface CleanOutcome {
 }
 
 export type Theme = "system" | "light" | "dark";
-export type Material = "classic" | "mist";
+export type Material = "classic" | "mist" | "pure";
 
 export interface SettingsView {
   settings: Settings;
@@ -133,19 +134,18 @@ let settingsWrites: Promise<unknown> = Promise.resolve();
 async function updateSettings(patch: SettingsPatch): Promise<Settings> {
   const result = settingsWrites.then(() => invoke<Settings>("update_settings", { patch }));
   settingsWrites = result.catch(() => {});
-  if (!patch.material) return result;
+  if (!patch.material && patch.panelOpacity === undefined) return result;
 
   // Writes are ordered. A successful earlier choice is still the rollback
   // target if the latest one fails, even after leaving Settings.
   ++appearanceRead;
-  const write = ++materialWrite;
-  paintMaterial(patch.material);
+  panelWrites.push(patch);
   try {
     const saved = await result;
-    cacheMaterial(saved.material);
+    confirmPanel(saved);
     return saved;
   } finally {
-    if (write === materialWrite) paintMaterial(savedMaterial);
+    panelWrites.shift();
   }
 }
 
@@ -262,21 +262,36 @@ const THEME_KEY = "clipkeep.theme";
 const APPEARANCE_KEY = "clipferry.appearance";
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 let currentTheme: Theme = "system";
-let savedMaterial: Material = "classic";
 let appearanceRead = 0;
-let materialWrite = 0;
-export const panelMaterial = ref<Material>("classic");
+export const minOpacity = 82;
+type Panel = Pick<Settings, "material" | "panelOpacity">;
 
-function paintMaterial(value: Material) {
-  panelMaterial.value = value;
-  const root = document.documentElement;
-  if (root.dataset.material !== value) root.dataset.material = value;
+function normalizePanel(value?: Partial<Panel> | null): Panel {
+  const { material, panelOpacity: n = 88 } = value ?? {};
+  return {
+    material: material === "mist" || material === "pure" ? material : "classic",
+    panelOpacity: Number.isInteger(n) && n >= minOpacity && n <= 100 ? n : 88,
+  };
 }
 
-function cacheMaterial(value: Material) {
-  savedMaterial = value === "mist" ? "mist" : "classic";
+// Keep uncommitted drags separate from queued IPC writes and confirmed settings.
+const savedPanel = ref(normalizePanel());
+const panelWrites = shallowReactive<SettingsPatch[]>([]);
+export const panel = computed(() => {
+  const next = { ...savedPanel.value };
+  for (const patch of panelWrites) {
+    next.material = patch.material ?? next.material;
+    next.panelOpacity = patch.panelOpacity ?? next.panelOpacity;
+  }
+  return next;
+});
+export const opacityDraft = ref<number>();
+export const panelOpacity = computed(() => opacityDraft.value ?? panel.value.panelOpacity);
+
+function confirmPanel(settings: Settings) {
+  savedPanel.value = normalizePanel(settings);
   try {
-    const entry = JSON.stringify({ material: savedMaterial });
+    const entry = JSON.stringify(savedPanel.value);
     if (localStorage.getItem(APPEARANCE_KEY) !== entry) localStorage.setItem(APPEARANCE_KEY, entry);
   } catch {
     // Native settings remain authoritative when browser storage is disabled.
@@ -289,14 +304,14 @@ export async function loadAppearanceSettings() {
   const read = ++appearanceRead;
   const view = await api.getSettings();
   if (read === appearanceRead) {
-    applyTheme(view.settings.theme);
+    currentTheme = view.settings.theme;
+    paintTheme();
     try {
       if (localStorage.getItem(THEME_KEY) !== currentTheme) localStorage.setItem(THEME_KEY, currentTheme);
     } catch {
       // Only the main window writes this cache. The tray can read an older snapshot.
     }
-    cacheMaterial(view.settings.material);
-    paintMaterial(savedMaterial);
+    confirmPanel(view.settings);
   }
   return view;
 }
@@ -306,8 +321,9 @@ function paintTheme() {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 
-export function applyTheme(theme: Theme) {
-  currentTheme = theme;
+export function applyTrayAppearance(settings: Settings) {
+  currentTheme = settings.theme;
+  savedPanel.value = normalizePanel(settings);
   paintTheme();
 }
 
@@ -316,12 +332,18 @@ export function initTheme() {
     const cached = localStorage.getItem(THEME_KEY);
     if (cached === "light" || cached === "dark" || cached === "system") currentTheme = cached;
     const appearance = localStorage.getItem(APPEARANCE_KEY);
-    if (appearance && JSON.parse(appearance)?.material === "mist") savedMaterial = "mist";
+    if (appearance) savedPanel.value = normalizePanel(JSON.parse(appearance));
   } catch {
     // A malformed material cache must not discard a valid light/dark choice.
   }
   paintTheme();
-  paintMaterial(savedMaterial);
+  const root = document.documentElement;
+  watchEffect(() => {
+    const material = panel.value.material;
+    if (root.dataset.material !== material) root.dataset.material = material;
+    const alpha = panelOpacity.value + "%";
+    if (root.style.getPropertyValue("--panel-alpha") !== alpha) root.style.setProperty("--panel-alpha", alpha);
+  });
   systemDark.addEventListener("change", paintTheme);
 }
 

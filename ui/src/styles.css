@@ -38,7 +38,7 @@
   color-scheme: light dark;
 }
 
-/* data-theme is set by initTheme/applyTheme in api.ts; "system" resolves to one of these. */
+/* api.ts resolves "system" to one of these before the first render. */
 :root[data-theme="light"] {
   color-scheme: light;
 }
@@ -217,21 +217,60 @@ button:focus-visible {
 /* Tint only the window base. Keep text surfaces, including selection, opaque. */
 @media (forced-colors: none) {
   :root[data-material="mist"] .shell {
-    background: rgb(246 248 252 / 85%);
+    background: rgb(246 248 252 / var(--panel-alpha));
     --selected: #eef3fd;
     --accent-soft: #e9effd;
     --danger-soft: #fae9e8;
+    --accent: #194fb7;
+    --danger: #a61b1b;
+    --muted: var(--text-2);
   }
   :root[data-material="mist"][data-theme="dark"] .shell {
-    background: rgb(30 32 37 / 85%);
+    background: rgb(30 32 37 / var(--panel-alpha));
     --selected: #2e3544;
     --accent-soft: #303849;
     --danger-soft: #3e3035;
+    --accent: #9ac6ff;
+    --danger: #ffb8b5;
   }
   :root[data-material="mist"] .list .empty {
     background: var(--surface-2);
     border-radius: var(--r-md);
   }
+  :root[data-material="mist"] .banner.notice {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+  :root[data-material="mist"] :is(.clean-confirm, .btn.danger.solid) { color: var(--surface); }
+
+  /* Pure uses opaque grouped surfaces, with the same list and hit geometry. */
+  :root[data-material="pure"] {
+    --bg: #f2f2f7;
+    --surface-2: #fff;
+    --text: #1d1d1f;
+    --muted: #606068;
+    --accent: #005abb;
+    --accent-soft: #e5f0ff;
+    --selected: #e5f0ff;
+    --divider: var(--border-strong);
+    --r-md: 11px;
+    --r-lg: 16px;
+  }
+  :root[data-material="pure"][data-theme="dark"] {
+    --bg: #19191b;
+    --surface: #2c2c2e;
+    --surface-2: #2c2c2e;
+    --elevated: #363638;
+    --text: #f5f5f7;
+    --muted: #bcbcc4;
+    --accent: #85c1ff;
+    --accent-soft: #233e5e;
+    --selected: #233e5e;
+  }
+  :root[data-material="pure"] .shell { background: var(--bg); }
+  :root[data-material="pure"] .search { border-radius: var(--r-pill); }
+  :root[data-material="pure"] .search:focus-within { box-shadow: 0 0 0 2px var(--accent-soft); }
+  :root[data-material="pure"] .segmented button.active { color: var(--accent); }
 }
 
 .switch {

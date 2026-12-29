@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, applyTheme } from "../api";
+import { api, applyTrayAppearance } from "../api";
 import { useUpdate } from "../update";
 import { useCapturePause } from "../pause";
 import ClipIcon from "./ClipIcon.vue";
@@ -42,21 +42,29 @@ function onUpdate() {
 }
 const unlisteners: UnlistenFn[] = [];
 
+let refreshId = 0;
 async function refresh() {
+  const id = ++refreshId;
   try {
     const [, isAutostart, view] = await Promise.all([
       refreshPause(), api.getAutostart(), api.getSettings(),
     ]);
+    if (id !== refreshId) return;
     autostart.value = isAutostart;
-    applyTheme(view.settings.theme);
+    applyTrayAppearance(view.settings);
     hotkey.value = view.settings.hotkeyEnabled
       ? (view.hotkeys.find((option) => option.id === view.settings.hotkey)?.label ?? "")
       : "";
     error.value = "";
   } catch (e) {
-    error.value = String(e);
+    if (id === refreshId) error.value = String(e);
   } finally {
-    loaded.value = true;
+    // Another refresh can supersede the initial read before it paints.
+    if (id === refreshId && !loaded.value) {
+      loaded.value = true;
+      await nextTick();
+      await invoke("tray_menu_ready");
+    }
   }
 }
 
@@ -96,9 +104,6 @@ onMounted(async () => {
     await listen("settings-changed", refresh),
   );
   await refresh();
-  await nextTick();
-  // The window is created on demand and stays hidden until it has something to show.
-  await invoke("tray_menu_ready");
 });
 
 function preventContextMenu(e: MouseEvent) { e.preventDefault(); }
