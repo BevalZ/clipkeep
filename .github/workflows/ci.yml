@@ -43,8 +43,8 @@ jobs:
           New-Item -ItemType File "$env:RUNNER_TEMP/n3/portable.flag"
           rustc --version
           Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors
-          python native/tests/n3/activation.py prepare
-      - name: Build both applications without observers and one initial focus control
+          python native/tests/n3/prepare.py prepare
+      - name: Build both release-mode applications with identical QA observers
         run: |
           $ErrorActionPreference = 'Stop'
           $config = @{ identifier = 'com.clipkeep.clipboard.n3-qa'; productName = '拾贴 ClipFerry' } | ConvertTo-Json -Compress
@@ -57,21 +57,171 @@ jobs:
             Copy-Item target/release/clipkeep.exe "$env:RUNNER_TEMP/n3/$variant.exe"
             Pop-Location
           }
-          Push-Location native
-          node ../ui/node_modules/@tauri-apps/cli/tauri.js build --no-bundle --config "$env:RUNNER_TEMP/n3/initial-focus-off.json" -- --locked
-          if ($LASTEXITCODE -ne 0) { throw 'Control build failed' }
-          Copy-Item target/release/clipkeep.exe "$env:RUNNER_TEMP/n3/initial-focus-off.exe"
-          Pop-Location
       - name: Build the existing disposable Windows EDIT fixture
         run: cargo build --release --locked --manifest-path native/Cargo.toml --example focus_probe --features tauri/custom-protocol
       - name: Seed 100000 records with 10000 real PNGs and saved OCR text
         run: cargo run --release --locked --manifest-path native/core-tests/Cargo.toml --bin n3_seed -- "$env:RUNNER_TEMP/n3/data"
-      - name: Check foreground transitions on direct launch, minimized launch and hotkey activation
-        run: python -u native/tests/n3/activation.py observe
+      - name: Compare 21 N2 and fixed N3 pairs and require exact EDIT restoration
+        run: python -u native/tests/n3/measure.py "$env:RUNNER_TEMP/n3" "$env:RUNNER_TEMP/n3-results"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: n3-windows-activation
-          path: ${{ runner.temp }}/n3-activation/*.json
+          name: n3-windows-measurements
+          path: ${{ runner.temp }}/n3-results/*.json
           if-no-files-found: warn
           retention-days: 30
+
+  browser-paste-check:
+    name: early-input-win-v-${{ matrix.browser }}
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, msedge]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: ocr-focus-016
+          cache-on-failure: true
+      - name: Build the native text fields for an isolated test desktop
+        run: |
+          python -m pip install playwright==1.65.2 comtypes Pillow psutil==7.2.2
+          python -m playwright install chromium
+          npm --prefix ui ci
+          npm --prefix ui run build
+          if ($LASTEXITCODE -ne 0) { throw 'UI build failed' }
+          cargo build --manifest-path native/Cargo.toml --locked --bin clipkeep --example focus_probe --features tauri/custom-protocol
+      - name: Assert direct and minimized startup focus without application observers
+        if: matrix.browser == 'chromium'
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable Windows runner required' }
+          $work = New-Item -ItemType Directory "$env:RUNNER_TEMP/n3"
+          New-Item -ItemType File "$work/portable.flag"
+          New-Item -ItemType Directory "$work/data"
+          Copy-Item native/target/debug/clipkeep.exe "$work/after.exe"
+          python -u native/tests/n3/activation.py native/target/debug/examples/focus_probe.exe
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.browser == 'chromium'
+        with:
+          name: n3-windows-activation
+          path: ${{ runner.temp }}/n3-activation/*.json
+          retention-days: 30
+      - name: Type as soon as the candidate panel owns foreground in Chromium and Edge
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
+          $name = 'n3-candidate.exe'
+          $download = 'native/target/debug/clipkeep.exe'
+          $digest = (Get-FileHash $download -Algorithm SHA256).Hash
+          $lost = $false
+          foreach ($browser in @('${{ matrix.browser }}')) {
+            $env:TEST_BROWSER = $browser
+            foreach ($fileMode in @('off','on')) {
+              $env:TEST_FILE_MODE = $fileMode
+              $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/portable-$browser-$fileMode"
+              $exe = "$dir/$name"
+              Copy-Item $download $exe
+              if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $digest) { throw 'Test copy digest mismatch' }
+              New-Item -ItemType File "$dir/portable.flag"
+              New-Item -ItemType Directory "$dir/data"
+              '{"checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
+              'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
+              python -u native/tests/n3_search.py $exe native/target/debug/examples/focus_probe.exe
+              if ($LASTEXITCODE -eq 5) { $lost = $true }
+              elseif ($LASTEXITCODE -ne 0) { throw 'Portable UI test failed' }
+            }
+          }
+          if ($lost) { throw 'Early input lost after Win+V' }
+  native-ocr-check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: ocr-focus-016
+          cache-on-failure: true
+      - name: Prepare isolated desktop
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Isolated Windows runner required' }
+          if (Test-Path "$env:APPDATA/com.clipkeep.clipboard.focus-qa") { throw 'Unexpected QA profile' }
+          whoami
+          Get-Process -Id $pid | Select-Object SessionId
+          Get-WindowsCapability -Online -Name 'Language.OCR*en-US*' -ErrorAction Continue
+          npm --prefix ui ci
+          python -m pip install playwright==1.65.2
+          python -m playwright install chromium
+      - name: Build the test executable and native controls
+        run: |
+          $qaConfig = Get-Content native/tauri.conf.json -Raw | ConvertFrom-Json
+          $qaConfig.identifier = 'com.clipkeep.clipboard.focus-qa'
+          $qaConfig.productName = 'clipkeep Focus QA'
+          $qaConfig.app.windows[0].title = 'clipkeep Focus QA'
+          $qaConfig.app.windows[0] | Add-Member additionalBrowserArgs '--remote-debugging-port=9224'
+          $env:TAURI_CONFIG = $qaConfig | ConvertTo-Json -Depth 12 -Compress
+          cargo build --manifest-path native/Cargo.toml --locked --bin clipkeep --example focus_probe
+          if ($LASTEXITCODE -ne 0) { throw 'Debug build failed' }
+          cargo test --manifest-path native/Cargo.toml --locked --lib clipboard::paste::tests
+          if ($LASTEXITCODE -ne 0) { throw 'Paste tests failed' }
+      - name: Exercise real paste, clipboard replacement, OCR and focus on an isolated desktop
+        run: |
+          $dir = "$env:APPDATA/com.clipkeep.clipboard.focus-qa"
+          New-Item -ItemType Directory $dir -Force
+          '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/settings.json"
+          'enabled' | Set-Content -Encoding utf8NoBOM "$dir/hotkey-diagnostics.enabled"
+          $vite = Start-Process node -ArgumentList 'node_modules/vite/bin/vite.js' -WorkingDirectory (Resolve-Path ui) -PassThru -NoNewWindow
+          try {
+            for ($i=0; $i -lt 30; $i++) {
+              try { Invoke-WebRequest http://localhost:1420/ -TimeoutSec 1 -UseBasicParsing | Out-Null; break } catch { Start-Sleep 1 }
+            }
+            $app = Start-Process native/target/debug/clipkeep.exe -PassThru -NoNewWindow
+            for ($i=0; $i -lt 30; $i++) {
+              try { $list = Invoke-RestMethod http://127.0.0.1:9224/json/list -TimeoutSec 1; if ($list.url -contains 'http://localhost:1420/') {break} } catch {}
+              Start-Sleep 1
+            }
+            $list | Select-Object url,title
+            Start-Sleep 2
+            python -u native/tests/paste_guard_regression.py --probe native/target/debug/examples/focus_probe.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Native clipboard guard integration failed' }
+            python -u native/tests/ocr_app_regression.py --probe native/target/debug/examples/focus_probe.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Native OCR integration failed' }
+            python -u native/tests/focus_app_regression.py --probe native/target/debug/examples/focus_probe.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Native focus integration failed' }
+          } finally {
+            if ($app -and !$app.HasExited) { $app.Kill() }
+            if (!$vite.HasExited) { $vite.Kill() }
+            if (Test-Path "$dir/hotkey-diagnostics.log") {Get-Content "$dir/hotkey-diagnostics.log" -Tail 30}
+          }
+      - name: Exercise native focus probe
+        if: always()
+        run: |
+          python native/tests/focus_regression.py --probe native/target/debug/examples/focus_probe.exe

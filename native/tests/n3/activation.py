@@ -10,27 +10,9 @@ import sys
 import time
 
 import psutil
-from prepare import VERSIONS, generate_seed, git
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from focus_regression import Probe
-
-
-def prepare():
-    paths = ["--", "native/src", "native/Cargo.toml", "native/Cargo.lock", "native/build.rs",
-             "native/tauri.conf.json", "native/tauri.windows.conf.json", "ui"]
-    assert git("diff", "--name-only", *VERSIONS.values(), *paths).splitlines() == [b"native/src/db.rs"]
-    assert not git("diff", "--name-only", VERSIONS["after"], *paths)
-    generate_seed()
-    # A configuration-only control for the hidden WebView's initial focus.
-    # Copy the full windows list because config overrides replace arrays.
-    windows = json.loads(Path("native/tauri.conf.json").read_text(encoding="utf-8"))["app"]["windows"]
-    assert windows[0]["label"] == "main" and not windows[0]["visible"]
-    windows[0]["focus"] = False
-    config = {"identifier": "com.clipkeep.clipboard.n3-qa", "productName": "拾贴 ClipFerry",
-              "app": {"windows": windows}}
-    (Path(os.environ["RUNNER_TEMP"]) / "n3/initial-focus-off.json").write_text(
-        json.dumps(config, ensure_ascii=False), encoding="utf-8")
 
 
 def front():
@@ -56,7 +38,8 @@ def observe(work, target, variant, minimized, field):
     }), encoding="utf-8")
     for suffix in ("", "-wal", "-shm"):
         (data / ("clipkeep.db" + suffix)).unlink(missing_ok=True)
-    shutil.copyfile(data / "seed.db", data / "clipkeep.db")
+    if (data / "seed.db").exists():
+        shutil.copyfile(data / "seed.db", data / "clipkeep.db")
 
     def select(index):
         target.call("focus", index=index)
@@ -131,20 +114,23 @@ def observe(work, target, variant, minimized, field):
 if __name__ == "__main__":
     assert sys.platform == "win32" and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
     assert os.environ["GITHUB_REF"] == "refs/heads/qa/n3-windows-04bf679"
-    if sys.argv[1] == "prepare":
-        prepare()
-    else:
-        root = Path(os.environ["RUNNER_TEMP"]).resolve()
-        work = root / "n3"
-        assert (work / "portable.flag").is_file() and (work / "data/seed.db").is_file()
-        output = root / "n3-activation"
-        output.mkdir(exist_ok=False)
-        fixture = Probe(Path("native/target/release/examples/focus_probe.exe").resolve(), "--target")
-        try:
-            for variant in ("before", "after", "initial-focus-off"):
-                for mode, field in (("direct", 0), ("direct", 1), ("minimized", 1)):
-                    result = observe(work, fixture, variant, mode == "minimized", field)
-                    (output / f"{variant}-{mode}-{field}.json").write_text(
-                        json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-        finally:
-            fixture.close()
+    root = Path(os.environ["RUNNER_TEMP"]).resolve()
+    work = root / "n3"
+    assert (work / "portable.flag").is_file()
+    output = root / "n3-activation"
+    output.mkdir(exist_ok=False)
+    fixture = Probe(Path(sys.argv[1]).resolve(), "--target")
+    try:
+        for mode, field in (("direct", 0), ("direct", 1), ("minimized", 1)):
+            result = observe(work, fixture, "after", mode == "minimized", field)
+            (output / f"after-{mode}-{field}.json").write_text(
+                json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+            if mode == "minimized":
+                assert result["entry"] == {"field": field, "foreground": True}, result
+                assert all(who == "target" for _, who, _ in result["timeline"]), result
+            for event in result["events"]:
+                assert event["status"] == {"field": event["expected"], "foreground": True}, event
+            assert not any("restore-focus-failed" in line for line in result["diagnostics"])
+    finally:
+        fixture.close()
+    print("PASS direct and minimized launch, native Escape, hotkey and both original EDIT controls")

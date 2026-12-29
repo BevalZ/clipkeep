@@ -208,12 +208,19 @@ def main(work, output):
         for key in ("focus", "before_exit", "after_exit"):
             matches = sum(r[key] == {"foreground": True, "field": r["round"] % 2} for r in runs)
             print(variant, key, "original field", matches, "/", len(runs))
-            if matches < len(runs):
+            if matches < len(runs) and variant == "before":
                 print(f"::warning::{variant} {key}: original input focused in {matches}/{len(runs)}")
         print(variant, "dismiss succeeded", sum(r["dismissed"] for r in runs), "/", len(runs))
     report = summarize(measured)
     print(json.dumps(report, indent=1))
     (output / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    for row in measured:
+        if row["version"] != "after":
+            continue
+        assert row["dismissed"] and not row["dismissError"], row["dismissError"]
+        for key in ("focus", "before_exit", "after_exit"):
+            assert row[key] == {"foreground": True, "field": row["round"] % 2}, (row["round"], key, row[key])
+    print("PASS 21/21 direct launches: original EDIT on hide, at 10 s and after exit")
 
 
 if __name__ == "__main__":
