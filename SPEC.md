@@ -17,6 +17,7 @@
 
 ## 3. 当前状态（证据，统一格式：commit/命令/环境/报告，clip-16）
 
+- **C6 已验收**　Windows v0.19.2 候选版完成[独立 CI 演练](https://github.com/BevalZ/clipkeep/actions/runs/52522821630)。升级、回退、跨版本备份、图片文字缺失提示与恢复、公开下载正反对照均通过。[记录与复核命令](HANDOFF.md#c6-发布流水线与回滚演练)。负责人指定本次只推送并跑 CI，暂不发布。
 - **v0.19.1 已发布**　2026-12-29，Windows x64 [正式版](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.1) 对应 `3993567`，[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52471739846) 与 [Release](https://github.com/BevalZ/clipkeep/actions/runs/52472545047) 均通过。已在 Linux x64 上核对公开下载、SHA256SUMS、构建产物与旧版更新检查。Android 保持 v0.15.0。[本版核验](HANDOFF.md#v0191-发布核验) · [v0.19.0 核验](HANDOFF.md#v0190-发布核验)
 - **C0 复核**　2026-12-28 在 Linux x64 核实 [v0.18.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.1) 已于 11:58:54 UTC 发布，远端标签对应主分支提交 `4d7ed8e`。后续 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 对应 `8f601db`，是本阶段的实际 Windows 开发基线。两个版本的正式发布、下载、校验和 Actions 构建产物均已复核。[命令与证据](HANDOFF.md#c0-发布复核)
 - N3 前性能基线（10 万条合成历史，Linux tmpfs，release 构建，数据库路径）：普通全文子串搜索中位数约 218 ms（仍扫描正文）；/ocr 在 1 万张已保存文字时约 26.9 ms；定位与空筛选毫秒级。不含 IPC/WebView2/实体磁盘。
@@ -51,7 +52,7 @@
 | C7 | 搜索方案复核 | 按 G-C1 保持扫描，完成[查询语义、schema 6 与索引复核](RELIABILITY.md#搜索与互通复核) | 不发版 | 已完成 |
 | C8 | 防重放实现 | 在 C3 实现，候选版 `858bc22` 已[复核有界缓存及 Android v0.15.0 双向互通](HANDOFF.md#c7-搜索与-c8-互通复核) | Windows | 已完成 |
 | C5 | 故障注入回归扩展 | 前置为 C7+C8。数据库损坏、恢复中断、容量不足、并发删除与保存、设置并发的[自动化契约与用例](HANDOFF.md#c5-故障注入回归)均已通过。[PreviewLifecycleTest 环境限制](RELIABILITY.md#android-预览生命周期)已记录 | 不发版 | 已完成 |
-| C6 | 发布流水线硬化演练 | 前置为 C5。升级、回滚、备份跨版本往返（含 meta.ocrText 丢失语义明示，clip-11 决策：丢失可接受但须提示）；公开资产下载校验为硬门 | Windows | 阻塞 |
+| C6 | 发布流水线硬化演练 | 前置为 C5。已完成[安装版与便携版升级、回滚、备份跨版本往返](RELIABILITY.md#c6-升级回滚与备份)，明示旧版重新导出丢失 `meta.ocrText` 的风险并验证恢复。Release 强制执行[公开资产下载校验](RELIABILITY.md#c6-公开下载校验) | Windows | 已完成 |
 
 按当前阶段顺序，N1 完成后领取 N2，N2 验收后领取 N3。C1、C2 随 N3，先测 C2 再到 G-C1。其后按表依次处理可靠性块。阻塞项的前置条件见目标及验收列，同块独占领取。
 

@@ -1,4 +1,4 @@
-"""Version checks, artifact collection, and publication for the remote release workflow."""
+"""Version checks, artifact collection, publication and public download verification."""
 import argparse
 import hashlib
 import json
@@ -7,7 +7,10 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import tomllib
+
+from release_assets import asset_names, manifest, verify_public
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "release-assets"
@@ -49,42 +52,41 @@ def gh(*args):
 def publish(windows_only=False):
     value = version(windows_only=windows_only)
     tag = f"v{value}"
-    expected = ["windows-x64-setup.exe", "windows-x64-portable.exe"]
-    allowed = {f"clipkeep-{value}-{name}" for name in expected} | {"SHA256SUMS"}
-    if not windows_only:
-        expected.extend(["android.apk", "android.aab"])
-        allowed |= {f"clipkeep-{value}-android.apk", f"clipkeep-{value}-android.aab", "android-signature.txt"}
-    assert all(p.name in allowed for p in ASSETS.iterdir()), "Unexpected release artifact"
-    for name in expected:
-        path = ASSETS / f"clipkeep-{value}-{name}"
-        assert path.is_file() and path.stat().st_size > 0, f"Missing {path}"
-    checksums = []
-    for path in sorted(ASSETS.iterdir()):
-        if path.name != "SHA256SUMS":
-            with path.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            checksums.append(f"{digest}  {path.name}\n")
-    (ASSETS / "SHA256SUMS").write_text("".join(checksums))
+    checksums = manifest(ASSETS, asset_names(value, windows_only))
     # Refuse to replace an already published version or move an existing tag.
-    releases = json.loads(gh("api", "repos/{owner}/{repo}/releases", "--paginate"))
-    assert not any(r["tag_name"] == tag for r in releases), f"Release {tag} already exists"
+    releases = gh("api", "repos/{owner}/{repo}/releases", "--paginate", "--jq", ".[].tag_name")
+    if tag in releases.splitlines():
+        raise ValueError(f"Release {tag} already exists")
     refs = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/git/matching-refs/tags/{tag}"))
     sha = os.environ["GITHUB_SHA"]
-    for ref in refs:
-        if ref["ref"] == f"refs/tags/{tag}":
-            assert ref["object"]["sha"] == sha, "Existing tag points to a different commit"
-    if not any(ref["ref"] == f"refs/tags/{tag}" for ref in refs):
+    existing = next((ref for ref in refs if ref["ref"] == f"refs/tags/{tag}"), None)
+    if existing and existing["object"]["sha"] != sha:
+        raise ValueError("Existing tag points to a different commit")
+    # Generate the manifest here, never accept or overwrite one supplied by a build.
+    with (ASSETS / "SHA256SUMS").open("xb") as stream:
+        stream.write(checksums)
+    if not existing:
         gh("api", "repos/{owner}/{repo}/git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}")
     gh("release", "create", tag, "--verify-tag", "--draft", "--title", f"拾贴 ClipFerry {tag}",
        "--notes-file", str(ROOT / "RELEASE_NOTES.md"), *[str(p) for p in sorted(ASSETS.iterdir())])
     # Upload succeeds before making the release public.
-    gh("release", "edit", tag, "--draft=false", "--latest")
-    print(gh("release", "view", tag, "--json", "url", "--jq", ".url"))
+    print(gh("release", "edit", tag, "--draft=false", "--latest"))
+
+
+def verify(windows_only=False):
+    value = version(windows_only=windows_only)
+    checksums = manifest(ASSETS, asset_names(value, windows_only))
+    repo = os.environ["GITHUB_REPOSITORY"]
+    # Shared runners may exhaust GitHub's anonymous API quota. Only metadata needs gh.
+    info = json.loads(gh("api", f"repos/{repo}/releases/tags/v{value}")) if os.getenv("GH_TOKEN") else None
+    with tempfile.TemporaryDirectory(prefix="clipferry-verify-") as tmp:
+        verify_public(repo, value, windows_only, hashlib.sha256(checksums).hexdigest(),
+                      Path(tmp) / "public", info=info)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["version", "collect", "publish"])
+    parser.add_argument("command", choices=["version", "collect", "publish", "verify"])
     parser.add_argument("--target")
     parser.add_argument("--platform")
     parser.add_argument("--windows-only", action="store_true")
@@ -93,5 +95,7 @@ if __name__ == "__main__":
         print(f"version={version(windows_only=args.windows_only)}")
     elif args.command == "collect":
         collect(args.target, args.platform, windows_only=args.windows_only)
-    else:
+    elif args.command == "publish":
         publish(windows_only=args.windows_only)
+    else:
+        verify(windows_only=args.windows_only)

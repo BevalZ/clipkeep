@@ -45,6 +45,7 @@ hotkey-diagnostics.enabled
 docs/
 
 # Build products and local toolchains
+__pycache__/
 native/**/target/
 android/.gradle/
 android/**/build/

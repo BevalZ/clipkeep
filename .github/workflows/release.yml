@@ -167,7 +167,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: release-*
           merge-multiple: true
@@ -181,4 +181,29 @@ jobs:
             python3 scripts/release.py publish
           else
             python3 scripts/release.py publish --windows-only
+          fi
+
+  verify:
+    # Retrying a failed download must never run the publishing step again.
+    if: ${{ always() && needs.publish.result == 'success' }}
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-assets
+      - name: Verify anonymous downloads and SHA256SUMS against build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ needs.version.outputs.include_android }}" = "true" ]; then
+            python3 scripts/release.py verify
+          else
+            python3 scripts/release.py verify --windows-only
           fi

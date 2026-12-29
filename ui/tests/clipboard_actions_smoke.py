@@ -63,7 +63,10 @@ mockIPC(async (cmd, args = {}) => {
     if (args.revision === 'original') { qa.review='revised'; return null; }
     return {deletedCount:1,imageCount:0,freedBytes:2048,protectedCount:0};
   }
-  if (cmd === 'preview_import') return {count:12,imageCount:3,ocrCount:2,duplicateCount:4,groupCount:2};
+  if (cmd === 'preview_import') {
+    if (qa.invalidBackup) throw '无法读取备份';
+    return {count:12,imageCount:3,ocrCount:2,duplicateCount:4,groupCount:2,...qa.backup};
+  }
   if (cmd === 'confirm_import') return '已导入 8 条记录';
   if (cmd === 'cancel_import') return;
   return false;
@@ -289,18 +292,50 @@ with sync_playwright() as playwright:
     page.get_by_title('设置', exact=True).click()
     page.locator('.settings .scroll').evaluate('(el) => el.scrollTop = el.scrollHeight')
     page.get_by_text('导入备份', exact=True).scroll_into_view_if_needed()
-    page.get_by_role('button', name='选择备份').click()
+    export_row = page.get_by_text('导出备份', exact=True).locator('..')
+    expect(export_row).to_contain_text('已加入搜索的图片文字会写入明文 .ckbak')
+    expect(export_row).to_contain_text('请保留原始备份。用 v0.17.0 导入再导出会丢失已保存的图片文字')
+    select_backup = page.get_by_role('button', name='选择备份')
+    select_backup.click()
     import_dialog = page.get_by_role('dialog', name='备份导入预览')
+    missing_ocr = import_dialog.get_by_text('这份备份不含已保存的图片文字。', exact=True)
     expect(import_dialog).to_contain_text('12 条记录，3 张图片，2 个分组')
     expect(import_dialog).to_contain_text('2 张图片带有可搜索的文字')
+    expect(import_dialog).to_contain_text('已有图片文字优先保留')
     expect(import_dialog).to_contain_text('4 条已存在')
     assert calls('preview_import') == [{}]
     import_dialog.get_by_text('取消', exact=True).click()
     assert calls('cancel_import') == [{}]
-    page.get_by_role('button', name='选择备份').click()
-    page.get_by_role('dialog', name='备份导入预览').get_by_text('确认合并导入').click()
+    # A backup re-exported by v0.17.0 has no saved OCR, even for the same images.
+    page.evaluate('qa.backup = {ocrCount:0}')
+    select_backup.click()
+    expect(import_dialog).to_contain_text('12 条记录，3 张图片，2 个分组')
+    expect(import_dialog).not_to_contain_text('带有可搜索的文字')
+    expect(missing_ocr).to_be_in_viewport(ratio=0.99)
+    expect(import_dialog).to_contain_text('请选择含有这些文字的原始备份')
+    import_dialog.get_by_text('确认合并导入').click()
     expect(page.locator('.settings .banner.notice')).to_contain_text('已导入 8 条记录')
     assert calls('confirm_import') == [{}]
+    # Selecting the original again must show the saved OCR count before merging.
+    page.evaluate('qa.backup = {}')
+    select_backup.click()
+    expect(import_dialog).to_contain_text('2 张图片带有可搜索的文字')
+    expect(import_dialog).to_contain_text('已有图片文字优先保留')
+    expect(missing_ocr).to_have_count(0)
+    import_dialog.get_by_text('确认合并导入').click()
+    expect(import_dialog).to_have_count(0)
+    assert calls('preview_import') == [{}, {}, {}]
+    assert calls('confirm_import') == [{}, {}]
+    # Text-only backups need no OCR warning. A failed re-selection invalidates the old preview.
+    page.evaluate('qa.backup = {imageCount:0,ocrCount:0}')
+    select_backup.click()
+    expect(import_dialog).to_contain_text('0 张图片')
+    expect(import_dialog).not_to_contain_text('图片文字')
+    page.evaluate('qa.invalidBackup = true')
+    select_backup.click()
+    expect(page.locator('.settings .banner.error')).to_contain_text('无法读取备份')
+    expect(import_dialog).to_have_count(0)
+    assert calls('confirm_import') == [{}, {}]
     assert not errors, errors
     browser.close()
     print('PASS: clipboard actions, privacy, retention, export, batch management and send retry')

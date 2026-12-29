@@ -1,6 +1,25 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-29（UTC）。Windows x64 [v0.19.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.1) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-29（UTC）。Windows x64 正式版为 [v0.19.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.1)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。Windows v0.19.2 为候选版，按负责人本次安排仅推送和运行 CI，暂不发布。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+
+## C6 发布流水线与回滚演练
+
+基线 `edf7995`。保留 schema 6、备份格式和 LAN 0.4。Windows 桌面演练在独立分支 `qa/c6-windows-edf7995` 上运行，使用 GitHub 托管的 Windows Server 2025 x64 临时用户和合成记录。安装版、便携版分开运行。不要在日常桌面上运行会改写剪贴板或安装程序的演练。
+
+| 路径 | 结果与证据 |
+|---|---|
+| 公开版安装升级与回退 | [安装版](https://github.com/BevalZ/clipkeep/actions/runs/52482720002/job/162361074760)按 v0.19.0 → v0.19.1 → v0.19.0 → v0.19.1 切换，安装路径、卸载键与原有四次采集的正文、ID、时间戳均符合预期。[便携版](https://github.com/BevalZ/clipkeep/actions/runs/52482720002/job/162361074293)在同一目录增加两条记录，再分别恢复至 261 和 260 条。检查 SQLite 完整性、外键、分组、容量统计和 PNG 内容。 |
+| 跨版备份 | [测试数据](https://github.com/BevalZ/clipkeep/blob/bdddc3bc9969209193a1fce8224c40c07d408919/native/tests/c6/fixtures.py)含 130 条文本、130 张图片、65 份图片文字。两版往返、重复合并和本机纠错优先均通过。经 v0.17.0 重新导出时，图片保留，`meta.ocrText` 全部丢失。再次合并新版原始备份可补回 65 份文字，没有新增重复记录。[恢复与回退步骤](RELIABILITY.md#c6-升级回滚与备份) |
+| v0.19.2 候选版 | [安装版](https://github.com/BevalZ/clipkeep/actions/runs/52522821630/job/162500671673)与[便携版](https://github.com/BevalZ/clipkeep/actions/runs/52522821630/job/162500671660)按 v0.19.1 → v0.19.2 → v0.19.1 → v0.19.2 再次通过上述演练。WebView2 中检查了导出前的保留提醒。选择经 v0.17.0 重新导出的文件时显示缺失提示，再选新版原件，预览显示 260 条重复记录和 65 张带文字图片，合并后 65 份文字完整恢复。 |
+| 公开下载 | [Ubuntu 对照](https://github.com/BevalZ/clipkeep/actions/runs/52522821630/job/162496289696)使用 v0.19.1 原始构建及匿名下载。原始构建通过，向便携版副本追加测试内容后因清单不符失败。未改动远端文件。在 Linux x64 上逐字节对照 v0.15.0、v0.17.0、v0.19.0、v0.19.1 的公开下载和原始 Actions 产物，四份清单和 11 个文件全部通过，含 APK、AAB 和签名说明。 |
+
+**候选包复核**　[独立 CI](https://github.com/BevalZ/clipkeep/actions/runs/52522821630)基于 `4dbc18f`，产品源码、版本文件和发布脚本与主分支本次改动一致。下载[候选构建](https://github.com/BevalZ/clipkeep/actions/runs/52522821630/artifacts/18145208882)后核对归档大小和 SHA-256。安装包内的程序和便携版均为 x64、版本 0.19.2，仅有 Tauri 打包类型标记不同，未做 Authenticode 签名。用 CRLF 换行重建前端，10 个 JS 和 CSS 文件与 EXE 内嵌资源逐字节一致。提取资源后配合模拟 IPC 跑过六组浏览器回归。
+
+**发布作业**　[独立校验](.github/workflows/release.yml)只在发布成功后运行，从同次构建重新计算清单。校验失败会令工作流失败，此时版本可能已经公开。网络故障解决后只重跑失败的校验作业。不要重新发布或移动标签。仅构建时跳过发布和校验。本次通过 CI 复核已有发布，未执行新发布。[复现命令和失败处理](RELIABILITY.md#c6-公开下载校验)
+
+**本地验证**　Manjaro Linux x86_64，Rust 1.100.1、JDK 21、Android SDK 35、Python 3.14、Node 22、Playwright 1.66.1。沿用 [C5 全量命令](#c5-故障注入回归)，核心单元 95 项、集成 19 项、桌面 147 项通过，含 Android v0.15.0 双向互通。两套格式和严格 Clippy、Windows GNU Clippy、版本、品牌、前端构建、六组浏览器回归、11 项发布脚本测试和 actionlint 均通过。部分 Rust 用例重叠。
+
+**证据与限制**　本机 `artifacts/c6/` 保留候选包、历史下载、日志和清单，可在该目录运行 `sha256sum --check --strict SHA256SUMS`。本机匿名下载 v0.19.1 成功后，再次复核时遇到连接超时，校验按预期返回失败。远端独立 CI 的匿名下载成功。CI 候选包的清单仅用于本次验收，正式发布时须以同次 Release 构建重新生成。
 
 ## v0.19.1 发布核验
 
@@ -387,7 +406,7 @@ verify_dir=$(mktemp -d) && (
 
 ## 续接
 
-v0.19.1 已发布，C5 已验收。按 [SPEC 分块表](SPEC.md) 停在 C5 收尾，C6 等待负责人另行授权。恢复工作时先核对主分支、标签和进行中的工作流。不要重复发布或移动已有标签。独立 QA 分支仅用于隔离的 Windows 桌面验收，工作流和脚本保留在该分支上。
+本轮止于 [C6 验收](#c6-发布流水线与回滚演练)。v0.19.2 仅为 Windows 候选版，未创建标签。后续若获单独发布授权，先确认版本和候选提交，更新 README、发布说明中的候选标记和下载链接，再按 Windows x64 范围运行 Release，跟进到公开下载校验通过。不要重复发布或移动已有标签。下列命令复核当前公开版。
 
 ```sh
 version=0.19.1

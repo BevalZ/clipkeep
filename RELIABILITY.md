@@ -26,6 +26,43 @@
 - [容量不足](native/src/db.rs)分别测试应用配额和 SQLite 页数上限。后者用 `PRAGMA max_page_count` 触发真实的 `SQLITE_FULL`，无需填满主机磁盘。断言保留原错误码、事务结束、历史和统计不变，解除限制后重试成功。
 - [并发删除与保存、设置并发](native/src/consistency_tests.rs)用通道控制同图存储与旧文件清理顺序，用屏障同时启动两个设置写入者。设置替换失败时检查热键回滚请求和图片采集回调。实际热键能否重新注册仍取决于系统。
 
+## C6 升级、回滚与备份
+
+Windows x64 的[安装版与便携版演练](https://github.com/BevalZ/clipkeep/actions/runs/52481964059)和[复测](https://github.com/BevalZ/clipkeep/actions/runs/52482720002)使用公开程序、临时用户和合成历史。运行程序前先核对下载的安装版、便携版和 `SHA256SUMS`。只对下列路径给出结论。
+
+| 路径 | 结果 |
+| --- | --- |
+| v0.19.0 → v0.19.1 → v0.19.0 → v0.19.1 安装版 | 三次覆盖安装后均自动启动，安装位置和卸载键不变。每次采集一条新文字，四条记录的 ID、正文和时间戳完整。 |
+| 同一路径，启用 `portable.flag` 的便携版 | 同一数据目录由 260 条增至 262 条，两次新增都保留。退出进程后恢复整目录快照，可分别回到 261 和 260 条。 |
+| 两版间用 `.ckbak` 往返并重复合并 | 130 条文本、130 张图片、65 份已保存的图片文字和一个分组均保留。再次合并冲突文字时，本机修正优先。 |
+| v0.19.1 导出 → v0.17.0 导入并重新导出 → v0.19.1 导入 | 原图保留，旧版忽略 `meta.ocrText` 且预览不提示损失。65 份文字全部缺失。再合并保留的新版原始备份，预览识别 260 条重复记录，恢复全部 65 份文字，记录数仍为 260。 |
+
+**v0.19.2 候选版**　[独立 Windows CI](https://github.com/BevalZ/clipkeep/actions/runs/52522821630)把上表中的 v0.19.0、v0.19.1 分别换为 v0.19.1、v0.19.2，保留 v0.17.0，四条路径均通过。[设置页](ui/src/components/SettingsView.vue)在导出前说明 v0.17.0 重新导出的风险。导入预览依据备份实际内容显示带文字的图片数或缺失提示，无法判断备份来自哪个版本。[浏览器回归](ui/tests/clipboard_actions_smoke.py)覆盖最小窗口内的提示可见性、原始备份重选、纯文本备份及重选失败后清除过期预览。
+
+**回退前**　先[单独保留新版原始备份](README.md#数据备份与升级)。如需按原状态回退，请在程序完全退出后保留整份数据目录，包括图片和数据库旁的 WAL、SHM 文件（如有）。退回程序版本与恢复目录快照效果不同。恢复先前快照会让此后的新增记录退出当前历史，请先另存后来数据。合并备份仍受本机容量设置约束。备份与目录均含明文，妥善保管。v0.17.0 仅演练备份导入导出。
+
+## C6 公开下载校验
+
+[Release 工作流](.github/workflows/release.yml)发布前检查版本和标签，拒绝覆盖已有清单。发布后单独运行 `verify`，从同一次构建重新获取产物，按平台[重新计算清单](scripts/release_assets.py)，通过只读 API 读取版本信息，再用不带登录凭据的 curl 下载公开文件。核对正式版标签名、完整文件列表、下载地址、大小、GitHub 摘要、清单原文与每个文件的 SHA-256。Windows 单独发布时需两个 EXE 和清单。联合发布还需 APK、AAB 和 `android-signature.txt`。
+
+**校验失败时**　版本可能已经公开。先查失败步骤，网络问题解决后仅重跑失败的 `verify` 作业。若文件内容不符，保留证据并暂停分发，勿覆盖已有发布或移动标签。仅构建时跳过发布和校验。未执行新发布时，可按[复核命令](HANDOFF.md#续接)比较公开文件与历史构建。
+
+从仓库根目录执行离线测试，需 Python 3.11 或更高版本。核对公开版还需 curl、已登录的 GitHub CLI、对应版本的源码和同次 Actions 构建产物。下例使用临时目录，避免将公开文件误作构建基准。原构建产物过期后，可用[独立演练脚本](https://github.com/BevalZ/clipkeep/blob/bdddc3bc9969209193a1fce8224c40c07d408919/native/tests/c6/assets.py)中固定的三份清单摘要复核历史下载。
+
+```sh
+python3 -B scripts/test_release_assets.py -v
+(
+  set -eu
+  temp=$(mktemp -d)
+  trap 'rm -rf -- "$temp"' EXIT
+  mkdir "$temp/scripts"
+  cp scripts/release.py scripts/release_assets.py "$temp/scripts/"
+  git archive v0.19.1 native/tauri.conf.json native/Cargo.toml native/Cargo.lock ui/package.json ui/package-lock.json | tar -x -C "$temp"
+  gh run download 52472545047 --name release-windows-x64 --dir "$temp/release-assets"
+  GITHUB_REPOSITORY=BevalZ/clipkeep python3 -B "$temp/scripts/release.py" verify --windows-only
+)
+```
+
 ## 回归检查
 
 早期 Linux 回归中，桌面 Rust 测试 54 项、便携核心测试 35 项（两者有重叠）通过，两个目标的 Clippy 及前端构建通过；浏览器可靠性和虚拟列表检查通过。Android 主程序与测试 APK 构建、10 项单元测试及 Lint 通过。
