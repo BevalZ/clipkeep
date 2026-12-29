@@ -11,6 +11,7 @@ if __name__ == "__main__" and (
 
 from contextlib import contextmanager
 from copy import deepcopy
+import ctypes
 import json
 from pathlib import Path
 import shutil
@@ -52,7 +53,7 @@ def choose_file(pid, path):
             def child(hwnd, _):
                 if win32gui.GetClassName(hwnd) == "Edit" and win32gui.IsWindowVisible(hwnd):
                     parent = win32gui.GetParent(hwnd)
-                    if win32gui.GetDlgCtrlID(parent) == 1148 or win32gui.GetDlgCtrlID(hwnd) == 1152:
+                    if ctypes.windll.user32.GetDlgCtrlID(parent) == 1148 or ctypes.windll.user32.GetDlgCtrlID(hwnd) == 1152:
                         edits.append(hwnd)
                 return True
 
@@ -60,13 +61,17 @@ def choose_file(pid, path):
             if len(edits) == 1:
                 field, = edits
                 button = win32gui.GetDlgItem(dialog, win32con.IDOK)
+                time.sleep(.3)
                 assert win32gui.SendMessage(field, win32con.WM_SETTEXT, 0, str(path))
+                print("PICK", path.name)
                 win32gui.PostMessage(button, win32con.BM_CLICK, 0, 0)
                 return
         time.sleep(.1)
     raise TimeoutError(f"Expected one native file picker for {pid}, found {len(dialogs)}")
 
 
+ctypes.windll.user32.GetDlgCtrlID.argtypes = [ctypes.c_void_p]
+ctypes.windll.user32.SetProcessDPIAware()
 uia = GetModule("UIAutomationCore.dll")
 client = CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
 
@@ -109,8 +114,14 @@ class Panel:
             return button if button and button.CurrentIsEnabled else None
         button = wait(name, enabled)
         assert self.proc.poll() is None
-        button.GetCurrentPattern(uia.UIA_InvokePatternId).QueryInterface(
-            uia.IUIAutomationInvokePattern).Invoke()
+        print("CLICK", name)
+        # Buttons with aria-expanded can expose ExpandCollapse instead of Invoke.
+        action = button.GetCurrentPattern(uia.UIA_InvokePatternId)
+        if action:
+            action.QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
+        else:
+            legacy = button.GetCurrentPattern(uia.UIA_LegacyIAccessiblePatternId)
+            legacy.QueryInterface(uia.IUIAutomationLegacyIAccessiblePattern).DoDefaultAction()
 
     def text(self):
         items = self.root.FindAll(uia.TreeScope_Descendants, client.CreateTrueCondition())
@@ -145,6 +156,15 @@ def launch(binary, folder):
         panel.expect("便携数据目录")
         panel.expect(str(folder / "data"))
         yield panel
+    except Exception:
+        if "panel" in locals() and proc.poll() is None:
+            try:
+                print("Controls", [name for name in panel.text().split() if name in (
+                    "设置", "暂停记录", "调整暂停时间", "暂停至手动恢复", "便携数据目录",
+                    "选择备份", "确认合并导入", "导出", "导入预览已过期，请重新选择备份")])
+            except COMError:
+                pass
+        raise
     finally:
         if proc.poll() is None:
             proc.terminate()
