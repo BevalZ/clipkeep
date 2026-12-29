@@ -128,9 +128,10 @@ async function run() {
   // A fresh desktop may have no previous editor. Check the window state
   // independently of whether the focus of a previous target was restored.
   let dismissed = true;
-  try { await api.hideWindow(); } catch { dismissed = false; }
+  let dismissError = "";
+  try { await api.hideWindow(); } catch (error) { dismissed = false; dismissError = String(error); }
   check(!await api.isMainVisible(), "still visible after hide");
-  await report("done", { metrics, dismissed, calls: calls.map(c => [c.query, c.offset, c.first, c.rows]) });
+  await report("done", { metrics, dismissed, dismissError, calls: calls.map(c => [c.query, c.offset, c.first, c.rows]) });
 }
 
 if (!location.search.includes("tray")) {

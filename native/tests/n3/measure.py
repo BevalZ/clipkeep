@@ -15,6 +15,9 @@ import time
 import psutil
 from prepare import VERSIONS
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from focus_regression import Probe
+
 ROUNDS = 21
 CHANNELS = ("host_ws", "webview_ws", "tree_ws", "host_private", "webview_private", "tree_private")
 
@@ -56,7 +59,12 @@ def validate_seed(path):
     db.close()
 
 
-def sample(work, variant, index, output):
+def sample(work, variant, index, output, target):
+    profile = work / f"profile-{index:02}-{variant}"
+    assert not profile.exists()
+    if target is not None:
+        target.call("focus", index=index % 2)
+        assert target.call("status") == {"foreground": True, "field": index % 2}
     data = work / "data"
     db = data / "clipkeep.db"
     for suffix in ("", "-wal", "-shm"):
@@ -73,7 +81,8 @@ def sample(work, variant, index, output):
     start = time.perf_counter()
     start_us = time.time_ns() // 1000
     proc = subprocess.Popen([str(work / (variant + ".exe"))], cwd=work,
-                            env={**os.environ, "N3_DESKTOP_QA": "1"})
+                            env={**os.environ, "N3_DESKTOP_QA": "1",
+                                 "WEBVIEW2_USER_DATA_FOLDER": str(profile)})
     root = psutil.Process(proc.pid)
     children = []
     try:
@@ -86,7 +95,7 @@ def sample(work, variant, index, output):
             snap = snapshot(root)
             snap["ms"] = (time.perf_counter() - start) * 1000
             series.append(snap)
-            if done is not None and snap["ms"] > (done["time_us"] - start_us) / 1000 + 3000:
+            if done is not None and snap["ms"] > (done["time_us"] - start_us) / 1000 + 10000:
                 break
             if snap["ms"] > 60000:
                 raise TimeoutError((variant, index, "ready", (data / "n3-ready.json").exists(), snap))
@@ -111,8 +120,16 @@ def sample(work, variant, index, output):
         assert proc.wait(timeout=10) == 0
         _, survivors = psutil.wait_procs(children, timeout=8)
         assert not survivors, ("WebView children remained alive", survivors)
+        # An existing Default profile would invalidate the fresh-profile comparison.
+        assert any(p.is_dir() for p in profile.rglob("Default")), "WebView2 did not use the new directory"
+        focus = target.call("status") if target is not None else None
+        if target is not None:
+            assert target.call("text") == ["左右", "左右"]
+            assert focus == {"foreground": True, "field": index % 2}, focus
+            assert done["result"]["dismissed"], done["result"]["dismissError"]
         validate_seed(db)
-        run = {"round": index, "version": variant, "pid": proc.pid, "hidden_ms": hidden,
+        run = {"profile": profile.name, "focus": focus, "dismissError": done["result"]["dismissError"],
+               "round": index, "version": variant, "pid": proc.pid, "hidden_ms": hidden,
                "clock_drift_us": drift, "ready": ready["result"], "dismissed": done["result"]["dismissed"],
                "calls": done["result"]["calls"], "metrics": metrics, "samples": series}
         name = output / f"{index:02}-{variant}.json"
@@ -164,11 +181,17 @@ def main(work, output):
     for folder in ("images", "thumbs"):
         assert len(list((data / folder).glob("*/*.png"))) == 10000
     measured = []
-    for index in range(ROUNDS + 1):
-        for variant in (["before", "after"] if index % 2 else ["after", "before"]):
-            row = sample(work, variant, index, output)
-            if index:
-                measured.append(row)
+    # Reverse the machine's first launch. Record both warmups without a target,
+    # then give each measured dismissal a real, disposable Windows edit control.
+    for variant in ("before", "after"):
+        sample(work, variant, 0, output, None)
+    target = Probe(Path("native/target/release/examples/focus_probe.exe").resolve(), "--target")
+    try:
+        for index in range(1, ROUNDS + 1):
+            for variant in (["after", "before"] if index % 2 else ["before", "after"]):
+                measured.append(sample(work, variant, index, output, target))
+    finally:
+        target.close()
     assert hashes == {f.name: sha(f) for f in paths}
     for folder in ("images", "thumbs"):
         assert len(list((data / folder).glob("*/*.png"))) == 10000

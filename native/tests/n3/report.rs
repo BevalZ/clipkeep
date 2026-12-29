@@ -23,7 +23,7 @@ fn n3_report(
     crate::atomic_file::save(&path, &serde_json::to_vec(&row).map_err(to_err)?).map_err(to_err)?;
     if stage == "done" {
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(4));
+            std::thread::sleep(std::time::Duration::from_secs(11));
             #[cfg(windows)]
             recover::quitting();
             app.exit(0);

@@ -33,7 +33,7 @@ jobs:
           key: n3-qa
           cache-on-failure: true
       - run: npm --prefix ui ci
-      - run: python -m pip install psutil==7.2.2
+      - run: python -m pip install psutil==7.2.2 playwright==1.65.2
       - name: Prepare isolated QA builds on a fresh desktop
         run: |
           $ErrorActionPreference = 'Stop'
@@ -57,9 +57,11 @@ jobs:
             Copy-Item target/release/clipkeep.exe "$env:RUNNER_TEMP/n3/$variant.exe"
             Pop-Location
           }
+      - name: Build the existing disposable Windows EDIT fixture
+        run: cargo build --release --locked --manifest-path native/Cargo.toml --example focus_probe --features tauri/custom-protocol
       - name: Seed 100000 records with 10000 real PNGs and saved OCR text
         run: cargo run --release --locked --manifest-path native/core-tests/Cargo.toml --bin n3_seed -- "$env:RUNNER_TEMP/n3/data"
-      - name: Measure startup, WebView2 memory, IPC and frame intervals in 21 pairs
+      - name: Measure 21 fresh-profile pairs, check focus after hiding and sample through ten seconds
         run: python -u native/tests/n3/measure.py "$env:RUNNER_TEMP/n3" "$env:RUNNER_TEMP/n3-results"
       - uses: actions/upload-artifact@v4
         if: always()
