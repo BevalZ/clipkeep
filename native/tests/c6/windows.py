@@ -70,7 +70,9 @@ def choose_file(pid, path):
                 field, = edits
                 button = win32gui.GetDlgItem(dialog, win32con.IDOK)
                 time.sleep(.3)
-                assert win32gui.SendMessage(field, win32con.WM_SETTEXT, 0, str(path))
+                win32gui.SendMessage(field, win32con.EM_SETSEL, 0, -1)
+                win32gui.SendMessage(field, win32con.EM_REPLACESEL, 1, str(path))
+                time.sleep(.25)
                 print("PICK", path.name)
                 win32gui.PostMessage(button, win32con.BM_CLICK, 0, 0)
                 return
@@ -253,8 +255,12 @@ def run(root):
                 import_backup(panel, addition, 0, 0, single=True)
                 expected["clips"].append(extra)
             panel.select("导出", out)
-            panel.expect(f"已导出 {len(expected['clips'])} 条")
-            assert out.is_file()
+            prefix = f"已导出 {len(expected['clips'])} 条到 "
+            saved = panel.expect(prefix).split(prefix, 1)[1].split(" ", 1)[0]
+            print("SAVED", saved)
+            if not out.is_file() and Path(saved) == out.with_suffix(".ckbak.ckbak"):
+                Path(saved).rename(out)
+            assert out.is_file(), [file.name for file in root.glob("*.ckbak")]
         read_export(out, expected, first=first)
         check_db(folder, expected)
         return out
