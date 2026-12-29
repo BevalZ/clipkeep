@@ -1,14 +1,17 @@
 //! Opt-in text/image transfer and authenticated return pairing over LAN or Tailnet.
 //! The receive code contains a random key; possession of that code authorizes sending.
 
-#[cfg(test)]
-use crate::lan_wire::read_text_frame;
+mod receive;
+
 use crate::lan_wire::{
-    self, CHUNK_BYTES, Message, allowed_ip, assemble, encrypt_chunk, encrypt_frame,
-    encrypt_payload, make_ack, read_message, verify_ack,
+    self, CHUNK_BYTES, Message, allowed_ip, encrypt_chunk, encrypt_frame, encrypt_payload,
+    read_message, verify_ack,
 };
+#[cfg(test)]
+use crate::lan_wire::{assemble, make_ack, read_text_frame};
 use crate::{Core, notify_capture};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use receive::{Delivery, ReceiveSession};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
@@ -98,6 +101,7 @@ pub struct LanService {
     config: Mutex<Config>,
     operation: Mutex<()>,
     worker: Mutex<Option<Worker>>,
+    session: ReceiveSession,
     sync_queue: Mutex<(bool, Option<String>)>,
 }
 
@@ -149,6 +153,7 @@ impl LanService {
             config: Mutex::new(config),
             operation: Mutex::new(()),
             worker: Mutex::new(None),
+            session: ReceiveSession::default(),
             sync_queue: Mutex::new((false, None)),
         }
     }
@@ -333,6 +338,11 @@ impl LanService {
     }
 
     pub fn add_peer(&self, name: &str, code: &str) -> Result<LanState, String> {
+        self.store_peer(name, code)?;
+        self.state()
+    }
+
+    fn store_peer(&self, name: &str, code: &str) -> Result<(), String> {
         let _guard = self
             .operation
             .try_lock()
@@ -361,7 +371,7 @@ impl LanService {
         }
         save(&self.path, &config)?;
         *self.config.lock().map_err(|e| e.to_string())? = config;
-        self.state()
+        Ok(())
     }
 
     pub fn remove_peer(&self, address: &str) -> Result<LanState, String> {
@@ -391,15 +401,12 @@ impl LanService {
         if enabled {
             self.stop()?;
         }
-        let mut config = self.config.lock().map_err(|e| e.to_string())?.clone();
-        config.receive_key = URL_SAFE_NO_PAD.encode(new_key);
-        if let Err(e) = save(&self.path, &config) {
+        if let Err(e) = self.replace_receive_key(new_key) {
             if enabled {
                 let _ = self.start(app);
             }
             return Err(e);
         }
-        *self.config.lock().map_err(|e| e.to_string())? = config;
         if enabled && let Err(e) = self.start(app) {
             if let Ok(mut current) = self.config.lock() {
                 current.receive_enabled = false;
@@ -408,6 +415,19 @@ impl LanService {
             return Err(e);
         }
         self.state()
+    }
+
+    // The caller holds operation and has joined the old receive worker. A
+    // failed write must restore listening with both the old key and its IDs.
+    fn replace_receive_key(&self, new_key: [u8; 32]) -> Result<(), String> {
+        let mut config = self.config.lock().map_err(|e| e.to_string())?;
+        let mut next = config.clone();
+        next.receive_key = URL_SAFE_NO_PAD.encode(new_key);
+        save(&self.path, &next)?;
+        *config = next;
+        drop(config);
+        self.session.reset();
+        Ok(())
     }
 
     pub fn peer(&self, address: &str) -> Result<Peer, String> {
@@ -646,90 +666,92 @@ fn receive_loop(listener: TcpListener, key: [u8; 32], app: AppHandle, stop: Arc<
 
 fn receive_one(stream: &mut TcpStream, key: &[u8; 32], app: &AppHandle) -> Result<(), String> {
     let core = app.state::<Core>();
+    let source = stream.peer_addr().map_err(|e| e.to_string())?.ip();
+    receive_into(&mut DeadlineIo::new(stream), key, &core, source, |effect| {
+        let result = match effect {
+            Effect::CopyText(text) => crate::clipboard::write_text(text),
+            Effect::CopyImage(img) => crate::clipboard::write_image(img),
+            Effect::PeersChanged => {
+                let _ = app.emit("lan-state-changed", ());
+                return;
+            }
+            Effect::Captured => return notify_capture(app),
+        };
+        // Storage has committed. A clipboard error must not permit redelivery.
+        if let Err(e) = result {
+            eprintln!("Received clip saved; clipboard write failed: {e}");
+        }
+    })
+}
+
+enum Effect<'a> {
+    CopyText(&'a str),
+    CopyImage(&'a crate::images::Rgba),
+    PeersChanged,
+    Captured,
+}
+
+fn receive_into(
+    io: &mut (impl Read + Write),
+    key: &[u8; 32],
+    core: &Core,
+    source: IpAddr,
+    mut emit: impl FnMut(Effect<'_>),
+) -> Result<(), String> {
     let copy_received = core
         .lan
         .config
         .lock()
         .map_err(|e| e.to_string())?
         .copy_received;
-    let mut io = DeadlineIo::new(stream);
-    let first = read_message(&mut io, key)?;
-    let transfer_id = match &first {
-        Message::Chunk { id, .. } => Some(*id),
-        _ => None,
-    };
-    let message = assemble(&mut io, key, first)?;
-    match message {
-        Message::Probe(challenge) => {
-            return stream
-                .write_all(&encrypt_payload(key, b"CKR1", &challenge)?)
-                .map_err(|e| e.to_string());
-        }
-        Message::ProbeReply(_) => return Err("非预期的探测响应".into()),
-        Message::CapabilityProbe(challenge) => {
-            let mut response = [0u8; 33];
-            response[..32].copy_from_slice(&challenge);
-            response[32] = 1;
-            stream
-                .write_all(&encrypt_payload(key, b"CKR2", &response)?)
+    core.lan.session.receive(io, key, |message| {
+        match message {
+            Delivery::Text(text) => {
+                if text.contains(CODE_PREFIX) {
+                    return Err("配对码不能进入历史".into());
+                }
+                core.save_text(&text, Some("局域网"), None)?;
+                if copy_received {
+                    emit(Effect::CopyText(&text));
+                }
+            }
+            Delivery::Image(png) => {
+                let _work = crate::images::IMAGE_WORK
+                    .lock()
+                    .map_err(|e| e.to_string())?;
+                let (w, h) = image::ImageReader::with_format(
+                    std::io::Cursor::new(&png),
+                    image::ImageFormat::Png,
+                )
+                .into_dimensions()
                 .map_err(|e| e.to_string())?;
-            return Ok(());
-        }
-        Message::CapabilityReply(_) | Message::ChunkReceipt(_) => {
-            return Err("非预期的能力响应".into());
-        }
-        Message::Chunk { .. } => return Err("非预期的分块".into()),
-        Message::Text(text) => {
-            if text.contains(CODE_PREFIX) {
-                return Err("配对码不能进入历史".into());
+                if u64::from(w) * u64::from(h) > lan_wire::MAX_IMAGE_PIXELS {
+                    return Err("图片超过 1600 万像素".into());
+                }
+                let img = crate::images::decode_png(&png)?;
+                let saved = core.images.write(&img, &crate::images::hash(&img))?;
+                core.save_image(&saved, Some("局域网"), None)?;
+                if copy_received {
+                    emit(Effect::CopyImage(&img));
+                }
             }
-            core.save_text(&text, Some("局域网"), None)?;
-            if copy_received && let Err(e) = crate::clipboard::write_text(&text) {
-                eprintln!("Received text saved; clipboard write failed: {e}");
-            }
-        }
-        Message::Image(png) => {
-            let _work = crate::images::IMAGE_WORK
-                .lock()
-                .map_err(|e| e.to_string())?;
-            let (w, h) = image::ImageReader::with_format(
-                std::io::Cursor::new(&png),
-                image::ImageFormat::Png,
-            )
-            .into_dimensions()
-            .map_err(|e| e.to_string())?;
-            if u64::from(w) * u64::from(h) > lan_wire::MAX_IMAGE_PIXELS {
-                return Err("图片超过 1600 万像素".into());
-            }
-            let img = crate::images::decode_png(&png)?;
-            let saved = core.images.write(&img, &crate::images::hash(&img))?;
-            core.save_image(&saved, Some("局域网"), None)?;
-            if copy_received && let Err(e) = crate::clipboard::write_image(&img) {
-                eprintln!("Received image saved; clipboard write failed: {e}");
+            Delivery::Pair(json) => {
+                #[derive(Deserialize)]
+                struct Pair {
+                    name: String,
+                    key: String,
+                }
+                let request: Pair = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                core.lan.store_peer(
+                    &request.name,
+                    &format!("{CODE_PREFIX}{source}:{PORT}/{}", request.key),
+                )?;
+                emit(Effect::PeersChanged);
             }
         }
-        Message::Pair(json) => {
-            #[derive(Deserialize)]
-            struct Pair {
-                name: String,
-                key: String,
-            }
-            let request: Pair = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-            let source = stream.peer_addr().map_err(|e| e.to_string())?.ip();
-            core.lan.add_peer(
-                &request.name,
-                &format!("{CODE_PREFIX}{source}:{PORT}/{}", request.key),
-            )?;
-            let _ = app.emit("lan-state-changed", ());
-        }
-    }
-    notify_capture(app);
-    let ack = if let Some(id) = transfer_id {
-        encrypt_payload(key, b"CKA2", &id)?
-    } else {
-        make_ack(key)?.to_vec()
-    };
-    stream.write_all(&ack).map_err(|e| e.to_string())
+        emit(Effect::Captured);
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -738,13 +760,14 @@ fn receive_stream(
     key: &[u8; 32],
     save_text: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<(), String> {
-    let text = read_text_frame(stream, key)?;
-    save_text(&text)?;
-    stream
-        .write_all(&make_ack(key)?)
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    ReceiveSession::default().receive(stream, key, |delivery| match delivery {
+        Delivery::Text(text) => save_text(&text),
+        _ => Err("需要文本".into()),
+    })
 }
+
+#[cfg(test)]
+mod replay_tests;
 
 #[cfg(test)]
 mod tests {

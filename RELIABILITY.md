@@ -1,6 +1,6 @@
 # 可靠性修复与验证
 
-本轮修复数据库恢复、图片文件生命周期、Android 图片分享地址、输入法按键、容量不足时的保存结果及设置并发更新。局域网协议版本和旧版兼容行为尚未改变，防重放升级需另行处理。
+本轮修复数据库恢复、图片文件生命周期、Android 图片分享地址、输入法按键、容量不足时的保存结果及设置并发更新。桌面候选版已增加局域网接收端的会话防重放检查，继续使用 LAN 0.4。
 
 ## 数据恢复与图片
 
@@ -31,6 +31,29 @@
 ## Windows 桌面验收
 
 Windows 原生剪贴板和 WebView2 已有手工和独立 QA 分支验收。[v0.18.1 公开版测试](https://github.com/BevalZ/clipkeep/actions/runs/52298519163)和 [v0.18.2 复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)覆盖焦点恢复、输入与粘贴。拾贴在发送 Ctrl+V 前检查剪贴板是否变化，不能控制接收程序实际读取的时机。中文输入法组词和资源管理器重命名分别使用浏览器模拟与原生模拟窗口，待补实机覆盖。[脚本与步骤](native/tests/README.md)独立于主分支常规 CI。见 [验收记录](HANDOFF.md)。
+
+## C3 局域网接收与旧版互通
+
+[接收会话](native/src/lan/receive.rs)由本机 `LanService` 持有。认证、完整组装后才检查标识，成功保存后登记，最后发回执。保护仅适用于当前密钥下仍在缓存内的请求。详见[协议、威胁边界和回退步骤](LAN_PROTOCOL.md#c3-桌面接收端防重放)。
+
+[桌面回归](native/src/lan/replay_tests.rs)使用真实收发逻辑、内存 SQLite、临时图片目录及配对文件。通过记录复制和通知请求检查副作用，不操作日常剪贴板。覆盖待删除状态、已删图片、移除配对后更换来源地址、数据库拒写、回执写入失败、分块中断与损坏、同一 ID 重新封装、探测和异常响应、并发重复提交及换码失败恢复。另在[队列测试](native/src/lan/receive.rs)验证满载淘汰顺序和失败不占位。
+
+从仓库根目录执行常规检查。桌面测试已包含核心的部分相同用例。
+
+```sh
+cargo test --locked --manifest-path native/core-tests/Cargo.toml --lib lan
+cargo test --locked --manifest-path native/Cargo.toml --lib lan
+```
+
+[双向 TCP 互通检查](native/tests/lan/android.rs)独立运行，需要 JDK 17 或更新版本、Android SDK 35、包含 v0.15.0 提交的 Git 历史，以及可用的 `127.0.0.3:45788` 和 `127.0.0.4:45788`。在隔离测试环境运行，不需要手机或模拟器。若 SDK 未设置在 `ANDROID_HOME`，将 `ANDROID_JAR` 指向实际文件。命令应报告 **1 项通过**。
+
+```sh
+export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+git rev-parse 'v0.15.0^{commit}'
+cargo test --locked --manifest-path native/Cargo.toml --lib android_015_loopback -- --ignored --nocapture
+```
+
+测试从 [v0.15.0 源码](https://github.com/BevalZ/clipkeep/tree/2eacb15be819c2812688a47f8658843aa6d1cd26/android/app/src/main/java/com/clipkeep/android)提取 `LanProtocol`、`Transfer` 和编译所需的 `ClipStore`、`Images`。[Java 测试端](native/tests/lan/LegacyPeer.java)以原发送方法发出 10 条连接，在反向的 9 条连接中用原编解码器模拟接收，含探测无响应时回退单帧。测试覆盖 Java 与 Rust 的协议互通，不涵盖 Android 后台服务、手机存储或 Windows 系统剪贴板。旧 Android 接收端自身仍没有此缓存。
 
 ## 复现命令
 

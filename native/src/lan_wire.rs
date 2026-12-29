@@ -184,6 +184,14 @@ pub(crate) fn read_text_frame(reader: &mut impl Read, key: &[u8; 32]) -> Result<
     }
 }
 pub(crate) fn read_message(reader: &mut impl Read, key: &[u8; 32]) -> Result<Message, String> {
+    read_frame(reader, key).map(|(message, _)| message)
+}
+
+/// Return the nonce only with a successfully authenticated and decoded frame.
+pub(crate) fn read_frame(
+    reader: &mut impl Read,
+    key: &[u8; 32],
+) -> Result<(Message, [u8; 12]), String> {
     let mut header = [0u8; 20];
     reader.read_exact(&mut header).map_err(|e| e.to_string())?;
     let (aad, limit) = format(&header[..4])?;
@@ -200,47 +208,51 @@ pub(crate) fn read_message(reader: &mut impl Read, key: &[u8; 32]) -> Result<Mes
     cipher
         .decrypt_in_place(&Nonce::from(nonce), aad, &mut ciphertext)
         .map_err(|_| "配对码不匹配或数据损坏")?;
-    if &header[..4] == b"CKA2" {
+    Ok((decode_message(&header[..4], ciphertext)?, nonce))
+}
+
+fn decode_message(magic: &[u8], plaintext: Vec<u8>) -> Result<Message, String> {
+    if magic == b"CKA2" {
         return Ok(Message::ChunkReceipt(
-            ciphertext.try_into().map_err(|_| "分块确认长度无效")?,
+            plaintext.try_into().map_err(|_| "分块确认长度无效")?,
         ));
     }
-    if matches!(&header[..4], b"CKH1" | b"CKR1") {
-        let challenge = ciphertext.try_into().map_err(|_| "探测长度无效")?;
-        return Ok(if &header[..4] == b"CKH1" {
+    if matches!(magic, b"CKH1" | b"CKR1") {
+        let challenge = plaintext.try_into().map_err(|_| "探测长度无效")?;
+        return Ok(if magic == b"CKH1" {
             Message::Probe(challenge)
         } else {
             Message::ProbeReply(challenge)
         });
     }
-    if matches!(&header[..4], b"CKH2" | b"CKR2") {
-        if ciphertext.len() != if &header[..4] == b"CKH2" { 32 } else { 33 } {
+    if matches!(magic, b"CKH2" | b"CKR2") {
+        if plaintext.len() != if magic == b"CKH2" { 32 } else { 33 } {
             return Err("能力探测长度无效".into());
         }
-        if &header[..4] == b"CKH2" {
-            return Ok(Message::CapabilityProbe(ciphertext.try_into().unwrap()));
+        if magic == b"CKH2" {
+            return Ok(Message::CapabilityProbe(plaintext.try_into().unwrap()));
         }
-        let bytes: [u8; 33] = ciphertext.try_into().unwrap();
+        let bytes: [u8; 33] = plaintext.try_into().unwrap();
         return Ok(Message::CapabilityReply(bytes));
     }
-    if &header[..4] == b"CKC1" {
-        if ciphertext.len() < CHUNK_META_BYTES || ciphertext[0] != 1 {
+    if magic == b"CKC1" {
+        if plaintext.len() < CHUNK_META_BYTES || plaintext[0] != 1 {
             return Err("分块头无效".into());
         }
-        let id: [u8; 16] = ciphertext[1..17].try_into().unwrap();
-        let kind: [u8; 4] = ciphertext[17..21].try_into().unwrap();
+        let id: [u8; 16] = plaintext[1..17].try_into().unwrap();
+        let kind: [u8; 4] = plaintext[17..21].try_into().unwrap();
         if !matches!(&kind, b"CKL1" | b"CKI1") {
             return Err("分块类型无效".into());
         }
-        let index = u32::from_be_bytes(ciphertext[21..25].try_into().unwrap());
-        let total = u32::from_be_bytes(ciphertext[25..29].try_into().unwrap());
-        let total_bytes = u64::from_be_bytes(ciphertext[29..37].try_into().unwrap());
+        let index = u32::from_be_bytes(plaintext[21..25].try_into().unwrap());
+        let total = u32::from_be_bytes(plaintext[25..29].try_into().unwrap());
+        let total_bytes = u64::from_be_bytes(plaintext[29..37].try_into().unwrap());
         validate_chunk(
             &kind,
             index,
             total,
             total_bytes,
-            ciphertext.len() - CHUNK_META_BYTES,
+            plaintext.len() - CHUNK_META_BYTES,
         )?;
         return Ok(Message::Chunk {
             id,
@@ -248,17 +260,17 @@ pub(crate) fn read_message(reader: &mut impl Read, key: &[u8; 32]) -> Result<Mes
             index,
             total,
             total_bytes,
-            bytes: ciphertext[37..].to_vec(),
+            bytes: plaintext[37..].to_vec(),
         });
     }
-    if &header[..4] == b"CKI1" {
-        return Ok(Message::Image(ciphertext));
+    if magic == b"CKI1" {
+        return Ok(Message::Image(plaintext));
     }
-    let text = String::from_utf8(ciphertext).map_err(|_| "文本编码无效")?;
+    let text = String::from_utf8(plaintext).map_err(|_| "文本编码无效")?;
     if text.trim().is_empty() {
         return Err("空文本".into());
     }
-    if &header[..4] == b"CKP1" {
+    if magic == b"CKP1" {
         Ok(Message::Pair(text))
     } else {
         Ok(Message::Text(text))
