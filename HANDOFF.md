@@ -2,6 +2,59 @@
 
 更新于 2026-12-29（UTC）。Windows x64 正式版为 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。负责人已授权发布 Windows v0.19.2，Release 与公开下载校验均已完成。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
 
+## 轻透与预览编辑
+
+**第 1 步「主题」· 体积达标，未发布**　2026-12-29，以 `af33f0d` 为基线，[`a27820d`](https://github.com/BevalZ/clipkeep/commit/a27820d) 实现下列交互，`6fdace1` 精简设置读取。安装版和便携版均小于同环境重建基线及公开版 v0.19.2。版本号和标签未变。没有改动 Android、数据库 schema、搜索解析与匹配、备份格式或 LAN 协议。后续范围见 [Windows 轻量主题与两轮性能优化](THEME_PLAN.md)。
+
+- **设置 → 常规 → 界面材质**　经典为默认值。轻透只把窗口底改为 85% 不透明度，浅色、深色、跟随系统独立生效。Tab 移动焦点，空格或 Enter 选择。强制颜色下回到实底。旧设置缺少 `material` 时使用 `classic`。非法材质沿用 `settings.json.bad` 备份和逐字段修复，非法 IPC 值拒绝整份补丁。浏览器保留 `clipkeep.theme` 和 `clipkeep.ui`，新增 `clipferry.appearance` 只缓存已确认的材质。
+- **双击预览**　双击正文进入编辑，保留双击选词和滚动位置。Ctrl+Enter 保存，Esc 放弃修改。Windows 双击原图依次复用当前草稿、已保存的图片文字，均没有才调用识别。Esc 返回图片，再双击可继续修改。只有明确点击「加入搜索」或「更新文字」才持久化文字。
+- **图片筛选**　仅有 `/img` 或别名 `/image`、插入点在末尾且有可见选中图片时，Space 打开或关闭预览。有关键词时默认输入空格，上下键、翻页键或鼠标指向图片后 Space 预览该条。重新点搜索框或编辑搜索词后恢复输入。Shift+Space 可插入空格，Ctrl+Space 仍可直接预览。保留输入法组词、选区替换、标签建议及清理确认原有行为。
+
+**此前的本地验证**　Manjaro Linux x64、Rust 1.100.1、Node 22.23.5、Playwright 1.66.1、Chrome for Testing 161.0.8219.4。桌面库通过 149 项，默认忽略的 Android v0.15.0 双向互通用例另跑通过。核心单元 95 项、集成 19 项通过，部分与桌面库重叠。两套格式和严格 Clippy、Windows GNU 目标 Clippy、品牌、版本、11 项发布脚本测试及生产构建均通过。在仓根执行，旧版互通需 JDK 21 和子进程可读的 Android 35 `ANDROID_JAR`。
+
+```sh
+for manifest in native/Cargo.toml native/core-tests/Cargo.toml; do
+  cargo fmt --manifest-path "$manifest" --all -- --check
+  cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+done
+cargo test --locked --manifest-path native/Cargo.toml --lib
+cargo test --locked --manifest-path native/Cargo.toml --lib -- --ignored
+cargo test --locked --manifest-path native/core-tests/Cargo.toml
+cargo clippy --locked --manifest-path native/Cargo.toml --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+python3 scripts/check_brand.py
+python3 scripts/release.py version --windows-only
+python3 -B scripts/test_release_assets.py
+npm --prefix ui run build
+```
+
+**此前的浏览器回归**　在一个终端运行 `npm --prefix ui run dev -- --host 127.0.0.1`，在另一个已安装 Playwright 和 Chromium 的终端执行 `for test in ui/tests/*_smoke.py; do python3 "$test" || break; done`。六组全部通过。覆盖快速点选、过期回包、写入及重读失败、退出设置页后回退、损坏或不可用的缓存、长列表焦点和滚动位置、双击编辑、保存重试、OCR 草稿与延迟结果、空格连按和输入法事件。长列表只切材质时没有新增 `list_clips`。400×600 合成内容透明截图中，浅色和深色窗口底 alpha 均为 217/255，经典背景、正文卡片、选中项和菜单内部采样均为 255/255。
+
+**设置读取对照**　首包体积增长后，[`6fdace1`](https://github.com/BevalZ/clipkeep/commit/6fdace1) 仅改动 [settings.rs](native/src/settings.rs)，去掉每次加载都把默认设置转回 JSON、逐字段复制整份配置再反复解析的逻辑。正常对象一次反序列化，失败才拆开检查各项。与首包 `a27820d` 相比，安装版降至 **3,002,057 字节**（−8,453），便携版降至 **8,565,760 字节**（−16,896），已抵消首包增量。
+
+除仓内单测外，此前还在临时 Rust 工程中以同一锁文件的 Serde 版本加载三次提交的 `settings.rs`。用默认配置或空对象作底，选两个字段注入 25 类值，覆盖未知键、枚举拼写、数值边界、数组和非对象根节点。10,025 组输入对比 `a27820d`，设置结果和是否修复完全一致。去除新增字段后，原字段也与 `af33f0d` 一致。
+
+### Windows x64 体积
+
+按 [§6.1](THEME_PLAN.md#61-安装包按字节比较) 记录解压后两个 EXE 的实际字节数。表中差值均为该行字节数减去相应基准。重建基线与两个候选使用 Release 工作流的 `desktop` 作业，`publish=false`、`include_android=false`。`af33f0d` 与正式版提交 `40c1f5c` 仅相差三份文档。[基线](https://github.com/BevalZ/clipkeep/actions/runs/52551778231/job/162595864877)和[设置精简版](https://github.com/BevalZ/clipkeep/actions/runs/52557202318/job/162614940128)均使用 `windows-2025-vs2026` 镜像 20261213.340.1、Rust 1.101.0 和 Node 24.24.0。
+
+| 版本或构建 | 安装版字节 | 较重建基线 | 较公开版 | 便携版字节 | 较重建基线 | 较公开版 |
+|---|---:|---:|---:|---:|---:|---:|
+| [公开版 v0.19.2](#v0192-正式发布核验) | 3,008,749 | +1,086 | 0 | 8,580,096 | 0 | 0 |
+| [重建基线 `af33f0d`](https://github.com/BevalZ/clipkeep/actions/runs/52551778231) | 3,007,663 | 0 | -1,086 | 8,580,096 | 0 | 0 |
+| [首包 `a27820d`](https://github.com/BevalZ/clipkeep/actions/runs/52555725187) | 3,010,510 | +2,847 | +1,761 | 8,582,656 | +2,560 | +2,560 |
+| [设置精简 `6fdace1`](https://github.com/BevalZ/clipkeep/actions/runs/52557202318) | 3,002,057 | -5,606 | -6,692 | 8,565,760 | -14,336 | -14,336 |
+
+**产物来源**　`6fdace1` 的 [CI 52557196068](https://github.com/BevalZ/clipkeep/actions/runs/52557196068) 没有 Windows 产物。[Release 52557202318](https://github.com/BevalZ/clipkeep/actions/runs/52557202318) 与该 CI 的提交均为 `6fdace1e6d7fc30a4264715383095954326ef3cf`。Release 的 `version` 和 `desktop` 成功，`android`、`publish` 和 `verify` 跳过。下载的 [release-windows-x64](https://github.com/BevalZ/clipkeep/actions/runs/52557202318/artifacts/18160945535) 压缩包 SHA-256 与 GitHub 记录一致。解压后用 `wc -c` 计量，并记录候选文件的 SHA-256 以便复核。
+
+- `clipkeep-0.19.2-windows-x64-setup.exe`　`ae0fff209bf7ead73ad708c130d2a0a576ef72e6c173029f562f3ea9cf2bf2a7`
+- `clipkeep-0.19.2-windows-x64-portable.exe`　`371b6d3e142f790a2e3b11148a1a0044a1a2df2264f45f691cb6f08cde183081`
+
+首包包含双击编辑和空格预览，不能把全部增量计入轻透 CSS。Linux 上同依赖、同换行构建，生产 CSS 总计 43,059 → 43,432 字节（+373），JS 总计 231,564 → 233,435 字节（+1,871）。
+
+**待负责人决定**　是否增加背景不透明度滑块和苹果风、水晶、极光三款材质，以及何时发布。
+
+**未测**　浏览器使用模拟 IPC。Windows WebView2 实窗的桌面透出、不同缩放、焦点与真实输入法、系统 OCR 以及两轮性能实测仍待完成。
+
 ## C6 发布流水线与回滚演练
 
 基线 `edf7995`。保留 schema 6、备份格式和 LAN 0.4。Windows 桌面演练在独立分支 `qa/c6-windows-edf7995` 上运行，使用 GitHub 托管的 Windows Server 2025 x64 临时用户和合成记录。安装版、便携版分开运行。不要在日常桌面上运行会改写剪贴板或安装程序的演练。
