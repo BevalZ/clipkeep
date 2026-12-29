@@ -93,6 +93,10 @@ def activate_pinyin():
         c.WINFUNCTYPE(w.DWORD,c.c_void_p)(methods[2])(mgr)
 
 def verify_explorer(page):
+    # Playwright enables focus emulation for Chromium pages. This test
+    # observes a non-activating panel, so use the real focus state.
+    cdp=page.context.new_cdp_session(page)
+    cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
     directory=root/'ClipFerry-C4-Explorer'
     directory.mkdir()
     sample=directory/'ClipFerry-rename-test.txt'
@@ -175,19 +179,37 @@ def verify_explorer(page):
         wait_for('panel over edit',lambda:page.evaluate('api.isMainVisible()'))
         expect(page.locator('.search input')).to_be_disabled()
         expect(page.get_by_role('status')).to_contain_text("资源管理器正在重命名")
-        assert page.evaluate('api.getRenameSafeMode()') and not page.evaluate('document.hasFocus()')
+        assert page.evaluate('api.getRenameSafeMode()')
+        inspect_focus('Shown')
+        print('WebView reports focus',page.evaluate('document.hasFocus()'))
+        assert edit()==sel
         for _ in range(15):
             assert sel==edit()
             time.sleep(.05)
+        web_focus=page.evaluate('document.hasFocus()')
+        print('Settled WebView focus',web_focus)
         assert action.call("hotkey")
         wait_for('panel dismissed',lambda:not page.evaluate('api.isMainVisible()'))
         time.sleep(.2)
         assert sel==edit() and seq==user.GetClipboardSequenceNumber()
+        # Show a second time. A native Home keystroke must reach the same
+        # filename editor, without editing the sample or entering a search.
+        assert action.call("hotkey")
+        wait_for('panel over edit again',lambda:page.evaluate('api.isMainVisible()'))
+        expect(page.locator('.search input')).to_be_disabled()
+        assert page.evaluate('api.getRenameSafeMode()') and sel==edit()
+        keys(0x24)
+        wait_for('Home collapsed the selection',lambda:edit()==[0,0])
+        assert page.locator('.search input').input_value()==''
+        assert action.call("hotkey")
+        wait_for('panel dismissed again',lambda:not page.evaluate('api.isMainVisible()'))
+        time.sleep(.2)
+        assert edit()==[0,0] and seq==user.GetClipboardSequenceNumber()
         keys(27)
         wait_for('F2 canceled',lambda: explorer_editor(user) is None)
         assert sample.read_text()=='temporary'
     user.PostMessageW(w.HWND(window),0x10,0,0)
-    return dict(shellPID=shell,method=method,selection=sel,editPreserved=True,searchDisabled=True,
+    return dict(shellPID=shell,method=method,webFocus=web_focus,homeReceived=True,selection=sel,editPreserved=True,searchDisabled=True,
                 sequenceUnchanged=True,renameCanceled=True)
 
 def pinyin(page):
