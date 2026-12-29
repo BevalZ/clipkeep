@@ -1,12 +1,49 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-28（UTC）。Windows x64 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-29（UTC）。Windows x64 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
 
 ## N3 性能机制优化
 
 候选版 v0.19.0。N2 已在 `a2a4d92` 完成。N3 从 `650c4cc` 开始，C2 与 C1 均已完成。**负责人 2026-12-29 决定维持现有全文扫描，不引入 unicode61 或 trigram 索引。** 详见 [C1 报告](PERFORMANCE.md#n3-c1--全文搜索评估)和[通过的 CI](https://github.com/BevalZ/clipkeep/actions/runs/52343537162)。
 
-N3 从 `29e025a` 继续优化启动、常驻与峰值内存、搜索和分页。授权范围包括 `native/src/db.rs`、`native/core-tests` 的基准与测试、`PERFORMANCE.md`。数据库路径和 Windows 整机结果分开验收。本块不改 schema，不发版。
+**数据库路径已验收，N3 等待负责人决定 Windows 实机抽测安排。** `659b52a` 记录 G-C1，`8485f97` 完成数据库优化、基准和回归。主库保持 schema 6，未触碰用户数据库，版本保持 0.19.0。未改工作流、未运行 Release、未发布。
+
+### 实际验证 · N3 数据库
+
+2026-12-29 UTC，`659b52a` → `8485f97`。Manjaro Linux x86_64 7.3.9，Xeon Platinum 8173M，`/tmp` 为 tmpfs，Rust 1.101.0 release、SQLite 3.53.2。见[完整前后对照](PERFORMANCE.md#n3-启动与图片分页)和[用相同测量程序复现两版的命令](PERFORMANCE.md#n3-复现与通过条件)。下列延迟是 p50 / p95，单位 ms。
+
+- **启动和内存**　10 万条历史、1 万张图，21 个独立进程。打开数据库 355.639 / 391.767 → 330.355 / 347.242，收集引用 27.466 / 32.129 → 3.773 / 4.124，读出首屏 81 条 384.445 / 425.353 → 335.414 / 352.443。基准进程首屏释放后常驻和峰值均从 8,676 / 8,764 降到 6,864 / 6,980 KiB，长搜索后从 10,064 / 10,152 降到 8,252 / 8,368 KiB。
+- **图片列表**　每个场景冷热各 21 次。无图首页热 161.723 / 165.979 → 0.090 / 0.099。1 万张图末页热 146.034 / 147.573 → 10.409 / 11.056，首页热 p50 增加 0.155 ms。乱序库隐藏 344 张待删图片，末页热 176.885 / 192.601 → 10.231 / 10.462。使用原查询和新查询只读对照前次保留的 10 万条混合库，全部、收藏、分组 3 个范围 × 21 个图片查询 × 16 种分页组合，共 1,008 组、21,522 行，序列化卡片和单独比较的文件名一致。
+- **搜索**　[普通搜索与并发复核](PERFORMANCE.md#普通搜索与并发复核)保留完整运行中观察到的尾延迟及 41 轮交替对照。`00000017` 热 209.175 / 211.899。201 轮写入复测中，扫描组四项操作均未超过 1 ms。新旧版各 21/21 次中断旧搜索并读到并发写入的数据。
+- **可靠性**　重开临时库前后 `user_version=6` 且 `schema_version` 未变。保留完整 `quick_check`，破坏分组表页而历史表仍可读时，打开返回 `DatabaseCorrupt`。损坏库与图片归档、中断后继续归档、拒绝打开更高版本的库、到期与撤销、无效文件名回滚和缓存恢复均通过。
+
+在仓库根目录运行。格式、Clippy 和测试使用 Rust 1.100.1，已安装 Windows GNU 目标。
+
+```sh
+for stride in 10 0 100000 1000 100 1; do
+  cargo run --locked --release --manifest-path native/core-tests/Cargo.toml --bin storage_perf -- /tmp 100000 --panel "$stride"
+done
+for mode in --panel-mixed --overlap --search-writes --search; do
+  cargo run --locked --release --manifest-path native/core-tests/Cargo.toml --bin storage_perf -- /tmp 100000 "$mode"
+done
+cargo test --locked --manifest-path native/core-tests/Cargo.toml --test search_benchmark
+cargo test --locked --manifest-path native/core-tests/Cargo.toml --test startup --test panel_benchmark --test image_paging
+for manifest in native/core-tests/Cargo.toml native/Cargo.toml; do
+  cargo fmt --manifest-path "$manifest" --all -- --check
+  cargo clippy --manifest-path "$manifest" --locked --all-targets -- -D warnings
+  cargo test --manifest-path "$manifest" --locked
+done
+cargo clippy --locked --manifest-path native/Cargo.toml --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+python3 scripts/release.py version --windows-only
+```
+
+两套格式和严格 Clippy、Windows GNU Clippy 均通过。核心 94 项、图片分页 5 项、OCR 分页 4 项、面板基准 2 项、搜索基准 1 项、启动 3 项、Linux 桌面 132 项通过，核心与桌面有重叠。版本及锁文件检查输出 `version=0.19.0`。
+
+本机原始记录在 `/tmp/clipferry-n3-scan.dImzowXD`。沿用 `before.log`、`before-{0,1,1000}.log`，补测和最终运行见 `final/before-{100000,100,mixed}.log`、`final/after-*.log`、`final/search-{full,writes}.log`、`final/overlap-*.log`、`final/check-final.log`。另见 `final/paired.log` 的逐页对照计数，以及 `final/same-conn.log`、`final/scan-tail.log` 和 `final/vm.log` 的补充核对。面板日志名末尾的数字是图片间隔。`pages.log` 的约 181 ms 为单独 SQL 探测，`v1*.log` 是中间候选，表格只比较基线和最终实现。临时记录可能随系统清理，复现无需这些文件。
+
+### N3 Windows 整机抽测待决策
+
+[SPEC §1](SPEC.md#1-总目标) 的 clip-3 还要求实机端到端抽测。当前仅有数据库指标和 Windows 目标静态检查。待负责人决定是否授权单独安排 Windows 实机及独立 QA 分支，或将整机验收另列后续事项。本次没有操作 QA 分支。在同机、同数据下需分别记录两版启动到首屏可交互、隐藏后的常驻与峰值内存（含 WebView2）、搜索和翻页的 IPC 及渲染停顿。该项确认前不领取 C3。
 
 ### 实际验证 · C1
 
