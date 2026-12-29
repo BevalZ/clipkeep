@@ -123,6 +123,10 @@ def explorer_editor(user):
 
 
 def check_explorer(page, user):
+    # CDP focus emulation can report a focused WebView even when Windows
+    # sends keys to Explorer. Observe the non-activating panel as it is.
+    session = page.context.new_cdp_session(page)
+    session.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
     print("切到资源管理器，在临时文件上按 F2。停两秒，按 Ctrl+Alt+V，看到重命名提示后再停两秒，"
           "再按 Ctrl+Alt+V 收起。先不要退出重命名。", flush=True)
     editor = wait_for("Explorer shell and inline Edit", lambda: explorer_editor(user), timeout=90)

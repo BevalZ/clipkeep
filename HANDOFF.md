@@ -8,12 +8,12 @@
 
 - **下载**　[安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.19.0/clipkeep-0.19.0-windows-x64-setup.exe)和[便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.19.0/clipkeep-0.19.0-windows-x64-portable.exe)经公开链接和 GitHub CLI 两路下载，均通过 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.19.0/SHA256SUMS) 严格校验，逐字节匹配 Actions 构建产物。解包后的 `clipkeep.exe` 与便携版仅相差 Tauri 打包类型标记。两者均为 x64，文件属性显示「拾贴 ClipFerry」0.19.0，未做 Authenticode 签名。
 - **回归**　[主分支 CI 52457290032](https://github.com/BevalZ/clipkeep/actions/runs/52457290032) 四项作业成功。Windows CI 和 Release 各通过 153 项 Rust 测试。Linux x64 本地回归通过 94 项核心测试、15 项分页、基准和启动测试，以及 142 项桌面测试，包含两次 Windows 构建均跳过的 Android v0.15.0 双向 TCP 互通测试。按 Windows 换行符重建的 10 个 JS 和 CSS 文件与公开 EXE 内嵌资源逐字节一致。用包内资源和模拟 IPC 运行的六组浏览器回归均通过。
-- **升级范围**　v0.18.2 的更新检查代码能从公开信息识别 v0.19.0 的安装包地址、大小和摘要。同版不会重复提示升级。本次没有在 Windows 上执行公开安装包覆盖升级。[N1 实测](#n1-名称与二开来源)使用的是候选包。[C4 实机补测](#c4-windows-实机路径补测)仍待完成。
+- **升级验证**　v0.18.2 的更新检查可识别 v0.19.0 的安装包地址、大小和摘要。同版不会重复提示升级。[公开包升级实测](https://github.com/BevalZ/clipkeep/actions/runs/52462688863)已确认自动重启、旧记录 ID、内容和更新时间不变，新记录可保存，SQLite 完整性检查通过。
 - **证据**　[复核命令](#续接)见文末。本机 `artifacts/v0.19.0/` 保存公开下载，`artifacts/v0.19.0-qa/` 保存构建压缩包和核验记录，两处均通过各自的 `sha256sum --check --strict SHA256SUMS`。详见本机 `artifacts/v0.19.0-verification.md`。
 
 ## C4 Windows 实机路径补测
 
-**进行中。** 2026-12-29 UTC，从 C3 收尾提交 `94fdd22` 接续。只补输入法、焦点及发送 Ctrl+V 前检查的缺口，不改产品、工作流或版本，不发版。
+**已完成。** 2026-12-29 UTC，从 C3 收尾提交 `94fdd22` 接续。仅补中文输入法、资源管理器焦点和 Ctrl+V 发送前检查。
 
 **已有覆盖**　保留 [Windows 手工验收登记](RELIABILITY.md#windows-桌面验收)和 [v0.18.2 复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)。复核 [N3 的原生桌面日志](https://github.com/BevalZ/clipkeep/actions/runs/52431626636/job/162192299363)，独立 QA 提交 `56bc765` 完成 14 项 Tauri 交互、10 次取消和 7 次正常发送或重试。该次测试用原生窗口模拟资源管理器。中文组词见[浏览器模拟记录](#n2-第-3-项--快速筛选)。这些结果不计作真实中文输入法或实际资源管理器验收。
 
@@ -37,7 +37,25 @@ for run in 52431626636 52444483933 52445872504; do
 done
 ```
 
-**下一步**　等待负责人提供[手工验收报告](native/tests/README.md#c4-中文输入法与资源管理器实机补测)，或安排并授权可交互的 Windows 桌面，完成真实中文输入法、资源管理器和发送前四组对照。手工实机报告可替代交互式 CI。收到证据后在本块续验，勿重复领取。C4 仍为「进行中」，C7 保持「阻塞」。本块未触发独立 QA，以上[正式发布](#v0190-发布核验)不改变实机验收结论。
+**隔离桌面实测**　[Windows 实测 52465512154](https://github.com/BevalZ/clipkeep/actions/runs/52465512154)使用 Windows Server 2025、WebView2 158、微软拼音 10.0.26100.33648 及[独立脚本](https://github.com/BevalZ/clipkeep/blob/e2ad4f4/native/tests/c4_desktop.py)。`git diff --exit-code v0.19.0 e2ad4f4 -- native/src ui/src native/tauri.conf.json` 通过。运行的是单独配置的调试版，使用系统按键输入、真实外壳和临时数据。
+
+- 微软拼音下键入 `piao`，按 1 选「票」。记录到 6 次受信任的组合输入更新，组合期间不能切换筛选，选词后只剩命中项。WebView2 报告结束事件 `isTrusted=false`，按原脚本单独记录。两次 Esc 后原光标、两框文字和剪贴板序号不变，没有发出粘贴。
+- 同一 Windows 外壳进程的资源管理器按 F2，文件名 Edit 选区为 `[0, 21]`。面板显示、收起均保留同一输入框和选区。再次显示后 Home 到达文件名开头，搜索框禁用，剪贴板不变。Esc 取消后文件完整。
+- 四组 Ctrl 持续时间分别为 42.98、43.55、41.89、55.74 ms。原剪贴板、改写、同文重复制、切换输入框分别收到 1、0、0、0 次 Ctrl+V。此前一次对照超过 500 ms，没有计入通过结果。
+- 早期脚本未能激活测试目录，且自动化浏览器模拟焦点影响观察。测试先确认临时文件与外壳进程，再验证原生控件和实际按键去向。主分支引导脚本同步关闭了浏览器焦点模拟，保留文档焦点断言。主分支日常 CI 仍不操作桌面。
+
+## C7 搜索与 C8 互通复核
+
+Windows v0.19.1 候选版 `858bc22`。Linux x64、Rust 1.100.1、JDK 21。搜索与 N3 完成时的实现一致，LAN 与 C3 实现一致。先运行[搜索回归](native/core-tests/tests/search_contract.rs)，再执行 19 项桌面 LAN 测试，含 Android v0.15.0 原版 Java 双向 TCP 互通。全部通过。未改变搜索方案、数据库、备份或协议。
+
+```sh
+git diff --exit-code 94eabc9 858bc22 -- native/src/db.rs native/src/search.rs native/src/history.rs native/src/ocr.rs
+git diff --exit-code 5783d6b 858bc22 -- native/src/lan.rs native/src/lan native/src/lan_wire.rs native/tests/lan
+git diff --exit-code v0.15.0 858bc22 -- android
+cargo test --locked --manifest-path native/core-tests/Cargo.toml --test search_contract --test ocr_paging
+export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+cargo test --locked --manifest-path native/Cargo.toml --lib 'lan::' -- --include-ignored
+```
 
 ## C3 局域网防重放
 
@@ -324,7 +342,7 @@ verify_dir=$(mktemp -d) && (
 
 ## 续接
 
-v0.19.0 已发布。下一步续验 [C4](#c4-windows-实机路径补测)，按 [SPEC 分块表](SPEC.md) 推进，任何新发布均需负责人单独授权。恢复工作时先核对主分支、标签和进行中的工作流，避免漏掉比本文更新的提交。不要重复发布或移动已有标签。独立 QA 分支仅用于隔离的 Windows 桌面验收，工作流和脚本保留在该分支上。
+v0.19.0 已发布。C4、C7 和 C8 均已验收，接着按 [SPEC 分块表](SPEC.md) 完成 C5、C6。恢复工作时先核对主分支、标签和进行中的工作流，避免漏掉比本文更新的提交。不要重复发布或移动已有标签。独立 QA 分支仅用于隔离的 Windows 桌面验收，工作流和脚本保留在该分支上。
 
 ```sh
 git status --short --branch
