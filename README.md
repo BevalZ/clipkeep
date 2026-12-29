@@ -45,11 +45,11 @@
 
 Windows 需要 WebView2 Runtime，启动时会请求管理员权限，以便向管理员窗口粘贴。当前 Windows 发布包未做 Authenticode 签名。Android 的 `.aab` 用于商店分发，手机安装请选择 APK。两端分别发布，部分版本只包含 Windows。校验文件 `SHA256SUMS` 随安装包提供。[全部版本](https://github.com/BevalZ/clipkeep/releases) · [Android 签名指纹](RELEASE_NOTES.md#安装包)
 
-**校验 Windows 下载**　在下载目录打开 PowerShell，运行 `Get-FileHash .\clipkeep-0.19.1-windows-x64-setup.exe -Algorithm SHA256`。便携版请改用对应文件名。将结果与[同版 SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.19.1/SHA256SUMS) 中同名文件的摘要逐位比较，忽略大小写。若不一致，请勿运行。
+**校验 Windows 下载**　在下载目录打开 PowerShell，运行 `Get-FileHash .\clipkeep-0.19.2-windows-x64-setup.exe -Algorithm SHA256`。便携版请改用对应文件名。将结果与[同版 SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.19.2/SHA256SUMS) 中同名文件的摘要逐位比较，忽略大小写。若不一致，请勿运行。
 
 **退回 Windows v0.17.0 前请[另存原始备份](#数据备份与升级)。** 旧版重新导出的备份会丢失已保存的图片文字。
 
-## v0.19.2 候选版 · 备份里的图片文字
+## v0.19.2 · 备份里的图片文字
 
 在「设置 → 数据」导出备份时，拾贴会提醒你保留原始文件。导入预览会显示有多少张图片带有可搜索的文字。如果备份里有图片却没有已保存的文字，预览会提示你选择含有这些文字的原始备份。仅含文本的备份不显示这条提示。[恢复步骤](#数据备份与升级)
 
