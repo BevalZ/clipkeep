@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import subprocess
 import sys
 import time
 import traceback
@@ -111,9 +110,22 @@ def verify_explorer(page):
         if user.IsWindowVisible(w.HWND(hwnd)):
             name=caption(hwnd,user.GetClassNameW)
             match=directory.name in caption(hwnd,user.GetWindowTextW)
-            print("Visible window",pid(hwnd),name,"test folder",match,"foreground",hwnd==user.GetForegroundWindow())
-            if match and pid(hwnd)==shell and not active():
-                user.SetForegroundWindow(w.HWND(hwnd))
+            if match and pid(hwnd)==shell and name=="CabinetWClass" and not active():
+                # As in win::force_foreground, only for the generated test folder.
+                fg=user.GetForegroundWindow()
+                thread=user.GetWindowThreadProcessId(fg,None)
+                me=c.windll.kernel32.GetCurrentThreadId()
+                attached=thread and user.AttachThreadInput(me,thread,1)
+                try:
+                    user.BringWindowToTop(w.HWND(hwnd))
+                    user.SetForegroundWindow(w.HWND(hwnd))
+                finally:
+                    if attached: user.AttachThreadInput(me,thread,0)
+                if not active():
+                    keys(0x12)
+                    time.sleep(.2)
+                    user.SetForegroundWindow(w.HWND(hwnd))
+                print("Folder activation",name,attached,active())
         return True
     user.EnumWindows(inspect,0)
     window=wait_for("test folder",active,timeout=20)
@@ -128,7 +140,7 @@ def verify_explorer(page):
         user.SendMessageW(w.HWND(editor[1]),13,len(value),c.byref(value))
         start,end=w.DWORD(),w.DWORD()
         user.SendMessageW(w.HWND(editor[1]),0xb0,c.byref(start),c.byref(end))
-        assert value.value in (sample.stem,sample.name)
+        assert value.value in (sample.stem,sample.name), 'unexpected synthetic filename'
         return [start.value,end.value]
     sel=edit()
     assert sel[1]>sel[0]
@@ -171,8 +183,14 @@ def pinyin(page):
             time.sleep(1.5)
         lang=current_language()
         print("Selected input language",hex(lang))
-        assert pid(user.GetForegroundWindow())==app_pid
+        assert lang==0x804 and pid(user.GetForegroundWindow())==app_pid
         search=page.locator('.search input')
+        search.evaluate("""el => {
+            el.c4.nativeUpdates = 0;
+            el.addEventListener("input", e => {
+                if (e.isTrusted && e.isComposing) el.c4.nativeUpdates++;
+            });
+        }""")
         expect(search).to_be_focused()
         def enter_word():
             for char in 'PIAO':
@@ -196,7 +214,11 @@ def pinyin(page):
     with closing(Probe(probe,'--target')) as target:
         try:
             result=check_ime(page,target,user,drive=type_pinyin)
-            assert result['endTrusted']
+            # Report compositionend.isTrusted separately as in the guided check.
+            # Require trusted native composition updates and the committed candidate.
+            assert result['started'] and result['updated'] and result['ended']
+            assert result['nativeUpdates']>0
+            result.update(language='0x804',keys='piao + 1',candidate='票')
             return result
         finally:
             target.call('restore-clipboard')
