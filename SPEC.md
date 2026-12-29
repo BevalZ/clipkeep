@@ -24,6 +24,7 @@
 - Windows 桌面已有手工验收及独立 QA 分支自动化实测（[v0.18.2 五项复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)）。主分支常规 CI 未运行这些可交互桌面用例，见 [可靠性](RELIABILITY.md)。
 - 可靠性已修复：数据库损坏恢复归档、图片文件生命周期、Android 图片 URI 复用、输入法组合键、容量不足回滚、设置并发合并。已知未通过：PreviewLifecycleTest 超时（clip-10，记为环境限制并跟踪，不阻断本阶段，决策）。
 - **C3**　2026-12-29，桌面候选版 `5783d6b` 已按 G-C2 实现有界接收缓存，保留 LAN 0.4。[实现 CI 52441098967](https://github.com/BevalZ/clipkeep/actions/runs/52441098967) 与 `94fdd22` [收尾 CI 52443531641](https://github.com/BevalZ/clipkeep/actions/runs/52443531641) 均四项通过，本地 `artifacts/c3/` 的 22 份实现证据与 `closure/` 下 6 份收尾记录均通过 SHA256SUMS 校验。[设计与回退](LAN_PROTOCOL.md#c3-桌面接收端防重放) · [Android v0.15.0 双向验证与归档](HANDOFF.md#c3-局域网防重放)
+- **C4**　`84aa151` 领取，`2d032cb` 补充 [Windows 引导脚本与手工验收表](native/tests/README.md#c4-中文输入法与资源管理器实机补测)。Linux 模拟检查及[主分支 CI 52445872504](https://github.com/BevalZ/clipkeep/actions/runs/52445872504) 四项作业通过。常规 CI 不执行交互式桌面测试，仍待实机报告。
 
 ## 4. 决策门
 
@@ -45,7 +46,7 @@
 | C1 | 全文搜索性能评估（并入 N3） | 前置为 N2 后进入 N3。可复现基准（种子/查询集/冷热/p50p95/迁移成本/写入开销）对比 FTS5、trigram、现状；语义差异清单；选型建议与维持扫描阈值提案；不改 schema。G-C1 已选维持扫描 | 不发版 | 已完成 |
 | C2 | /ocr 大规模优化（并入 N3） | 前置为 N2 后进入 N3。1 万张已保存文字场景：目标中位数 ≤15 ms 或证明现 26.9 ms 已达标并给出依据（clip-5 决策门槛提案）；storage_perf 前后对照；在 G-C1 前独立执行 | 不发版 | 已完成 |
 | C3 | 防重放升级设计与桌面实现 | 前置为 N3。2026-12-29 负责人授权本块一并实施桌面防重放。交付[威胁模型、有界会话缓存、旧 Android 互通矩阵与升级回退](LAN_PROTOCOL.md#c3-桌面接收端防重放)，保留 LAN 0.4。[实现与验收](HANDOFF.md#c3-局域网防重放) | 不发版 | 已完成 |
-| C4 | Windows 实机路径补测 | 前置为 C3。只补缺口（clip-2）：已有手工覆盖登记在案，新增可重复脚本覆盖输入法/焦点/Ctrl+V 发送前检查；验收措辞与实现保证一致（clip-9）；手工验收报告可替代 CI 阻断（决策）。[既有覆盖与补测范围](HANDOFF.md#c4-windows-实机路径补测) | 不发版 | 进行中 |
+| C4 | Windows 实机路径补测 | 前置为 C3。只补缺口（clip-2），保留[既有手工与独立 QA 记录](HANDOFF.md#c4-windows-实机路径补测)。脚本已覆盖待测步骤，待真实输入法、资源管理器焦点及 Ctrl+V 发送前检查的实机报告。[保证范围](RELIABILITY.md#windows-桌面验收)与实现一致（clip-9），手工验收报告可替代 CI 阻断 | 不发版 | 进行中 |
 | C7 | 搜索方案复核 | 前置为 C4 与 G-C1。按已定方案复核扫描语义、确认未新增全文索引、迁移或明文副本（clip-8、clip-14） | 不发版 | 阻塞 |
 | C8 | 防重放实现 | 前置为 C7 与 G-C2。桌面实现已获授权在 C3 提前落地。以届时候选版复核有界缓存和新旧互通（含 Android v0.15.0），复用 [C3 回归](RELIABILITY.md#c3-局域网接收与旧版互通) | Windows | 阻塞 |
 | C5 | 故障注入回归扩展 | 前置为 C7+C8。数据库损坏、恢复中断、容量不足、并发删除/保存、设置并发的自动化故障注入契约与用例；PreviewLifecycleTest 环境限制记录在案 | 不发版 | 阻塞 |

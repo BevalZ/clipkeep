@@ -8,7 +8,27 @@
 
 **已有覆盖**　保留 [Windows 手工验收登记](RELIABILITY.md#windows-桌面验收)和 [v0.18.2 复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)。复核 [N3 的原生桌面日志](https://github.com/BevalZ/clipkeep/actions/runs/52431626636/job/162192299363)，独立 QA 提交 `56bc765` 完成 14 项 Tauri 交互、10 次取消和 7 次正常发送或重试。该次测试用原生窗口模拟资源管理器。中文组词见[浏览器模拟记录](#n2-第-3-项--快速筛选)。这些结果不计作真实中文输入法或实际资源管理器验收。
 
-**下一步**　补充可重复的 Windows 脚本与报告步骤。当前主机为 Manjaro Linux x86_64，无法在本机操作 Windows 中文输入法、资源管理器和 WebView2。实机验收可用手工报告，待负责人提供报告或安排可交互桌面。在此之前保留 C4 进行中、C7 阻塞，勿重复领取。
+**脚本**　[`2d032cb`](https://github.com/BevalZ/clipkeep/commit/2d032cbd6e958cf8b44c24794f51e6fa6043c8f6) 新增[引导式检查](native/tests/windows_interaction_regression.py)。由操作者组词和唤起资源管理器重命名保护，脚本检查搜索结果、原生焦点、光标及剪贴板序号。复用[粘贴探针](native/tests/paste_guard_regression.py)，在恢复焦点后保留原状态、改写剪贴板、再次复制相同文字或仅切换同窗输入框。测试窗口预期分别收到 1、0、0、0 次 Ctrl+V。保证范围止于[发送前的检查](RELIABILITY.md#windows-桌面验收)。
+
+**实际验证**　Manjaro Linux x86_64，Python 3.14.10、Playwright 1.66.1、Chrome for Testing 158.0.8127.88。领取提交 `84aa151` 的 [CI 52444483933](https://github.com/BevalZ/clipkeep/actions/runs/52444483933) 四项通过。脚本提交的 [CI 52445872504](https://github.com/BevalZ/clipkeep/actions/runs/52445872504) 也已通过 windows、android、storage、browser 四项。主分支 CI 不运行交互式桌面脚本。
+
+- Python 编译检查通过。非 Windows 调用会在操作桌面或生成验收报告前退出。Vite 下的 `focus_ipc_smoke.py` 13 组断言及 `search_tools_smoke.py` 通过。另以 Chromium CDP 和模拟 IPC 核对新观察逻辑，`piao` 组词时禁用快速筛选，选「票」后只按成词筛选，两次 Esc 未触发粘贴。
+- 用模拟探针核对四种文字操作、九种错误输入、模拟外壳和控件替换，以及报告失败阶段与清理。默认完整脚本的 17 项顺序和模拟结果与 N3 记录一致。这些检查未调用 Windows 系统剪贴板，未生成实机通过报告。
+- 本机记录在 `docs/focus-qa/c4-local/`，`simulation/` 保留模拟脚本、输出和环境说明，`claim/`、`script/` 分别保留领取与脚本提交的 CI 和远端核对记录。各目录内可用 `sha256sum --check --strict SHA256SUMS` 校验。
+
+从仓库根目录复核，浏览器检查需要安装 Playwright 和 Chromium，另开终端执行 `npm --prefix ui run dev -- --host 127.0.0.1`。对比命令需本地已有独立 QA 提交 `56bc765`。
+
+```sh
+PYTHONPYCACHEPREFIX="$(mktemp -d)" python3 -m py_compile native/tests/windows_interaction_regression.py native/tests/paste_guard_regression.py
+python3 ui/tests/focus_ipc_smoke.py
+python3 ui/tests/search_tools_smoke.py
+git diff --exit-code 56bc765 2d032cb -- ui/src native/src/focus.rs native/src/lib.rs native/src/win.rs native/src/clipboard/paste.rs native/tauri.conf.json
+for run in 52431626636 52444483933 52445872504; do
+  gh run view "$run" --json headSha,conclusion,url,jobs --jq '[.headSha,.conclusion,.url, (.jobs[] | [.name,.conclusion])]'
+done
+```
+
+**下一步**　等待负责人提供[手工验收报告](native/tests/README.md#c4-中文输入法与资源管理器实机补测)，或安排并授权可交互的 Windows 桌面，完成真实中文输入法、资源管理器和发送前四组对照。手工实机报告可替代交互式 CI。收到证据后在本块续验，勿重复领取。C4 仍为「进行中」，C7 保持「阻塞」。未触发独立 QA 或 Release 工作流。
 
 ## C3 局域网防重放
 
@@ -49,12 +69,15 @@ gh release list --limit 1
 ```sh
 (
   cd artifacts/c3 || exit 1
-  echo 'd8cad6eaae2462a27f0d3cde38bb2f92f8572a8fe1d7f978eb01d5db5e53740b  SHA256SUMS' | sha256sum --check --strict - &&
-    sha256sum --check --strict SHA256SUMS
+  sha256sum --check --strict - <<'SUMS' || exit 1
+d8cad6eaae2462a27f0d3cde38bb2f92f8572a8fe1d7f978eb01d5db5e53740b  SHA256SUMS
+1897704b259ec22f4749d91f80a419b0c678ed6dadb75359af221650e785f8de  closure/SHA256SUMS
+SUMS
+  sha256sum --check --strict SHA256SUMS && (cd closure && sha256sum --check --strict SHA256SUMS)
 )
 ```
 
-**收尾**　[`94fdd22`](https://github.com/BevalZ/clipkeep/commit/94fdd22b5ba0f86f9a5d7b24ed7991a83b904729) 仅更新本文件与 SPEC。[CI 52443531641](https://github.com/BevalZ/clipkeep/actions/runs/52443531641) 四项均通过。另存 6 份收尾记录，用 `(cd artifacts/c3/closure && sha256sum --check --strict SHA256SUMS)` 复核。已接续 [C4](#c4-windows-实机路径补测)。C8 的桌面实现已在 C3 提前完成，待 C4、C7 后以届时的候选版复核，复用以上互通用例，不重复开发。
+**收尾**　[`94fdd22`](https://github.com/BevalZ/clipkeep/commit/94fdd22b5ba0f86f9a5d7b24ed7991a83b904729) 仅更新本文件与 SPEC。[CI 52443531641](https://github.com/BevalZ/clipkeep/actions/runs/52443531641) 四项均通过。另存 6 份收尾记录于 `artifacts/c3/closure/`，已用上方命令一并核对。已接续 [C4](#c4-windows-实机路径补测)。C8 的桌面实现已在 C3 提前完成，待 C4、C7 后以届时的候选版复核，复用以上互通用例，不重复开发。
 
 ## N3 性能机制优化
 
