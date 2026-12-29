@@ -74,9 +74,12 @@ def publish(windows_only=False):
 def verify(windows_only=False):
     value = version(windows_only=windows_only)
     checksums = manifest(ASSETS, asset_names(value, windows_only))
+    repo = os.environ["GITHUB_REPOSITORY"]
+    # Shared runners may exhaust GitHub's anonymous API quota. Only metadata needs gh.
+    info = json.loads(gh("api", f"repos/{repo}/releases/tags/v{value}")) if os.getenv("GH_TOKEN") else None
     with tempfile.TemporaryDirectory(prefix="clipferry-verify-") as tmp:
-        verify_public(os.environ["GITHUB_REPOSITORY"], value, windows_only,
-                      hashlib.sha256(checksums).hexdigest(), Path(tmp) / "public")
+        verify_public(repo, value, windows_only, hashlib.sha256(checksums).hexdigest(),
+                      Path(tmp) / "public", info=info)
 
 
 if __name__ == "__main__":

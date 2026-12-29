@@ -1,6 +1,7 @@
 """Check release files against the build and the anonymous GitHub download links."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -42,10 +43,10 @@ def fetch(url, path, limit):
         "--speed-time", "30", "--speed-limit", "1",
         "--retry-all-errors", "--retry-delay", "5", "--max-filesize", str(limit),
         "--output", str(path), url,
-    ], check=True)
+    ], check=True, env={k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")})
 
 
-def verify_public(repo, version, windows_only, expected_digest, folder: Path):
+def verify_public(repo, version, windows_only, expected_digest, folder: Path, *, info=None):
     """Verify a fresh download. The expected manifest digest must come from outside this download."""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("Expected owner/repository")
@@ -54,10 +55,11 @@ def verify_public(repo, version, windows_only, expected_digest, folder: Path):
     names = asset_names(version, windows_only)
     tag = f"v{version}"
     folder.mkdir()
-    metadata = folder / "release.json"
-    fetch(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", metadata, 2**20)
-    info = json.loads(metadata.read_bytes())
-    metadata.unlink()
+    if info is None:
+        metadata = folder / "release.json"
+        fetch(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", metadata, 2**20)
+        info = json.loads(metadata.read_bytes())
+        metadata.unlink()
     if info["tag_name"] != tag or info["draft"] or info["prerelease"]:
         raise ValueError(f"{tag}: expected a public stable release")
     assets = {item["name"]: item for item in info["assets"]}

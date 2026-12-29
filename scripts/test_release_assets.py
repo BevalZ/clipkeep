@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import hashlib
 from io import StringIO
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -77,6 +78,16 @@ class ReleaseAssetsTest(unittest.TestCase):
         with patch.object(release, "fetch", fail_on_manifest), self.assertRaises(TimeoutError):
             release.verify_public(self.repo, self.version, True, self.expected, self.root / "public")
         self.assertEqual(calls, ["release.json", "SHA256SUMS"])
+
+    def test_public_download_has_no_api_credentials(self):
+        with (patch.dict(os.environ, {"GH_TOKEN": "test", "GITHUB_TOKEN": "test"}),
+              patch.object(release.subprocess, "run") as run):
+            release.fetch(self.url + "SHA256SUMS", self.root / "SHA256SUMS", 1024)
+            command, = run.call_args.args
+            self.assertEqual(command[:2], ["curl", "-q"])
+            self.assertEqual(command[-1], self.url + "SHA256SUMS")
+            self.assertNotIn("GH_TOKEN", run.call_args.kwargs["env"])
+            self.assertNotIn("GITHUB_TOKEN", run.call_args.kwargs["env"])
 
     def test_incomplete_or_unexpected_build(self):
         self.build(False)
