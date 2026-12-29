@@ -115,13 +115,19 @@ class Panel:
         button = wait(name, enabled)
         assert self.proc.poll() is None
         print("CLICK", name)
-        # Buttons with aria-expanded can expose ExpandCollapse instead of Invoke.
-        action = button.GetCurrentPattern(uia.UIA_InvokePatternId)
-        if action:
-            action.QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
+        if name in ("暂停记录", "暂停至手动恢复", "设置"):
+            # WebView2 can expose ExpandCollapse instead of Invoke for the pause menu.
+            rect = button.CurrentBoundingRectangle
+            assert not button.CurrentIsOffscreen
+            user = ctypes.windll.user32
+            assert user.SetCursorPos((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+            time.sleep(.2)
+            assert win32process.GetWindowThreadProcessId(win32gui.GetForegroundWindow())[1] == self.proc.pid
+            user.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+            user.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
         else:
-            legacy = button.GetCurrentPattern(uia.UIA_LegacyIAccessiblePatternId)
-            legacy.QueryInterface(uia.IUIAutomationLegacyIAccessiblePattern).DoDefaultAction()
+            button.GetCurrentPattern(uia.UIA_InvokePatternId).QueryInterface(
+                uia.IUIAutomationInvokePattern).Invoke()
 
     def text(self):
         items = self.root.FindAll(uia.TreeScope_Descendants, client.CreateTrueCondition())
@@ -149,6 +155,8 @@ def launch(binary, folder):
     proc = subprocess.Popen([str(exe)], cwd=folder, env=env)
     try:
         panel = Panel(proc)
+        wait("settings ready", lambda: panel.button("设置"))
+        time.sleep(.7)
         panel.click("暂停记录")
         panel.click("暂停至手动恢复")
         wait("capture paused", lambda: panel.button("调整暂停时间"))
