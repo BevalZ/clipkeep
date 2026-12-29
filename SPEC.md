@@ -17,13 +17,13 @@
 
 ## 3. 当前状态（证据，统一格式：commit/命令/环境/报告，clip-16）
 
-- **v0.19.0 已发布**　2026-12-29 负责人单独授权先发布 Windows x64。[正式版](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.0) 对应 `22a1967`，[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52457290032) 与 [Release](https://github.com/BevalZ/clipkeep/actions/runs/52457348903) 均通过。已在 Linux x64 上核对公开下载、SHA256SUMS、构建产物与旧版更新检查。Android 保持 v0.15.0。C4 仍待 Windows 实机验收，C7 保持阻塞。[发布核验与证据](HANDOFF.md#v0190-发布核验)
+- **v0.19.1 已发布**　2026-12-29，Windows x64 [正式版](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.1) 对应 `3993567`，[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52471739846) 与 [Release](https://github.com/BevalZ/clipkeep/actions/runs/52472545047) 均通过。已在 Linux x64 上核对公开下载、SHA256SUMS、构建产物与旧版更新检查。Android 保持 v0.15.0。[本版核验](HANDOFF.md#v0191-发布核验) · [v0.19.0 核验](HANDOFF.md#v0190-发布核验)
 - **C0 复核**　2026-12-28 在 Linux x64 核实 [v0.18.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.1) 已于 11:58:54 UTC 发布，远端标签对应主分支提交 `4d7ed8e`。后续 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 对应 `8f601db`，是本阶段的实际 Windows 开发基线。两个版本的正式发布、下载、校验和 Actions 构建产物均已复核。[命令与证据](HANDOFF.md#c0-发布复核)
 - N3 前性能基线（10 万条合成历史，Linux tmpfs，release 构建，数据库路径）：普通全文子串搜索中位数约 218 ms（仍扫描正文）；/ocr 在 1 万张已保存文字时约 26.9 ms；定位与空筛选毫秒级。不含 IPC/WebView2/实体磁盘。
 - **N3 C2**　`ad1b3ee`，Linux x64 tmpfs，10 万条历史、1 万张保存文字的图片，`/ocr 票据` 偏移 9,997 热 p50 / p95 为 9.149 / 9.432 ms。[基准及 clip-5 提案](PERFORMANCE.md#n3-c2--图片文字分页) · [实际验证](HANDOFF.md#实际验证--c2)
 - **N3 C1**　`abd3f99`、`c5c612d`，Linux x64 tmpfs，10 万条历史、18 个查询场景。两种 FTS5 方案均有漏项及常见词退化。负责人于 2026-12-29 确认维持扫描，不引入全文索引。[基准与语义差异](PERFORMANCE.md#n3-c1--全文搜索评估) · [门槛提案](PERFORMANCE.md#g-c1-门槛提案) · [实际验证](HANDOFF.md#实际验证--c1)
 - Windows 桌面已有手工验收及独立 QA 分支自动化实测（[v0.18.2 五项复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)）。主分支常规 CI 未运行这些可交互桌面用例，见 [可靠性](RELIABILITY.md)。
-- 可靠性已修复：数据库损坏恢复归档、图片文件生命周期、Android 图片 URI 复用、输入法组合键、容量不足回滚、设置并发合并。已知未通过：PreviewLifecycleTest 超时（clip-10，记为环境限制并跟踪，不阻断本阶段，决策）。
+- **C5**　`3993567` 在 Linux x64 通过[五类故障注入回归](HANDOFF.md#c5-故障注入回归)，含 13 项定向测试。保留本机 Android 软件模拟器的超时记录，另已核实 v0.15.0 的 Android 15 模拟器 CI 通过该用例。[clip-10 环境限制与复核](RELIABILITY.md#android-预览生命周期)
 - **C3**　2026-12-29，桌面候选版 `5783d6b` 已按 G-C2 实现有界接收缓存，保留 LAN 0.4。[实现 CI 52441098967](https://github.com/BevalZ/clipkeep/actions/runs/52441098967) 与 `94fdd22` [收尾 CI 52443531641](https://github.com/BevalZ/clipkeep/actions/runs/52443531641) 均四项通过，本地 `artifacts/c3/` 的 22 份实现证据与 `closure/` 下 6 份收尾记录均通过 SHA256SUMS 校验。[设计与回退](LAN_PROTOCOL.md#c3-桌面接收端防重放) · [Android v0.15.0 双向验证与归档](HANDOFF.md#c3-局域网防重放)
 - **C4**　[Windows 实测 52465512154](https://github.com/BevalZ/clipkeep/actions/runs/52465512154)通过微软拼音、资源管理器 F2 和 Ctrl+V 发送前四组对照。[结果和环境](HANDOFF.md#c4-windows-实机路径补测)
 
@@ -50,7 +50,7 @@
 | C4 | Windows 实机路径补测 | [Windows 实测 52465512154](https://github.com/BevalZ/clipkeep/actions/runs/52465512154)及[记录](HANDOFF.md#c4-windows-实机路径补测)。保留[粘贴保证范围](RELIABILITY.md#windows-桌面验收) | 不发版 | 已完成 |
 | C7 | 搜索方案复核 | 按 G-C1 保持扫描，完成[查询语义、schema 6 与索引复核](RELIABILITY.md#搜索与互通复核) | 不发版 | 已完成 |
 | C8 | 防重放实现 | 在 C3 实现，候选版 `858bc22` 已[复核有界缓存及 Android v0.15.0 双向互通](HANDOFF.md#c7-搜索与-c8-互通复核) | Windows | 已完成 |
-| C5 | 故障注入回归扩展 | 前置为 C7+C8。数据库损坏、恢复中断、容量不足、并发删除/保存、设置并发的自动化故障注入契约与用例；PreviewLifecycleTest 环境限制记录在案 | 不发版 | 进行中 |
+| C5 | 故障注入回归扩展 | 前置为 C7+C8。数据库损坏、恢复中断、容量不足、并发删除与保存、设置并发的[自动化契约与用例](HANDOFF.md#c5-故障注入回归)均已通过。[PreviewLifecycleTest 环境限制](RELIABILITY.md#android-预览生命周期)已记录 | 不发版 | 已完成 |
 | C6 | 发布流水线硬化演练 | 前置为 C5。升级、回滚、备份跨版本往返（含 meta.ocrText 丢失语义明示，clip-11 决策：丢失可接受但须提示）；公开资产下载校验为硬门 | Windows | 阻塞 |
 
 按当前阶段顺序，N1 完成后领取 N2，N2 验收后领取 N3。C1、C2 随 N3，先测 C2 再到 G-C1。其后按表依次处理可靠性块。阻塞项的前置条件见目标及验收列，同块独占领取。

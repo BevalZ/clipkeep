@@ -16,13 +16,27 @@
 ## 桌面交互
 
 - 输入法组合输入期间不处理应用快捷键，兼容 `isComposing` 和 WebView 的 `keyCode=229`。
-- 设置命令只发送修改字段；后端在锁内合并当前值。前端按顺序提交、忽略过期响应，设置页重新打开时等待排队写入完成。
+- 设置命令只发送修改字段。后端在写锁内合并最新值、更新热键、保存配置并同步图片采集开关。保存失败时尝试恢复原热键，保留内存中的设置和采集开关。容量清理在取得数据库锁后复核当前上限。前端按顺序提交、忽略过期响应，设置页重新打开时等待排队写入完成。
+
+## C5 故障注入
+
+使用临时目录、合成图片和独立 SQLite 数据库。运行方法和五类故障的预期结果见 [C5 验收记录](HANDOFF.md#c5-故障注入回归)。
+
+- [损坏与恢复中断](native/core-tests/tests/reliability_contract.rs)覆盖无效库头、分组表根页损坏和归档目录冲突。恢复测试直接构造中断后的文件状态，不模拟物理断电。[已有回归](native/src/recovery.rs)另检查多次重启及较新 schema 不被误判为损坏。
+- [容量不足](native/src/db.rs)分别测试应用配额和 SQLite 页数上限。后者用 `PRAGMA max_page_count` 触发真实的 `SQLITE_FULL`，无需填满主机磁盘。断言保留原错误码、事务结束、历史和统计不变，解除限制后重试成功。
+- [并发删除与保存、设置并发](native/src/consistency_tests.rs)用通道控制同图存储与旧文件清理顺序，用屏障同时启动两个设置写入者。设置替换失败时检查热键回滚请求和图片采集回调。实际热键能否重新注册仍取决于系统。
 
 ## 回归检查
 
-本次 Linux 环境验证：桌面 Rust 测试 54 项、便携核心测试 35 项（两者有重叠）通过，两个目标的 Clippy 及前端构建通过；浏览器可靠性和虚拟列表检查通过。Android 主程序与测试 APK 构建、10 项单元测试及 Lint 通过。
+早期 Linux 回归中，桌面 Rust 测试 54 项、便携核心测试 35 项（两者有重叠）通过，两个目标的 Clippy 及前端构建通过；浏览器可靠性和虚拟列表检查通过。Android 主程序与测试 APK 构建、10 项单元测试及 Lint 通过。
 
-后续性能优化中已完成 Android 15 独立模拟器的 20 项存储回归，包含新增 URI 复用检查：软件模拟启动超时的问题通过延长系统启动超时、关闭模拟器蓝牙并预编译测试代码绕过。最新验证结果见 [性能优化与基准](PERFORMANCE.md)。Android 的 `PreviewLifecycleTest` 曾出现超时，单独跟踪运行环境与复测结果。
+后续性能优化中已完成 Android 15 独立模拟器的 20 项存储回归，包含新增 URI 复用检查。软件模拟启动超时的问题通过延长系统启动超时、关闭模拟器蓝牙并预编译测试代码绕过。详细结果见 [性能优化与基准](PERFORMANCE.md)。
+
+## Android 预览生命周期
+
+**clip-10 环境限制**　[原始记录](PERFORMANCE.md#功能验证)中，无 KVM 的 Android 15 软件模拟器按 Home 返回桌面后，[`queuedPreviewDoesNotReappearAfterBackgroundAndReturn`](android/app/src/androidTest/java/com/clipkeep/android/PreviewLifecycleTest.java#L263) 等待 Activity 停止的三秒断言超时。换回优化前的 `ClipStore` 后仍在同一行超时。保留失败记录和原断言。
+
+**独立复核**　[Android v0.15.0 CI 日志](https://github.com/BevalZ/clipkeep/actions/runs/52200810038/job/161421920994)显示，隔离的 Android 15 模拟器在 2026-12-28 01:17:38 UTC 启动该用例，01:17:47 返回 `OK (1 test)`。该类四个方法均通过。`git diff --exit-code v0.15.0 v0.19.1 -- android` 确认源码未变。v0.19.1 的常规 CI 依据[变更范围](.github/workflows/ci.yml#L125)跳过设备测试。本次未运行 Android 真机测试。
 
 ## 名称与升级兼容性
 

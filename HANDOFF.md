@@ -1,6 +1,51 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-29（UTC）。Windows x64 [v0.19.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.0) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-29（UTC）。Windows x64 [v0.19.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.1) 已发布并完成下载校验，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+
+## v0.19.1 发布核验
+
+2026-12-29 07:28:44 UTC，[Release 52472545047](https://github.com/BevalZ/clipkeep/actions/runs/52472545047) 从主分支 [`3993567`](https://github.com/BevalZ/clipkeep/commit/3993567fc8325782f39a318ab3d08997bef97ce1) 发布 Windows x64 正式版。版本检查、桌面构建和发布成功，跳过 Android。公开最新稳定版、标签和发布说明与该提交一致，原有 22 个标签均未变动。
+
+- **下载**　通过公开链接、匿名 GitHub Releases API 和 GitHub CLI 分别下载[安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.19.1/clipkeep-0.19.1-windows-x64-setup.exe)、[便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.19.1/clipkeep-0.19.1-windows-x64-portable.exe)和 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.19.1/SHA256SUMS)。三组下载均通过严格校验。三个文件的大小和 SHA256 与发布元数据一致，两个 EXE 逐字节匹配 [Actions 构建产物](https://github.com/BevalZ/clipkeep/actions/runs/52472545047/artifacts/18123759024)。
+- **程序和界面**　解包后的 `clipkeep.exe` 与便携版均为 x64，属性为「拾贴 ClipFerry」0.19.1，两者只差 Tauri 的打包类型标记。发布包未做 Authenticode 签名。按 Windows 换行符重建标签源码，10 个 JS 和 CSS 文件与 EXE 内嵌资源逐字节一致。用包内资源和模拟 IPC 跑过六组浏览器回归，覆盖不同卡片高度下的翻页、定位和键盘选择。
+- **更新检查**　用 v0.19.0 的解析和版本比较函数读取公开发布元数据，确认能识别 v0.19.1 安装地址、大小和摘要，同版不会重复提示。此次未在 Windows 上执行覆盖安装。
+- **证据**　见文末[复核命令](#续接)。本机 `artifacts/v0.19.1/` 保存下载文件，`artifacts/v0.19.1-qa/` 保存构建压缩包和核验记录。分别进入两处执行 `sha256sum --check --strict SHA256SUMS`。详见本机 `artifacts/v0.19.1-verification.md`。
+
+## C5 故障注入回归
+
+**已完成。** 基线 `8a47aa6`，实现 `3993567` 已包含在 v0.19.1。此次收尾仅复核已有发布并记录验收。保留 schema 6、备份格式及 LAN 0.4。[设置提交](native/src/lib.rs)在写锁内合并补丁、持久化并更新图片采集开关。容量清理先取数据库锁，再读取当前上限，避免按已撤销的限制误删历史。
+
+| 故障 | 注入方式与通过条件 | 自动化用例 |
+|---|---|---|
+| 数据库损坏 | 写入无效库头后打开，原库和图片进入同一归档，新库清理后归档图片仍可读，新库通过 `quick_check`。另破坏分组表根页，打开时报 `DatabaseCorrupt`。 | [reliability_contract.rs](native/core-tests/tests/reliability_contract.rs) |
+| 恢复中断 | 模拟库已移走且图片目录冲突。保留进度和原图，不建空库。解除冲突后在同一归档中继续，成功才移除进度。 | [reliability_contract.rs](native/core-tests/tests/reliability_contract.rs)、[recovery.rs](native/src/recovery.rs) |
+| 容量不足 | 用 `max_page_count` 令 SQLite 返回 `DiskFull`，旧记录和容量统计保持一致，放宽限制后可重试并重开。另验证应用配额拒写时回滚清理。 | [db.rs](native/src/db.rs) |
+| 并发删除与保存 | 分别在同图重新入库前和提交后执行旧删除任务，确认图片可读且缩略图存在。最后一条引用删除后两者均回收。 | [consistency_tests.rs](native/src/consistency_tests.rs) |
+| 设置并发 | 两个补丁与窗口位置一起保存，重读与内存一致。制造配置替换失败，检查热键回滚调用、采集开关不变及重试。取消容量上限后延迟清理不得误删。 | [consistency_tests.rs](native/src/consistency_tests.rs) |
+
+**验收结果**　Manjaro Linux x86_64、Rust 1.100.1、JDK 21、Android SDK 35。下列三组定向测试分别通过 3、6、4 项。另用四个测试线程重复运行桌面一致性组 100 轮，全部通过。设置用例使用模拟回调，未注册系统热键。[Android 预览超时记录与模拟器复核](RELIABILITY.md#android-预览生命周期)单独登记。
+
+```sh
+cargo test --locked --manifest-path native/core-tests/Cargo.toml --test reliability_contract
+cargo test --locked --manifest-path native/core-tests/Cargo.toml --lib -- recovery::tests:: sqlite_full_preserves rejected_incoming_item
+cargo test --locked --manifest-path native/Cargo.toml --lib consistency_tests::
+```
+
+**全量回归**　核心单元 95 项、集成 19 项、桌面 147 项通过，核心与桌面部分重叠。两套格式、严格 Clippy、Windows GNU 目标 Clippy、品牌及版本检查通过。[主分支 CI 52471739846](https://github.com/BevalZ/clipkeep/actions/runs/52471739846) 四项作业成功。Windows CI 和 Release 各通过 158 项 Rust 测试，两次构建都跳过了 Android v0.15.0 双向 TCP 互通用例，该用例已在 Linux 显式运行并通过。
+
+从仓库根目录执行，需安装 Windows GNU 目标以及[旧 Android 互通用例所需的 JDK 和 SDK](RELIABILITY.md#c3-局域网接收与旧版互通)。
+
+```sh
+export ANDROID_JAR="${ANDROID_JAR:-$ANDROID_HOME/platforms/android-35/android.jar}"
+for manifest in native/core-tests/Cargo.toml native/Cargo.toml; do
+  cargo fmt --manifest-path "$manifest" --all -- --check
+  cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+  cargo test --locked --manifest-path "$manifest" -- --include-ignored
+done
+cargo clippy --locked --manifest-path native/Cargo.toml --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+python3 scripts/check_brand.py
+python3 scripts/release.py version --windows-only
+```
 
 ## v0.19.0 发布核验
 
@@ -342,25 +387,27 @@ verify_dir=$(mktemp -d) && (
 
 ## 续接
 
-v0.19.0 已发布。C4、C7 和 C8 均已验收，接着按 [SPEC 分块表](SPEC.md) 完成 C5、C6。恢复工作时先核对主分支、标签和进行中的工作流，避免漏掉比本文更新的提交。不要重复发布或移动已有标签。独立 QA 分支仅用于隔离的 Windows 桌面验收，工作流和脚本保留在该分支上。
+v0.19.1 已发布，C5 已验收。按 [SPEC 分块表](SPEC.md) 停在 C5 收尾，C6 等待负责人另行授权。恢复工作时先核对主分支、标签和进行中的工作流。不要重复发布或移动已有标签。独立 QA 分支仅用于隔离的 Windows 桌面验收，工作流和脚本保留在该分支上。
 
 ```sh
+version=0.19.1
+run=52472545047
 git status --short --branch
-git ls-remote origin refs/heads/main refs/tags/v0.19.0
+git ls-remote origin refs/heads/main "refs/tags/v$version"
 gh run list --branch main --limit 5
-gh run view 52457348903 --json headSha,conclusion,jobs,url
-gh run list --branch main --commit "$(git rev-parse 'v0.19.0^{commit}')"
-gh release view v0.19.0 --json url,tagName,isDraft,isPrerelease,assets
+gh run view "$run" --json headSha,conclusion,jobs,url
+gh run list --branch main --commit "$(git rev-parse "v$version^{commit}")"
+gh release view "v$version" --json url,tagName,isDraft,isPrerelease,assets
 verify_dir=$(mktemp -d) && (
   set -e
-  gh release download v0.19.0 --dir "$verify_dir"
+  gh release download "v$version" --dir "$verify_dir"
   (cd "$verify_dir" && sha256sum --strict -c SHA256SUMS)
-  gh run download 52457348903 --name release-windows-x64 --dir "$verify_dir/build"
+  gh run download "$run" --name release-windows-x64 --dir "$verify_dir/build"
   for kind in setup portable; do
-    file="clipkeep-0.19.0-windows-x64-$kind.exe"
+    file="clipkeep-$version-windows-x64-$kind.exe"
     cmp "$verify_dir/$file" "$verify_dir/build/$file"
   done
 )
 ```
 
-下载中断可在新的临时目录重试。Actions 构建产物有保留期限，过期后仍可用公开下载和 `SHA256SUMS` 复核。下次发布应先更新版本和发布说明。仅发布 Windows 时，用 `python3 scripts/release.py version --windows-only` 核对版本及锁文件。本次授权仅适用于 v0.19.0。
+复核 v0.19.0 时改用 `version=0.19.0` 和 `run=52457348903`。下载中断可在新的临时目录重试。Actions 构建产物有保留期限，过期后仍可用公开下载和 `SHA256SUMS` 复核。下次发布应先更新版本和发布说明。仅发布 Windows 时，用 `python3 scripts/release.py version --windows-only` 核对版本及锁文件。
