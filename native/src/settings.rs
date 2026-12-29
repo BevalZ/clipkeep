@@ -172,26 +172,23 @@ impl Settings {
     /// Applies each field of `raw` that parses on its own, so one bad value only resets itself
     /// instead of the whole file. Returns whether every field was accepted.
     fn merge_tolerant(raw: &Value) -> (Self, bool) {
-        let mut merged = serde_json::to_value(Self::default()).unwrap_or(Value::Null);
-        let mut clean = true;
-        if let (Some(target), Some(source)) = (merged.as_object_mut(), raw.as_object()) {
-            for (key, value) in source {
-                if !target.contains_key(key) {
-                    continue; // unknown or removed setting
-                }
-                let previous = target.insert(key.clone(), value.clone());
-                if serde_json::from_value::<Self>(Value::Object(target.clone())).is_err() {
-                    clean = false;
-                    match previous {
-                        Some(p) => target.insert(key.clone(), p),
-                        None => target.remove(key),
-                    };
-                }
-            }
-        } else {
-            clean = false;
+        let Some(fields) = raw.as_object() else {
+            return (Self::default(), false);
+        };
+        // Serde supplies missing defaults and ignores removed keys. Only a
+        // damaged file needs to be checked one field at a time.
+        if let Ok(settings) = Self::deserialize(raw) {
+            return (settings, true);
         }
-        (serde_json::from_value(merged).unwrap_or_default(), clean)
+        let mut repaired = fields.clone();
+        repaired.retain(|key, value| {
+            let field = Value::Object([(key.clone(), value.clone())].into_iter().collect());
+            Self::deserialize(&field).is_ok()
+        });
+        (
+            Self::deserialize(&Value::Object(repaired)).unwrap_or_default(),
+            false,
+        )
     }
 }
 
@@ -350,6 +347,30 @@ mod tests {
     fn valid_file_is_clean() {
         let raw = serde_json::to_value(Settings::default()).unwrap();
         assert!(Settings::merge_tolerant(&raw).1);
+    }
+
+    #[test]
+    fn repair_preserves_valid_fields_and_only_accepts_an_object() {
+        let mut raw = serde_json::json!({
+            "material": "mist", "windowY": -200, "ignoredApps": ["Editor.exe"],
+            "unknown": {"fromFutureVersion": true}
+        });
+        let (expected, clean) = Settings::merge_tolerant(&raw);
+        assert!(clean);
+        assert_eq!(expected.material, Material::Mist);
+        assert_eq!(expected.window_y, Some(-200));
+        assert!(expected.ignores_app("editor.exe"));
+        raw["theme"] = Value::Null;
+        raw["maxStorageMb"] = Value::from(-1);
+        raw["retentionDays"] = Value::from("bad");
+        let (repaired, clean) = Settings::merge_tolerant(&raw);
+        assert!(!clean);
+        assert!(repaired == expected);
+        for invalid in [Value::Null, serde_json::json!([]), Value::from("mist")] {
+            let (repaired, clean) = Settings::merge_tolerant(&invalid);
+            assert!(!clean);
+            assert!(repaired == Settings::default());
+        }
     }
 
     #[test]
