@@ -1,4 +1,4 @@
-"""Check the existing public NSIS installers on a separate disposable runner."""
+"""Check the public and candidate NSIS installers on a separate disposable runner."""
 import os
 import sys
 
@@ -121,7 +121,7 @@ def run(root):
     dest = root / "app"
     exe = dest / "clipkeep.exe"
     history = []
-    for i, version in enumerate(["0.19.0", "0.19.1", "0.19.0", "0.19.1"]):
+    for i, version in enumerate(["0.19.1", "0.19.2", "0.19.1", "0.19.2"]):
         log.unlink(missing_ok=True)
         setup = root / ("v" + version) / f"clipkeep-{version}-windows-x64-setup.exe"
         args = ["/P", "/R"] if i else ["/S", f"/D={dest}"]
@@ -138,7 +138,7 @@ def run(root):
         capture(version, i, exe, history)
         if not i:
             initial.wait(timeout=10)
-    print("PASS public installer upgrade, downgrade and re-upgrade with automatic restarts")
+    print("PASS candidate installer upgrade, downgrade and re-upgrade with automatic restarts")
 
 
 with tempfile.TemporaryDirectory(prefix="c6-nsis-", dir=os.environ["RUNNER_TEMP"]) as tmp:

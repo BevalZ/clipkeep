@@ -1,4 +1,4 @@
-"""Version checks, artifact collection, and publication for the remote release workflow."""
+"""Version checks, artifact collection, publication and public download verification."""
 import argparse
 import hashlib
 import json
@@ -53,22 +53,24 @@ def publish(windows_only=False):
     value = version(windows_only=windows_only)
     tag = f"v{value}"
     checksums = manifest(ASSETS, asset_names(value, windows_only))
-    (ASSETS / "SHA256SUMS").write_bytes(checksums)
     # Refuse to replace an already published version or move an existing tag.
-    releases = json.loads(gh("api", "repos/{owner}/{repo}/releases", "--paginate"))
-    assert not any(r["tag_name"] == tag for r in releases), f"Release {tag} already exists"
+    releases = gh("api", "repos/{owner}/{repo}/releases", "--paginate", "--jq", ".[].tag_name")
+    if tag in releases.splitlines():
+        raise ValueError(f"Release {tag} already exists")
     refs = json.loads(gh("api", f"repos/{{owner}}/{{repo}}/git/matching-refs/tags/{tag}"))
     sha = os.environ["GITHUB_SHA"]
-    for ref in refs:
-        if ref["ref"] == f"refs/tags/{tag}":
-            assert ref["object"]["sha"] == sha, "Existing tag points to a different commit"
-    if not any(ref["ref"] == f"refs/tags/{tag}" for ref in refs):
+    existing = next((ref for ref in refs if ref["ref"] == f"refs/tags/{tag}"), None)
+    if existing and existing["object"]["sha"] != sha:
+        raise ValueError("Existing tag points to a different commit")
+    # Generate the manifest here, never accept or overwrite one supplied by a build.
+    with (ASSETS / "SHA256SUMS").open("xb") as stream:
+        stream.write(checksums)
+    if not existing:
         gh("api", "repos/{owner}/{repo}/git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}")
     gh("release", "create", tag, "--verify-tag", "--draft", "--title", f"拾贴 ClipFerry {tag}",
        "--notes-file", str(ROOT / "RELEASE_NOTES.md"), *[str(p) for p in sorted(ASSETS.iterdir())])
     # Upload succeeds before making the release public.
-    gh("release", "edit", tag, "--draft=false", "--latest")
-    print(gh("release", "view", tag, "--json", "url", "--jq", ".url"))
+    print(gh("release", "edit", tag, "--draft=false", "--latest"))
 
 
 def verify(windows_only=False):

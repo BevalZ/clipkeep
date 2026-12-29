@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import release as cli
 import release_assets as release
 
 
@@ -65,6 +66,44 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.assertEqual(len(self.names), 5)
         self.assertIn("android-signature.txt", self.names)
         self.verify()
+
+    def publish(self):
+        with (patch.object(cli, "ASSETS", self.output),
+              patch.object(cli, "version", return_value=self.version),
+              patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}), redirect_stdout(StringIO())):
+            cli.publish(windows_only=True)
+
+    def test_publish_stops_before_writes_for_existing_release_or_wrong_tag(self):
+        ref = {"ref": "refs/tags/" + self.tag, "object": {"sha": "b" * 40}}
+        for results, error in [
+            (["v1.2.30\nv1.2.3\nv1.2.2"], "already exists"),
+            (["", json.dumps([ref])], "different commit"),
+        ]:
+            with self.subTest(error=error), patch("release.gh", side_effect=results) as gh:
+                with self.assertRaisesRegex(ValueError, error):
+                    self.publish()
+                self.assertEqual(gh.call_count, len(results))
+                self.assertFalse((self.output / "SHA256SUMS").exists())
+
+    def test_publish_refuses_a_manifest_from_the_build(self):
+        path = self.output / "SHA256SUMS"
+        path.write_bytes(b"stale")
+        with patch("release.gh", side_effect=["", "[]"]):
+            with self.assertRaises(FileExistsError):
+                self.publish()
+            self.assertEqual(path.read_bytes(), b"stale")
+
+    def test_publish_prepares_exact_assets_before_going_public(self):
+        # A tag with the same prefix must not prevent creation of our exact tag.
+        other = {"ref": "refs/tags/" + self.tag + "0", "object": {"sha": "b" * 40}}
+        with patch("release.gh", side_effect=["v1.2.30", json.dumps([other]), "", "", ""]) as gh:
+            self.publish()
+            calls = [call.args for call in gh.call_args_list]
+        self.assertIn("ref=refs/tags/" + self.tag, calls[2])
+        self.assertEqual(calls[3][:5], ("release", "create", self.tag, "--verify-tag", "--draft"))
+        self.assertEqual(calls[3][-3:], tuple(str(self.output / name) for name in sorted(self.files)))
+        self.assertEqual((self.output / "SHA256SUMS").read_bytes(), self.files["SHA256SUMS"])
+        self.assertEqual(calls[4], ("release", "edit", self.tag, "--draft=false", "--latest"))
 
     def test_download_failure_stops_verification(self):
         calls = []

@@ -28,7 +28,7 @@ from comtypes.client import CreateObject, GetModule
 from assets import download, sha
 from fixtures import check_db, fixture, read_export, snapshot
 
-OLD, NEW, LEGACY = "0.19.0", "0.19.1", "0.17.0"
+OLD, NEW, LEGACY = "0.19.1", "0.19.2", "0.17.0"
 SETTINGS = dict(hotkeyEnabled=False, captureImages=False, checkUpdateOnStart=False,
                 keepOnBlur=True, maxStorageMb=0, retentionDays=0)
 
@@ -213,6 +213,11 @@ def import_backup(panel, file, ocr, duplicates, *, single=False):
         assert "已有图片文字优先保留" in preview
     else:
         assert "带有可搜索的文字" not in preview
+    if "请保留原始备份。" in preview:
+        assert ("这份备份不含已保存的图片文字。" in preview) == bool(images and not ocr)
+        if images and not ocr:
+            assert "请选择含有这些文字的原始备份" in preview
+            print("PASS missing OCR warning and original backup guidance")
     print("PREVIEW", records, "images", images, "OCR", ocr, "duplicates", duplicates)
     panel.click("确认合并导入")
     wait("import complete", lambda: not panel.button("确认合并导入"))
@@ -244,6 +249,9 @@ def run(root):
         with launch(bins[version], folder) as panel:
             if version != LEGACY:
                 panel.expect("图片文字会写入明文 .ckbak")
+            if version == NEW:
+                panel.expect("请保留原始备份。")
+                panel.expect("用 v0.17.0 导入再导出会丢失已保存的图片文字")
             if source:
                 import_backup(panel, source, count, duplicates)
                 if repeat:

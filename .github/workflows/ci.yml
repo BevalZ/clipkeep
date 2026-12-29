@@ -5,15 +5,68 @@ on:
 permissions:
   contents: read
 jobs:
-  portable:
+  package:
+    timeout-minutes: 25
+    outputs:
+      manifest: ${{ steps.hash.outputs.manifest }}
     runs-on: windows-latest
-    timeout-minutes: 15
-    env:
-      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: x86_64-pc-windows-msvc
+      - run: npm --prefix ui ci
+      - name: Package desktop
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -Target x86_64-pc-windows-msvc
+      - name: Collect desktop installers
+        run: python3 scripts/release.py collect --target x86_64-pc-windows-msvc --platform windows-x64 --windows-only
+      - id: hash
+        shell: bash
+        run: |
+          python -B - <<'PY' >> "$GITHUB_OUTPUT"
+          import hashlib, sys
+          sys.path.insert(0, "scripts")
+          from release import ASSETS, asset_names, manifest, version
+          value = version(windows_only=True)
+          assert value == "0.19.2"
+          sums = manifest(ASSETS, asset_names(value, True))
+          print("manifest=" + hashlib.sha256(sums).hexdigest())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-windows-x64
+          retention-days: 7
+          path: release-assets/*
+          if-no-files-found: error
+
+  portable:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      EXPECTED_MANIFEST: ${{ needs.package.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidate-windows-x64
+          path: candidate-assets
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -26,14 +79,20 @@ jobs:
         run: python -Bu native/tests/c6/windows.py
 
   installer:
+    needs: package
     runs-on: windows-latest
     timeout-minutes: 12
     env:
       PYTHONUTF8: '1'
+      EXPECTED_MANIFEST: ${{ needs.package.outputs.manifest }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidate-windows-x64
+          path: candidate-assets
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -52,18 +111,26 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B scripts/test_release_assets.py -v
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: 3993567fc8325782f39a318ab3d08997bef97ce1
+          path: stable
+      - run: cp scripts/{release,release_assets}.py stable/scripts/
       - uses: actions/download-artifact@v8
         with:
           run-id: 52472545047
           github-token: ${{ github.token }}
           pattern: release-*
           merge-multiple: true
-          path: release-assets
+          path: stable/release-assets
       - name: Verify anonymous downloads against original v0.19.1 Actions build
+        working-directory: stable
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B scripts/release.py verify --windows-only
       - name: Reject a different local build even when the published files agree with one another
+        working-directory: stable
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -54,6 +54,7 @@ const storageUsage = ref<StorageUsage | null>(null);
 const storageError = ref("");
 const busy = ref(false);
 const importPreview = ref<ImportPreview | null>(null);
+const importPreviewEl = ref<HTMLElement | null>(null);
 const importBusy = ref(false);
 
 const clearOpen = ref(false);
@@ -297,16 +298,21 @@ function clearImportExpiryTimer() {
 
 async function previewBackupImport() {
   clearImportExpiryTimer();
+  // The backend discards the previous staged backup before opening the picker.
+  importPreview.value = null;
   importBusy.value = true;
   error.value = "";
   try {
-    importPreview.value = await api.previewImport();
-    if (importPreview.value) {
+    const preview = await api.previewImport();
+    if (preview && !disposed) {
+      importPreview.value = preview;
       importExpiryTimer = window.setTimeout(() => {
         importPreview.value = null;
         error.value = "导入预览已过期，请重新选择备份";
         void api.cancelImport().catch(() => {});
       }, 300_000);
+      await nextTick();
+      importPreviewEl.value?.scrollIntoView({ block: "nearest" });
     }
   } catch (e) {
     error.value = String(e);
@@ -658,18 +664,23 @@ onUnmounted(() => {
       <h3><ClipIcon name="database" />数据</h3>
       <div class="card">
         <div class="row">
-          <div class="label"><div class="name">导出备份</div><div class="desc">记录、收藏、分组、图片和已加入搜索的图片文字会写入明文 .ckbak 文件。</div></div>
+          <div class="label">
+            <div class="name">导出备份</div>
+            <div class="desc">记录、收藏、分组、图片和已加入搜索的图片文字会写入明文 .ckbak 文件。</div>
+            <div class="desc"><b>请保留原始备份。</b>用 v0.17.0 导入再导出会丢失已保存的图片文字。</div>
+          </div>
           <button class="btn" :disabled="busy" @click="run(api.exportData)"><ClipIcon name="download" class="tiny" />导出</button>
         </div>
         <div class="row">
           <div class="label"><div class="name">导入备份</div><div class="desc">先预览记录、图片和重复项，再确认合并导入。</div></div>
           <button class="btn" :disabled="busy || importBusy" @click="previewBackupImport"><ClipIcon name="upload" class="tiny" />选择备份</button>
         </div>
-        <div v-if="importPreview" class="row confirm" role="dialog" aria-label="备份导入预览">
+        <div v-if="importPreview" ref="importPreviewEl" class="row confirm" role="dialog" aria-label="备份导入预览">
           <div class="label">
             <div class="name">备份导入预览</div>
             <div class="desc">{{ importPreview.count }} 条记录，{{ importPreview.imageCount }} 张图片，{{ importPreview.groupCount }} 个分组。</div>
             <div v-if="importPreview.ocrCount" class="desc">其中 {{ importPreview.ocrCount }} 张图片带有可搜索的文字。合并后可在本机搜索，已有图片文字优先保留。</div>
+            <div v-else-if="importPreview.imageCount" class="desc"><b>这份备份不含已保存的图片文字。</b>如需找回，请选择含有这些文字的原始备份。</div>
             <div class="desc">其中 {{ importPreview.duplicateCount }} 条已存在。重复内容会合并，已有备注优先，模板、收藏和置顶状态会合并，使用次数取较大值。</div>
             <div class="desc">其他记录将添加到本机。若记录超过容量上限，普通历史仍按当前存储设置清理。</div>
           </div>
