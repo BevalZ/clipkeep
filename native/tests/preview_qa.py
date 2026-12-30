@@ -70,6 +70,18 @@ def find(kind=None, name=None, focused=False):
         cond = client.CreateAndCondition(cond, term)
     return desktop().FindFirst(4, cond)
 
+def menu_mode(label):
+    # GUITHREADINFO with six window handles and the caret rectangle.
+    class Gui(c.Structure):
+        _fields_ = [('cbSize', c.c_uint), ('flags', c.c_uint),
+                    ('handles', c.c_void_p * 6), ('caret', c.c_long * 4)]
+    assert foreground()
+    g=Gui()
+    g.cbSize=c.sizeof(Gui)
+    assert user32.GetGUIThreadInfo(0, c.byref(g))
+    print(label,'flags',hex(g.flags),'focus',g.handles[1])
+    return bool(g.flags & (4 | 8 | 16))
+
 def send(events):
     assert foreground()
     inputs = (Input*len(events))(*[Input(1,Keyboard(vk,scan,flags,0,0),0) for vk,scan,flags in events])
@@ -208,8 +220,17 @@ def run():
         before=show(0)
         press(113)
         wait('editor',lambda:find(50004,'编辑文本',True))
+        assert not menu_mode('before Alt in editor')
         press(18)
-        assert find(50004,'编辑文本',True)
+        in_menu=menu_mode('after Alt in editor')
+        if in_menu:
+            # Dismiss an unexpected native menu so we can test the mouse independently.
+            press(27)
+        assert not menu_mode('before typing in editor')
+        press(88)
+        wait('editing after Alt', lambda: (ed:=find(50004,'编辑文本',True)) and
+             'x' in value(ed).lower().replace('example',''))
+        print('Typing worked, native menu had to be dismissed:',in_menu)
         press(27)
         wait('text preview',lambda:find(50000,'拆分'))
         click('拆分')
@@ -227,7 +248,9 @@ def run():
         user32.mouse_event(4,0,0,0,0)
         check_paste(0,before,address)
         assert rows('PRAGMA quick_check')==[('ok',)]
-        print('PASS F2 draft, Alt isolation, mouse copy, click paste, history and database checks')
+        print('PASS F2 draft, mouse copy, click paste, history and database checks')
+        assert not in_menu, 'Alt took focus from editor'
+        print('PASS single Alt preserved editing focus')
 
 phone='138-0000-0000'
 address='上海市浦东新区示例路 2 号'
