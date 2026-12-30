@@ -17,8 +17,22 @@ def check_preview_parts(page, calls):
               f'秘钥：{demo} 网址：{link}。\n邮箱：demo@example.com\n'
               '同城，+86 138-0000-0000')
     page.evaluate('s=>{qa.text=s;qa.calls=[]}', source)
+
+    def alt_keeps_focus(control):
+        # A bare Alt reaching Windows activates the system menu, which
+        # Chromium in headless mode cannot display. Check both events.
+        page.evaluate("""() => {
+            qa.alt = [];
+            for (const type of ['keydown', 'keyup'])
+                window.addEventListener(type, e=>qa.alt.push([e.key, e.defaultPrevented]), {once:true});
+        }""")
+        press('Alt')
+        assert page.evaluate('qa.alt') == [['Alt', True], ['Alt', True]]
+        expect(control).to_be_focused()
+
     expect(search).to_be_focused()
-    for combo in ['Alt', 'Alt+Enter', 'Alt+Space', 'Control+Alt+d', 'Control+Shift+d', 'Control+Enter']:
+    alt_keeps_focus(search)
+    for combo in ['Alt+Enter', 'Alt+Space', 'Control+Alt+d', 'Control+Shift+d', 'Control+Enter']:
         press(combo)
     expect(panel).to_have_count(0)
     assert not calls('paste_clip') and not calls('delete_clip')
@@ -106,7 +120,7 @@ def check_preview_parts(page, calls):
     press('F2')
     expect(editor).to_have_value(source.replace('\r\n', '\n'))
     editor.fill('未保存草稿')
-    press('Alt')
+    alt_keeps_focus(editor)
     press('F4')
     expect(editor).to_have_value('未保存草稿')
     press('Escape')

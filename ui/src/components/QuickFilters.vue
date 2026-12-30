@@ -24,11 +24,6 @@ onMounted(() => focus(options.value.findIndex(option => !option.conflict)));
 function navigate(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return;
   const { key } = event;
-  if (key === "Enter" || key === " ") {
-    // Only plain, single key presses activate a button.
-    if (event.repeat || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) event.preventDefault();
-    return;
-  }
   const count = options.value.length;
   let index = focused.value;
   switch (key) {

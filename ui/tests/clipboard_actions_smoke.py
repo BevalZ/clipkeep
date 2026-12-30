@@ -100,6 +100,23 @@ with sync_playwright() as playwright:
     rows = page.locator('.item')
     expect(rows.first).to_be_visible()
     check_preview_parts(page, calls)
+
+    # A focused button can receive a native click independently of list shortcuts.
+    def check_delete_keys(confirm):
+        confirm.focus()
+        for key in ('Shift+Enter', 'Control+Enter', 'Alt+Enter', 'Shift+Space', 'Control+Space', 'Alt+Space'):
+            page.keyboard.press(key)
+            assert not calls('delete_clip') and not any(c['action'] == 'delete' for c in calls('batch_update')), key
+            expect(confirm).to_be_focused()
+
+    page.locator('.search input').focus()
+    page.keyboard.press('Delete')
+    modal = page.locator('.delete-modal')
+    check_delete_keys(modal.locator('.group-delete-confirm'))
+    modal.locator('.group-cancel').press('Enter')
+    expect(modal).to_have_count(0)
+    assert not calls('delete_clip') and not calls('paste_clip')
+
     batch = page.locator('.batch')
     rows.nth(0).click(modifiers=['Control'])
     rows.nth(2).click(modifiers=['Shift'])
@@ -286,7 +303,9 @@ with sync_playwright() as playwright:
     rows.nth(2).click()
     batch_action('批量删除')
     assert len(calls('batch_update')) == 1
-    page.locator('.batch-menu').get_by_text('确认删除').click()
+    confirm = page.locator('.batch-menu').get_by_text('确认删除')
+    check_delete_keys(confirm)
+    confirm.click()
     expect(page.locator('.undo')).to_contain_text('已删除 2 条记录')
     expect(rows).to_have_count(2)
     page.evaluate('qa.emit("window-hidden")')

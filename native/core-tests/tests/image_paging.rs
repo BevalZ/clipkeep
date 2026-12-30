@@ -127,9 +127,14 @@ fn keywords_match_across_note_source_and_ocr_but_never_the_file_key() {
 #[test]
 fn scopes_cleanup_and_custom_order_keep_their_filters() {
     let conn = fixture(1800);
+    // Include both kinds at, below and above the exact 1 MiB boundary.
+    conn.execute_batch("UPDATE clips SET size=1048575+id%3")
+        .unwrap();
     for (scope, query, condition, order) in [
         (Scope::Favorites, "/img", "favorite=1", RECENT),
         (Scope::Group(4), "/img", "group_id=4", RECENT),
+        (Scope::All, "/img /size>1MB", "size>1048576", RECENT),
+        (Scope::All, "/size>1MiB /img", "size>1048576", RECENT),
         (
             Scope::All,
             "/img /fav /pin",

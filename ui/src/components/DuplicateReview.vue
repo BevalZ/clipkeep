@@ -85,8 +85,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog ref="dialog" class="dedup" aria-labelledby="dedup-title" @cancel.prevent="close"
-    @keydown.stop="event => { if (event.repeat && event.key === 'Enter') event.preventDefault() }">
+  <dialog ref="dialog" class="dedup" aria-labelledby="dedup-title" @cancel.prevent="close">
     <header>
       <h2 id="dedup-title"><ClipIcon name="copy" />一键清除重复</h2>
       <strong v-if="review?.deleteCount" role="status">

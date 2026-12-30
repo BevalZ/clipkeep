@@ -87,6 +87,19 @@ def check_duplicates(page, search, button):
     }""")
     press('Control+Enter')
     expect(confirm).to_be_enabled()
+    # A focused confirmation must ignore modified Enter/Space and key repeats.
+    confirm.focus()
+    for key in ('Alt', 'F2', 'F4', 'Alt+Enter', 'Control+Enter', 'Shift+Enter',
+                'Alt+Space', 'Control+Space', 'Shift+Space', 'Control+d', 'Delete'):
+        press(key)
+        assert confirmations() == [], key
+        expect(confirm).to_be_focused()
+        expect(page.locator('.preview-panel')).to_have_count(0)
+    for key in ('Enter', ' '):
+        for flags in ({'repeat': True}, {'isComposing': True}, {'keyCode': 229}):
+            assert not confirm.evaluate("""(button, props) => button.dispatchEvent(
+                new KeyboardEvent('keydown', {bubbles:true, cancelable:true, ...props}))""",
+                {'key': key, **flags})
     press('Escape')
     expect(dialog).to_have_count(0)
     expect(search).to_be_focused()
@@ -104,11 +117,11 @@ def check_duplicates(page, search, button):
     assert confirmations() == []
     page.evaluate('qa.noDuplicates=false;qa.stale=true')
     trigger.click()
-    confirm.click()
+    confirm.press('Enter')
     expect(dialog).to_contain_text('记录已变化，未删除')
     expect(confirm).to_be_enabled()
     assert confirmations() == ['review']
-    confirm.click()
+    confirm.press('Space')
     expect(dialog.get_by_role('button', name='清理中…')).to_be_disabled()
     press('Escape')
     expect(dialog).to_be_visible()

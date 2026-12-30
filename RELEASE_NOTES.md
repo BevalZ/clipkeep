@@ -11,7 +11,8 @@
 ### 快捷键与滚动
 
 - 列表和文字预览中按 `F2` 可以直接编辑。原文预览支持 `Ctrl+O` 打开首个 HTTP 或 HTTPS 链接。
-- 修复 `Alt+Enter`、`Alt+Space`、`Ctrl+Alt+D` 可能误触粘贴、预览和删除的问题。组合键不触发单按 `Alt` 的动作。选取片段时不会误删整条记录。
+- 修复 `Alt+Enter`、`Alt+Space`、`Ctrl+Alt+D` 可能误触粘贴、预览和删除的问题。组合键不会触发拆分，搜索和编辑时单按 `Alt` 后仍能继续输入。选取片段时不会误删整条记录。
+- 删除单条记录时，焦点在「取消」上按回车会取消删除。修复组合键可能误触单条删除、批量删除和「一键清除重复」确认按钮的问题。
 - 历史、搜索、收藏和分组列表滚动到第一张或最后一张卡片就停止。定位时尽量居中，靠近首尾时贴边。「回到顶部」移至搜索栏，避免挡住末张卡片。
 
 Windows 安装版支持应用内更新。使用便携版时请从托盘退出，再替换程序文件。Windows 发布包未做 Authenticode 签名，可用 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.21.0/SHA256SUMS) 核对下载。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。

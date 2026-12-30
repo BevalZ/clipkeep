@@ -232,7 +232,7 @@ const partMessage = ref("");
 const partError = ref("");
 const canSplit = computed(() => !editing.value && (previewClip.value?.kind === "text" || showOcr.value));
 let previewScroll = 0;
-let altPending = false;
+let altPending: "split" | "ignore" | null = null;
 const ocrError = ref("");
 const ocrCopyStatus = ref("");
 const ocrValidation = computed(() => {
@@ -1380,7 +1380,7 @@ function transferOcrResult(paste: boolean, selection?: "copy" | "cut") {
 function discardPreview() {
   const wasText = previewClip.value?.kind === "text";
   previewGeneration++;
-  altPending = false;
+  cancelAlt();
   splitting.value = false;
   partMessage.value = partError.value = "";
   previewScroll = 0;
@@ -1997,21 +1997,29 @@ function spacePreviewsImage(e: KeyboardEvent, clip: Clip) {
 
 // Decide on release so Alt+Tab, Alt+V, Alt+Left and AltGr never count as a tap.
 function cancelAlt() {
-  altPending = false;
+  altPending = null;
 }
 
 function onKeyUp(e: KeyboardEvent) {
   if (!altPending) return;
+  const action = altPending;
   cancelAlt();
   if (e.key !== "Alt" || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing || e.keyCode === 229 ||
-      !windowShown.value || preserveExplorerRename.value || deleteDialog.open || !canSplit.value) return;
+      !windowShown.value || preserveExplorerRename.value) return;
   e.preventDefault();
-  toggleParts();
+  if (action === "split" && canSplit.value && !deleteDialog.open && !reviewingDuplicates.value) toggleParts();
 }
 
 function onKey(e: KeyboardEvent) {
   if (e.key !== "Alt" || !e.repeat) cancelAlt();
-  if (reviewingDuplicates.value) return;
+  const space = e.key === " " || e.code === "Space";
+  const ctrl = e.ctrlKey || e.metaKey;
+  // WebView can synthesize a click on a focused button even when a dialog
+  // ignores the shortcut. Keep explicit actions such as Shift+Enter below.
+  if (e.target instanceof HTMLButtonElement && (space || e.key === "Enter") &&
+      (e.repeat || ctrl || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229)) {
+    e.preventDefault();
+  }
   if (!windowShown.value) {
     // WebView2 can focus the page just before the prepared input. Redirect
     // focus during keydown so the browser itself inserts the character once.
@@ -2023,21 +2031,21 @@ function onKey(e: KeyboardEvent) {
   }
   // IME confirmation/navigation belongs to the input method, including WebView's 229 fallback.
   if (e.isComposing || e.keyCode === 229 || composingSearch.value) return;
-  const space = e.key === " " || e.code === "Space";
-  const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   const back = e.altKey && !ctrl && !e.shiftKey && e.key === "ArrowLeft";
-  if (e.key === "Alt" && !ctrl && !e.shiftKey && !e.getModifierState("AltGraph") &&
-      canSplit.value && !deleteDialog.open && !preserveExplorerRename.value && !transferBusy.value && !ocrBusy.value) {
-    if (!e.repeat) altPending = true;
-    e.preventDefault();
+  if (e.key === "Alt" && !ctrl && !e.shiftKey && !e.getModifierState("AltGraph") && !preserveExplorerRename.value) {
+    // An unhandled Alt tap puts WebView2 in system menu mode, swallowing
+    // subsequent typing even in the editor. Keep the current control active.
+    const split = canSplit.value && !deleteDialog.open && !reviewingDuplicates.value && !transferBusy.value && !ocrBusy.value;
+    if (windows || split) {
+      if (!e.repeat) altPending = split ? "split" : "ignore";
+      e.preventDefault();
+    }
     return;
   }
+  if (reviewingDuplicates.value) return;
   // Extra modifiers must never turn a system shortcut into paste or deletion.
-  if ((e.altKey && !back) || e.getModifierState("AltGraph") || (ctrl && e.shiftKey && key !== "f")) {
-    if ((space || e.key === "Enter") && e.target instanceof HTMLButtonElement) e.preventDefault();
-    return;
-  }
+  if ((e.altKey && !back) || e.getModifierState("AltGraph") || (ctrl && e.shiftKey && key !== "f")) return;
   if (e.repeat && (e.key === "Escape" || (e.key === "Enter" && !editing.value && !showOcr.value) ||
       (ctrl && ["s", "d", "p", "o", "j"].includes(key)))) {
     e.preventDefault();
@@ -2057,6 +2065,8 @@ function onKey(e: KeyboardEvent) {
       cancelDeleteDialog();
       e.preventDefault();
     } else if (e.key === "Enter") {
+      // Respect the focused action, especially Cancel.
+      if (e.target instanceof HTMLButtonElement && e.target.closest(".delete-modal-actions")) return;
       if (!ctrl && !e.shiftKey && !e.repeat) void confirmDeleteAction();
       e.preventDefault();
     }
