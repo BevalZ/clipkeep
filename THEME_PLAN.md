@@ -2,7 +2,7 @@
 
 2026-12-30 · Windows 发布基线 v0.19.2，开发基线 `af33f0d`。本轮交付三款材质。保留水晶、极光的设计供后续选型，实际进度见[交接记录](HANDOFF.md#轻透与预览编辑)。
 
-**主题第 1 步完成，已获发布授权**　[`a27820d`](https://github.com/BevalZ/clipkeep/commit/a27820d) 增加轻透、双击预览编辑和图片筛选时的空格预览。[`6fdace1`](https://github.com/BevalZ/clipkeep/commit/6fdace1) 精简设置读取。[`8731384`](https://github.com/BevalZ/clipkeep/commit/8731384) 增加苹果风和轻透背景滑块。两份 EXE 均通过 [§6.1 体积核验](#61-安装包按字节比较)。
+**主题第 1 步已随 [Windows x64 v0.20.0](HANDOFF.md#v0200-正式发布核验) 发布**　[`a27820d`](https://github.com/BevalZ/clipkeep/commit/a27820d) 增加轻透、双击预览编辑和图片筛选时的空格预览。[`6fdace1`](https://github.com/BevalZ/clipkeep/commit/6fdace1) 精简设置读取。[`8731384`](https://github.com/BevalZ/clipkeep/commit/8731384) 增加苹果风和轻透背景滑块。主题单独构建的两份 EXE 均通过 [§6.1 体积核验](#61-安装包按字节比较)。加入去重及两轮性能改动后，完整 v0.20.0 安装版比公开版 v0.19.2 增加 13,990 字节，便携版增加 50,176 字节。
 
 **负责人授权 Morrow 代定（2026-12-30）**　轻透默认 88%，优先保证文字对比度。三款候选中选择接近系统原生观感的苹果风。水晶和极光仅作备选。减少效果开关、预览色块和重置按钮仍为设计稿。本阶段完成时只推送 main。随后负责人授权随 Windows x64 v0.20.0 发布。
 

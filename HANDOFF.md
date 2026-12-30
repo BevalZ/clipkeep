@@ -1,6 +1,28 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-30（UTC）。Windows x64 正式版为 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。v0.19.2 的发布与公开下载校验均已完成。负责人已另行授权将下述去重、主题及性能改动随 Windows x64 v0.20.0 发布。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-30（UTC）。Windows x64 [v0.20.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.20.0) 已正式发布并完成公开下载核验。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[使用方法](README.md) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+
+## v0.20.0 正式发布核验
+
+2026-12-30 16:23:39 UTC，[Release 52790025339](https://github.com/BevalZ/clipkeep/actions/runs/52790025339) 从主分支 [`f982309`](https://github.com/BevalZ/clipkeep/commit/f9823098cd8b554442f51fc1c26c7defaf19554c) 发布 Windows x64 [v0.20.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.20.0)。使用 `publish=true`、`include_android=false`。`version`、`desktop`、`publish`、`verify` 成功，Android 按范围跳过。GitHub 最新稳定版的说明与标签内的 `RELEASE_NOTES.md` 一致。原有 24 个标签指向未变。
+
+**验证**　[主分支 CI 52788764093](https://github.com/BevalZ/clipkeep/actions/runs/52788764093) 四项通过，Windows 测试 172 项通过、1 项默认忽略。Linux x64 本地通过版本核对、品牌检查、11 项发布脚本测试、桌面库 160 项、核心 123 项、两套 Rust 格式及严格 Clippy、Windows GNU 交叉检查、前端生产构建和 6 组浏览器回归。另在本机单跑默认忽略的 `android_015_loopback`，与 v0.15.0 的 Java 代码双向互通通过。
+
+**下载**　通过公开链接匿名下载三份文件，逐一核对 GitHub 提供的大小与 SHA-256。`sha256sum --strict --check SHA256SUMS` 两项均为 `OK`。另下载同次 [Actions 构建产物](https://github.com/BevalZ/clipkeep/actions/runs/52790025339/artifacts/18257541734)，核对 ZIP 大小和摘要。解包后两份 EXE 与公开文件分别通过 `cmp`，重算清单与公开的 `SHA256SUMS` 逐字节相同。
+
+| 文件 | 字节 | 较公开版 v0.19.2 | SHA-256 |
+| --- | ---: | ---: | --- |
+| [安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.20.0/clipkeep-0.20.0-windows-x64-setup.exe) | 3,022,739 | +13,990 | `7773dd8bbc786ba66fee4fabc4013eca8c64f7f8fc41b2a0e852a446c9e8f351` |
+| [便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.20.0/clipkeep-0.20.0-windows-x64-portable.exe) | 8,630,272 | +50,176 | `49cd58828fc71cdc812f2630e906af2fcb07df4de3500342096f4c860d084e46` |
+| [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.20.0/SHA256SUMS) | 211 | 0 | `106811c31cb348ea6e28b5332c3961e2a4699c58a5ecf1734c991138e0a41cb1` |
+
+**程序和更新**　用 7-Zip 测试并解开 NSIS 安装包。安装包中的 `clipkeep.exe` 和便携版均为 x64，产品名「拾贴 ClipFerry」，版本 0.20.0，公司 BevalZ，未做 Authenticode 签名。两者仅 Tauri 打包类型标记不同。以 CRLF 换行重建发布提交的前端，12 个 JS 和 CSS 文件与 EXE 内嵌资源逐字节一致。用解出的资源和模拟 IPC 运行六组浏览器回归，全部通过。用 v0.19.2 的更新解析及版本比较函数读取匿名 GitHub 最新版元数据，安装地址、字节数和 SHA-256 均匹配，已是 v0.20.0 时不会重复提示更新。
+
+**体积**　上表是含去重、主题和性能改动的完整发布包。与[主题单独构建的对照](#windows-x64-体积)范围不同，完整发布包相对 v0.19.2 增加约 0.47% 和 0.58%。
+
+**升级和回退**　在 Linux x64 临时目录分别编译 `40c1f5c` 和 `f982309` 的存储及备份代码。用 v0.19.2 写入分属两组、仅空白和换行不同的文本，依次以 v0.20.0 预览并确认、v0.19.2 打开并计一次使用、v0.20.0 再开。两种情况均符合预期。信息更全的记录优先，同分时保留较新的记录。旧版只显示主分组，重新升级仍能从两组找到同一条，原文、两条备注、收藏、模板、使用次数和 SQLite 完整性检查均符合预期。旧版能读按新版导出格式生成的记录，备份仍只保存主分组。
+
+在另一份合成库中预置同名表使 `idx_extra_group` 索引创建失败，确认本次迁移事务回滚，未留下新表和触发器，两条原始记录逐字段不变。排除冲突后可正常升级、回退和再升级。数据库版本保持 6。建议清理前另存备份。回退前从托盘退出并保留完整数据目录，避免在旧版移动或删除跨组记录。这次没有在 Windows 上实测覆盖安装或真实 WebView2 交互。
 
 ## N2 补充 · 桌面版一键清除重复
 
@@ -100,7 +122,7 @@ python3 scripts/release.py version --windows-only
 
 ## 轻透与预览编辑
 
-**主题第 1 步完成，已获发布授权**　以 `af33f0d` 为基线，[`a27820d`](https://github.com/BevalZ/clipkeep/commit/a27820d) 实现轻透和预览交互，`6fdace1` 精简设置读取，[`8731384`](https://github.com/BevalZ/clipkeep/commit/8731384) 增加苹果风和背景滑块。[两份 EXE](#windows-x64-体积) 均小于同环境重建基线和公开版 v0.19.2。版本号和标签未变。没有改动 Android、数据库 schema、搜索解析与匹配、备份格式或 LAN 协议。范围见[主题计划](THEME_PLAN.md)。
+**主题第 1 步已随 [v0.20.0](#v0200-正式发布核验) 发布**　以 `af33f0d` 为基线，[`a27820d`](https://github.com/BevalZ/clipkeep/commit/a27820d) 实现轻透和预览交互，`6fdace1` 精简设置读取，[`8731384`](https://github.com/BevalZ/clipkeep/commit/8731384) 增加苹果风和背景滑块。[两份 EXE](#windows-x64-体积) 均小于同环境重建基线和公开版 v0.19.2。主题开发阶段没有改动 Android、数据库 schema、搜索解析与匹配、备份格式或 LAN 协议。范围见[主题计划](THEME_PLAN.md)。
 
 **决定与备选（2026-12-30，负责人授权 Morrow 代定）**　增加轻透背景不透明度滑块，默认 88%，优先保证文字对比度。三款候选中选择**苹果风**，用瓷白或深空灰的实底分组、胶囊搜索框和蓝色焦点环，接近原生界面。**水晶**（轻微高光）和**极光**（蓝色分层标题栏）保留为后续备选。本轮未实现这两款，设置和 IPC 不接受 `crystal` 或 `aero`。
 
@@ -621,11 +643,11 @@ verify_dir=$(mktemp -d) && (
 
 ## 续接
 
-当前版本及发布进度见[页首](#拾贴-clipferry-项目交接)。不要重复发布或移动已有标签。下列命令用于复核历史版本 v0.19.1。
+当前版本及发布进度见[页首](#拾贴-clipferry-项目交接)。不要重复发布或移动已有标签。下列命令用于复核 Windows v0.20.0。
 
 ```sh
-version=0.19.1
-run=52472545047
+version=0.20.0
+run=52790025339
 git status --short --branch
 git ls-remote origin refs/heads/main "refs/tags/v$version"
 gh run list --branch main --limit 5
@@ -644,4 +666,4 @@ verify_dir=$(mktemp -d) && (
 )
 ```
 
-复核 v0.19.0 时改用 `version=0.19.0` 和 `run=52457348903`。下载中断可在新的临时目录重试。Actions 构建产物有保留期限，过期后仍可用公开下载和 `SHA256SUMS` 复核。下次发布应先更新版本和发布说明。仅发布 Windows 时，用 `python3 scripts/release.py version --windows-only` 核对版本及锁文件。
+复核 v0.19.1 时使用 `version=0.19.1` 和 `run=52472545047`。复核 v0.19.0 时改用 `version=0.19.0` 和 `run=52457348903`。下载中断可在新的临时目录重试。Actions 构建产物有保留期限，过期后仍可用公开下载和 `SHA256SUMS` 复核。下次发布应先更新版本和发布说明。仅发布 Windows 时，用 `python3 scripts/release.py version --windows-only` 核对版本及锁文件。
