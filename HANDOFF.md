@@ -1,10 +1,10 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-30（UTC）。Windows x64 正式版为 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。v0.19.2 的发布与公开下载校验均已完成。下述去重、主题及性能改动尚未发布。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-30（UTC）。Windows x64 正式版为 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。v0.19.2 的发布与公开下载校验均已完成。负责人已另行授权将下述去重、主题及性能改动随 Windows x64 v0.20.0 发布。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
 
 ## N2 补充 · 桌面版一键清除重复
 
-2026-12-30 UTC，监督代行决定按整条记录判重，在桌面版开发、推送 main 并核对 CI。正式发布需负责人另行授权。本块不发布、不建标签、不改版本号、Android、备份格式或 LAN 协议。[使用说明](README.md#桌面开发版--一键清除重复尚未发布)
+2026-12-30 UTC，监督代行决定按整条记录判重，在桌面版开发、推送 main 并核对 CI。开发阶段只推送 main，未发布、建标签或改版本号。随后负责人授权发布，范围为 Windows x64。Android、备份格式和 LAN 协议保持不变。[使用说明](README.md#windows-v0200--一键清除重复)
 
 - **入口**　[现有指令](ui/src/commands.ts)用小写短词或缩写，如 `/img`、`/ocr`、`/freq`。选择 `/dedup` 和动作 `/clean` 呼应，表达去重。`/dup` 也可能指复制一份，`/repeat` 容易被理解成重复上次操作。单独输入 `/dedup` 后按 Enter，或在「设置 → 存储」点「一键清除重复」，均打开[同一预览](ui/src/components/DuplicateReview.vue)。范围为全部可见历史，跳过待撤销的删除，不受当前分组、收藏或列表页数限制。`//dedup` 仍作字面搜索。
 - **分组**　[实现及测试](native/src/db/duplicates.rs)按整条文本去首尾空白，去每行行尾空白并统一 CRLF/LF。保留大小写、内部空行、缩进和重复行。先按规范化摘要找候选，再逐条比较完整规范化正文，至少两条才成组。图片沿用像素内容哈希，库中 `clips.hash` 唯一，同哈希保存时已合并。文件名、OCR 文字或未知类型无法证明重复，均不据此删除。`/freq` 和使用次数不参与判重、保留排序和预览有效性判断。
@@ -100,7 +100,7 @@ python3 scripts/release.py version --windows-only
 
 ## 轻透与预览编辑
 
-**主题第 1 步完成、等待负责人发布授权**　以 `af33f0d` 为基线，[`a27820d`](https://github.com/BevalZ/clipkeep/commit/a27820d) 实现轻透和预览交互，`6fdace1` 精简设置读取，[`8731384`](https://github.com/BevalZ/clipkeep/commit/8731384) 增加苹果风和背景滑块。[两份 EXE](#windows-x64-体积) 均小于同环境重建基线和公开版 v0.19.2。版本号和标签未变。没有改动 Android、数据库 schema、搜索解析与匹配、备份格式或 LAN 协议。范围见[主题计划](THEME_PLAN.md)。
+**主题第 1 步完成，已获发布授权**　以 `af33f0d` 为基线，[`a27820d`](https://github.com/BevalZ/clipkeep/commit/a27820d) 实现轻透和预览交互，`6fdace1` 精简设置读取，[`8731384`](https://github.com/BevalZ/clipkeep/commit/8731384) 增加苹果风和背景滑块。[两份 EXE](#windows-x64-体积) 均小于同环境重建基线和公开版 v0.19.2。版本号和标签未变。没有改动 Android、数据库 schema、搜索解析与匹配、备份格式或 LAN 协议。范围见[主题计划](THEME_PLAN.md)。
 
 **决定与备选（2026-12-30，负责人授权 Morrow 代定）**　增加轻透背景不透明度滑块，默认 88%，优先保证文字对比度。三款候选中选择**苹果风**，用瓷白或深空灰的实底分组、胶囊搜索框和蓝色焦点环，接近原生界面。**水晶**（轻微高光）和**极光**（蓝色分层标题栏）保留为后续备选。本轮未实现这两款，设置和 IPC 不接受 `crystal` 或 `aero`。
 
@@ -198,7 +198,7 @@ EXE
 
 首包包含双击编辑和空格预览，不能把全部增量计入轻透 CSS。Linux 上同依赖、同换行构建，生产 CSS 总计 43,059 → 43,432 字节（+373），JS 总计 231,564 → 233,435 字节（+1,871）。
 
-**接续**　本轮未建标签、未发布。发布需负责人单独授权。后续测量见[性能第一轮](#性能第一轮)。
+**接续**　主题开发阶段只构建候选包，后续测量见[性能第一轮](#性能第一轮)。正式发布进度见[页首](#拾贴-clipferry-项目交接)。
 
 **未测**　浏览器使用模拟 IPC。Windows WebView2 实窗的桌面透出、不同缩放、焦点与真实输入法、系统 OCR 仍待实机验证。
 
@@ -621,7 +621,7 @@ verify_dir=$(mktemp -d) && (
 
 ## 续接
 
-[主题第 1 步](#轻透与预览编辑)已完成，等待负责人发布授权。当前公开版仍为 [Windows v0.19.2](#v0192-正式发布核验) 和 Android v0.15.0。不要重复发布或移动已有标签。下列命令用于复核历史版本 v0.19.1。
+当前版本及发布进度见[页首](#拾贴-clipferry-项目交接)。不要重复发布或移动已有标签。下列命令用于复核历史版本 v0.19.1。
 
 ```sh
 version=0.19.1

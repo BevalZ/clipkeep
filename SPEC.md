@@ -21,7 +21,7 @@
   - [命令与验证](HANDOFF.md#第二轮验证) · [分段、材质及五组长测](PERFORMANCE.md#性能第二轮) · [深页核对](PERFORMANCE.md#深页核对) · [探针 CI 52716816812](https://github.com/BevalZ/clipkeep/actions/runs/52716816812) · [逐页复算 CI 52766867206](https://github.com/BevalZ/clipkeep/actions/runs/52766867206)
 - **性能第一轮已完成**　以 `db337a4` 为基线，`cffcbed` 停止取消后的邻近页补读，`bbc218e` 复用已测高度与本地时间，`850cacb` 保存复现脚本与逐轮数据。Manjaro Linux x64、Chromium 161 模拟 IPC，三种材质各 21 对热样本，每轮读高中位数 5,327 → 502，提示累计耗时降 48.0%–51.1%，帧间隔 p95 约 16.7–16.8 ms。隐藏或换词后旧请求 4 → 2，正常跨页恢复和键盘流通过。Windows WebView2 实窗未取得有效样本。版本保持 0.19.2，不发布。
   - [命令与验证](HANDOFF.md#第一轮验证) · [滚动、绘制和取消对照](PERFORMANCE.md#性能第一轮) · [主分支实现 CI 52703277656](https://github.com/BevalZ/clipkeep/actions/runs/52703277656) · [回归 CI 52704265271](https://github.com/BevalZ/clipkeep/actions/runs/52704265271)。
-- **Windows 主题第 1 步完成、等待负责人发布授权**　[`8731384`](https://github.com/BevalZ/clipkeep/commit/87313844d83db7b486e4a1d696e3aab68d0558d7) 增加实底苹果风和轻透背景滑块。滑块只改变窗口底，正文、选中项、搜索框、菜单和预览保持实底。
+- **Windows 主题第 1 步完成，已获发布授权**　[`8731384`](https://github.com/BevalZ/clipkeep/commit/87313844d83db7b486e4a1d696e3aab68d0558d7) 增加实底苹果风和轻透背景滑块。滑块只改变窗口底，正文、选中项、搜索框、菜单和预览保持实底。
   - 在 Manjaro Linux x64 上，桌面库 151 项、格式、严格 Clippy、生产构建、六组浏览器回归和 108 组模拟布局通过。[命令、环境与报告](HANDOFF.md#苹果风与滑块验证) · [主分支 CI 52633244200](https://github.com/BevalZ/clipkeep/actions/runs/52633244200) 四项作业通过。
   - [Release 52633249312](https://github.com/BevalZ/clipkeep/actions/runs/52633249312) 仅构建 Windows x64，`publish=false`、`include_android=false`。解压后用 `wc -c` 和 `sha256sum` 核验，安装版 3,003,347 字节，便携版 8,567,808 字节，均小于同环境重建的 `af33f0d` 和公开版 v0.19.2。[体积差值和 SHA-256](HANDOFF.md#windows-x64-体积)
   - 本次未测 Windows WebView2 实窗的桌面透出、不同缩放、焦点、真实输入法和系统 OCR。
@@ -53,7 +53,7 @@
 | C0 | v0.18.1 发布闭合 | [主分支、既有发布、标签和公开下载校验](HANDOFF.md#c0-发布复核)，无需重发 | Windows | 已完成 |
 | N1 | 更名核对与二开区分 | 全面核对仓名、包名、bundle 标识、数据目录、二进制名、文档与 UI 文案中 clipkeep 残留；区分对外品牌（拾贴 ClipFerry）与内部兼容标识，逐项改名或登记保留理由；数据/备份/协议兼容验证；README 写明二开来源与新增内容 | Windows | 已完成 |
 | N2 | 新增功能与 UI 优化 | 前置为 N1。先从 HANDOFF/积压清单与使用缺口提出功能+UI 清单（价值/成本/风险），按小步交付逐项实现并验收；UI 优化含信息层级、空状态、键盘流与视觉一致性；每项完成更新 HANDOFF | Windows | 已完成 |
-| N2 补充 | 桌面版一键清除重复 | 监督代行决定，按整条内容及首尾、行尾空白和换行差异分组，合并元数据。[`/dedup` 和设置共用预览](HANDOFF.md#n2-补充--桌面版一键清除重复)，确认后清理。推送 main 并核对 CI，发布另行授权 | 不发布 | 已完成 |
+| N2 补充 | 桌面版一键清除重复 | 监督代行决定，按整条内容及首尾、行尾空白和换行差异分组，合并元数据。[`/dedup` 和设置共用预览](HANDOFF.md#n2-补充--桌面版一键清除重复)，确认后清理。开发阶段只推送 main 并核对 CI，随后负责人另行授权发布 | Windows x64 v0.20.0 | 已完成 |
 | N3 | 性能机制优化 | 前置为 N2。在 N2 完成后做：启动时长、常驻/峰值内存、搜索与分页卡顿的机制级优化（含原 C1 索引评估与 C2 /ocr 优化）；基准可复现（种子/查询集/冷热/p50p95），优化前后对照，语义红线不变。负责人 2026-12-29 允许扩展至 `native/src/db.rs`、`native/core-tests` 基准与测试、`PERFORMANCE.md`，不改 schema。`8485f97` [数据库路径已验收](HANDOFF.md#实际验证--n3-数据库)，[性能对照](PERFORMANCE.md#n3-启动与图片分页)已记录，负责人 2026-12-29 授权的 [Windows 整机抽测](HANDOFF.md#n3-windows-整机抽测)已完成。`17be45c` 修复隐藏主窗口提前抢前台，[修复后两次各 21 对复测](PERFORMANCE.md#修复后对照-n2)及独立桌面回归通过 | 不发版 | 已完成 |
 | C1 | 全文搜索性能评估（并入 N3） | 前置为 N2 后进入 N3。可复现基准（种子/查询集/冷热/p50p95/迁移成本/写入开销）对比 FTS5、trigram、现状；语义差异清单；选型建议与维持扫描阈值提案；不改 schema。G-C1 已选维持扫描 | 不发版 | 已完成 |
 | C2 | /ocr 大规模优化（并入 N3） | 前置为 N2 后进入 N3。1 万张已保存文字场景：目标中位数 ≤15 ms 或证明现 26.9 ms 已达标并给出依据（clip-5 决策门槛提案）；storage_perf 前后对照；在 G-C1 前独立执行 | 不发版 | 已完成 |
