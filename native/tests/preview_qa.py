@@ -227,9 +227,10 @@ def run():
             # Dismiss an unexpected native menu so we can test the mouse independently.
             press(27)
         assert not menu_mode('before typing in editor')
+        press(35)
         press(88)
         wait('editing after Alt', lambda: (ed:=find(50004,'编辑文本',True)) and
-             'x' in value(ed).lower().replace('example',''))
+             value(ed).lower().endswith('x'))
         print('Typing worked, native menu had to be dismissed:',in_menu)
         press(27)
         wait('text preview',lambda:find(50000,'拆分'))
@@ -251,6 +252,31 @@ def run():
         print('PASS F2 draft, mouse copy, click paste, history and database checks')
         assert not in_menu, 'Alt took focus from editor'
         print('PASS single Alt preserved editing focus')
+        keys.call('clipboard',text=source+'   ')
+        wait('second entry',lambda: rows('SELECT COUNT(*) FROM clips WHERE delete_at IS NULL')==[(2,)])
+        show(0)
+        press(18)
+        assert not menu_mode('after Alt in search')
+        press(191)
+        for key in 'DEDUP':
+            press(ord(key))
+        wait('dedup command', lambda: (ed:=find(50004,focused=True)) and value(ed).lower()=='/dedup')
+        press(13)
+        wait('dedup review', lambda: find(50000,'确认清理全部'))
+        for _ in range(4):
+            if find(50000,'确认清理全部',True):
+                break
+            press(9)
+        assert find(50000,'确认清理全部',True)
+        for combo in [(18,), (16,13), (17,13), (17,32), (16,32), (115,), (46,)]:
+            press(*combo)
+            assert not menu_mode('after '+str(combo))
+            assert find(50000,'确认清理全部',True),combo
+            assert rows('SELECT COUNT(*) FROM clips WHERE delete_at IS NULL')==[(2,)],combo
+        press(27)
+        wait('return to search',lambda: find(50004,focused=True))
+        assert rows('SELECT COUNT(*) FROM clips WHERE delete_at IS NULL')==[(2,)]
+        print('PASS Alt did not open a system menu in Search or /dedup and modified Enter/Space did not delete records')
 
 phone='138-0000-0000'
 address='上海市浦东新区示例路 2 号'
