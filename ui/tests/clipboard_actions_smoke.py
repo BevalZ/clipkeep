@@ -286,6 +286,13 @@ with sync_playwright() as playwright:
     page.locator('.batch-menu').get_by_text('确认删除').click()
     expect(page.locator('.undo')).to_contain_text('已删除 2 条记录')
     expect(rows).to_have_count(2)
+    page.evaluate('qa.emit("window-hidden")')
+    reads = len(calls('list_clips'))
+    page.evaluate('qa.emit("clips-changed", "capture")')
+    assert len(calls('list_clips')) == reads
+    page.evaluate('qa.emit("window-shown", false)')
+    expect(rows).to_have_count(2)
+    expect(page.locator('.undo')).to_contain_text('已删除 2 条记录')
     page.keyboard.press('Control+z')
     expect(rows).to_have_count(4)
     assert len(calls('undo_delete')) == 1

@@ -454,6 +454,29 @@ with sync_playwright() as p:
     page.evaluate("localStorage.setItem('clipkeep.theme', 'light')")
     calls = page.evaluate('qa.calls.map(c=>c.cmd)')
     assert calls.index('get_settings') < calls.index('tray_menu_ready')
+    # A reused Linux popup waits for fresh settings before signalling readiness.
+    page.evaluate("qa.holdRead = true; qa.settings.material = 'mist'")
+    before = calls.count('tray_menu_ready')
+    event('tray-menu-shown', True)
+    page.wait_for_function("!!qa.releaseRead")
+    expect(page.locator('.tray-shell')).to_have_count(0)
+    assert page.evaluate("qa.calls.filter(c=>c.cmd==='tray_menu_ready').length") == before
+    page.evaluate("qa.releaseRead()")
+    page.wait_for_function("n => qa.calls.filter(c=>c.cmd==='tray_menu_ready').length === n+1", arg=before)
+    expect(page.locator('html')).to_have_attribute('data-material', 'mist')
+    expect(page.locator('.tray-shell')).to_be_visible()
+    # A settings change overtaking a slow read must settle the same open once.
+    page.evaluate("qa.holdRead = true; qa.releaseRead = null")
+    event('tray-menu-shown', True)
+    page.wait_for_function("!!qa.releaseRead")
+    page.evaluate("qa.settings.material = 'pure'")
+    event('settings-changed')
+    expect(page.locator('html')).to_have_attribute('data-material', 'pure')
+    expect(page.locator('.tray-shell')).to_be_visible()
+    page.evaluate("qa.releaseRead()")
+    event('tray-menu-shown')
+    expect(page.locator('html')).to_have_attribute('data-material', 'pure')
+    assert page.evaluate("qa.calls.filter(c=>c.cmd==='tray_menu_ready').length") == before + 2
     check_material_startup(page)
     assert not errors, errors
     browser.close()

@@ -1878,11 +1878,10 @@ fn autostart_task_xml(executable: &str, user: &str) -> String {
 }
 
 #[cfg(windows)]
-fn create_autostart_task() -> CmdResult<()> {
+fn create_autostart_task(executable: &Path) -> CmdResult<()> {
     if cfg!(debug_assertions) {
         return Err("请使用发布版设置开机自启".into());
     }
-    let executable = std::env::current_exe().map_err(to_err)?;
     let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
         (Ok(domain), Ok(name)) => format!("{domain}\\{name}"),
         (_, Ok(name)) => name,
@@ -1916,7 +1915,7 @@ fn create_autostart_task() -> CmdResult<()> {
 /// Upgrade this executable's task or repair a missing executable. Other installed copies
 /// remain untouched until the user explicitly enables autostart from this one.
 #[cfg(windows)]
-fn upgrade_autostart_task() {
+fn upgrade_autostart_task(exe: &Path) {
     let Ok(output) = run_schtasks(&["/Query", "/TN", AUTOSTART_TASK, "/XML"]) else {
         return;
     };
@@ -1927,12 +1926,12 @@ fn upgrade_autostart_task() {
     let Some(target) = task_command(&task) else {
         return;
     };
-    let stale = if std::env::current_exe().is_ok_and(|exe| exe == target) {
+    let stale = if exe == target {
         !task.contains(AUTOSTART_TASK_VERSION)
     } else {
         !target.exists() // Preserve another installed copy until an explicit self-start change.
     };
-    if stale && let Err(e) = create_autostart_task() {
+    if stale && let Err(e) = create_autostart_task(exe) {
         eprintln!("upgrading autostart task failed: {e}");
     }
 }
@@ -1966,7 +1965,7 @@ fn delete_autostart_task() -> CmdResult<()> {
 fn apply_autostart(app: &AppHandle, enabled: bool) -> CmdResult<bool> {
     let launcher = app.autolaunch();
     if enabled {
-        create_autostart_task()?;
+        create_autostart_task(&std::env::current_exe().map_err(to_err)?)?;
     } else {
         delete_autostart_task()?;
     }
@@ -2433,15 +2432,21 @@ fn hide_tray_menu_window(app: &AppHandle) {
         return;
     }
     TRAY_MENU_EPOCH.fetch_add(1, Ordering::Relaxed);
-    // A menu still loading is destroyed by tray_menu_ready once it notices it isn't wanted.
+    // A menu still loading will observe the cancelled request in tray_menu_ready.
     if TRAY_MENU_READY.load(Ordering::Relaxed)
         && let Some(window) = tray_menu_window(app)
     {
-        destroy_tray_menu(&window);
+        dismiss_tray_menu(&window);
     }
 }
 
-fn destroy_tray_menu(window: &WebviewWindow) {
+fn dismiss_tray_menu(window: &WebviewWindow) {
+    // On Linux each destroyed popup can leave another WebKit process cached.
+    // Keep one reusable popup. Elsewhere drop the WebView when the menu closes.
+    #[cfg(target_os = "linux")]
+    if window.hide().is_ok() {
+        return;
+    }
     TRAY_MENU_READY.store(false, Ordering::Relaxed);
     if let Err(e) = window.destroy() {
         win::log_diagnostic(&format!("destroy-tray-menu-failed {e}"));
@@ -2458,7 +2463,7 @@ fn tray_menu_ready(app: AppHandle) {
     if TRAY_MENU_VISIBLE.load(Ordering::Relaxed) {
         reveal_tray_menu(&app, &window);
     } else {
-        destroy_tray_menu(&window);
+        dismiss_tray_menu(&window);
     }
 }
 
@@ -2484,12 +2489,24 @@ fn show_tray_menu(app: &AppHandle, cursor: PhysicalPosition<f64>) {
         *slot = Some(pointer);
     }
     TRAY_MENU_EPOCH.fetch_add(1, Ordering::Relaxed);
-    TRAY_MENU_VISIBLE.store(true, Ordering::Relaxed);
+    let _already_open = TRAY_MENU_VISIBLE.swap(true, Ordering::Relaxed);
     if let Some(window) = tray_menu_window(app) {
         // Still loading: tray_menu_ready reveals it at the latest pointer.
-        if TRAY_MENU_READY.load(Ordering::Relaxed) {
-            reveal_tray_menu(app, &window);
+        if !TRAY_MENU_READY.load(Ordering::Relaxed) {
+            return;
         }
+        #[cfg(target_os = "linux")]
+        if !_already_open {
+            // Wait for fresh settings and pause status before revealing a reused menu.
+            TRAY_MENU_READY.store(false, Ordering::Relaxed);
+            if let Err(e) = window.emit("tray-menu-shown", true) {
+                TRAY_MENU_VISIBLE.store(false, Ordering::Relaxed);
+                win::log_diagnostic(&format!("refresh-tray-menu-failed {e}"));
+                let _ = window.destroy();
+            }
+            return;
+        }
+        reveal_tray_menu(app, &window);
         return;
     }
     if TRAY_MENU_CREATING.swap(true, Ordering::Relaxed) {
@@ -2559,6 +2576,7 @@ fn reveal_tray_menu(app: &AppHandle, window: &WebviewWindow) {
         return;
     }
     let _ = window.set_focus();
+    #[cfg(not(target_os = "linux"))]
     let _ = window.emit("tray-menu-shown", ());
 }
 
@@ -3151,6 +3169,46 @@ fn portable_flag_separates_history_and_pairings() {
     );
 }
 
+struct Startup {
+    data_dir: PathBuf,
+    lan_dir: PathBuf,
+    portable_data: bool,
+    #[cfg(windows)]
+    exe: PathBuf,
+    database: std::thread::JoinHandle<Result<(Connection, Option<PathBuf>), String>>,
+}
+
+impl Startup {
+    fn begin(app: &AppHandle) -> Result<Self, Box<dyn std::error::Error>> {
+        let local = app.path().app_data_dir()?;
+        let exe = std::env::current_exe()?;
+        let (data_dir, lan_dir) = storage_paths(&exe, &local);
+        let portable_data = data_dir != local;
+        std::fs::create_dir_all(&data_dir)?;
+        if portable_data {
+            if images::is_reparse_point(&data_dir) {
+                return Err("便携数据目录不能是符号链接或重解析点".into());
+            }
+            std::fs::create_dir_all(&lan_dir)?;
+            for folder in ["images", "thumbs"] {
+                app.asset_protocol_scope()
+                    .allow_directory(data_dir.join(folder), true)?;
+            }
+        }
+
+        let path = data_dir.clone();
+        let database = std::thread::Builder::new().spawn(move || recovery::open(&path))?;
+        Ok(Self {
+            data_dir,
+            lan_dir,
+            portable_data,
+            database,
+            #[cfg(windows)]
+            exe,
+        })
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let autostart = tauri_plugin_autostart::Builder::new().arg(AUTOSTART_ARG);
@@ -3160,7 +3218,10 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(not(windows))]
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
-    builder
+    // The setup closure is installed before build() gives us the AppHandle.
+    // Pass it the prepared paths and recovery handle once, before run().
+    let (send, startup) = std::sync::mpsc::sync_channel::<Startup>(1);
+    let app = builder
         // With WebView2 focused, Tauri's default device filter can starve the host process's
         // WH_KEYBOARD_LL hook. Always keeps Win+V observable inside our own window too.
         .device_event_filter(tauri::DeviceEventFilter::Always)
@@ -3169,22 +3230,13 @@ pub fn run() {
         }))
         .plugin(autostart.build())
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
-
-            let local = app.path().app_data_dir()?;
-            let (data_dir, lan_dir) = storage_paths(&std::env::current_exe()?, &local);
-            let portable_data = data_dir != local;
-            std::fs::create_dir_all(&data_dir)?;
-            std::fs::create_dir_all(&lan_dir)?;
-            if portable_data {
-                if images::is_reparse_point(&data_dir) {
-                    return Err("便携数据目录不能是符号链接或重解析点".into());
-                }
-                for folder in ["images", "thumbs"] {
-                    app.asset_protocol_scope().allow_directory(data_dir.join(folder), true)?;
-                }
-            }
+            let Startup {
+                data_dir, lan_dir, portable_data, database,
+                #[cfg(windows)]
+                exe,
+            } = startup.try_recv()?;
             let settings_file = SettingsFile::new(&data_dir);
             #[cfg(windows)]
             win::start_hotkey_diagnostics(&data_dir);
@@ -3202,7 +3254,7 @@ pub fn run() {
 
             #[cfg(windows)]
             if !portable_data && !cfg!(debug_assertions) && handle.autolaunch().is_enabled().unwrap_or(false) {
-                if let Err(e) = create_autostart_task() {
+                if let Err(e) = create_autostart_task(&exe) {
                     eprintln!("migrating autostart to elevated task failed: {e}");
                 } else if let Err(e) = handle.autolaunch().disable() {
                     eprintln!("removing legacy autostart entry failed: {e}");
@@ -3210,7 +3262,9 @@ pub fn run() {
             }
             build_tray(&handle)?;
 
-            let (db, recovered) = recovery::open(&data_dir).map_err(std::io::Error::other)?;
+            // Finish recovery before consulting image references or starting any writers.
+            let (db, recovered) = database.join().map_err(|_| "打开历史数据库的线程异常退出")?
+                .map_err(io::Error::other)?;
             let images = ImageStore::new(&data_dir)?;
             // One-time cleanup: drop files left behind by a crash between writing and saving a row.
             if let Ok(referenced) = db::referenced_files(&db) {
@@ -3251,14 +3305,13 @@ pub fn run() {
             #[cfg(windows)]
             {
                 if !portable_data && !cfg!(debug_assertions) {
-                    std::thread::spawn(upgrade_autostart_task);
-                    if let Ok(exe) = std::env::current_exe() {
-                        let marker = exe.with_file_name(AUTOSTART_MARKER);
-                        if marker.exists() {
-                            match create_autostart_task() {
-                                Ok(()) => { let _ = std::fs::remove_file(marker); }
-                                Err(error) => eprintln!("enabling autostart failed: {error}"),
-                            }
+                    let task_exe = exe.clone();
+                    std::thread::spawn(move || upgrade_autostart_task(&task_exe));
+                    let marker = exe.with_file_name(AUTOSTART_MARKER);
+                    if marker.exists() {
+                        match create_autostart_task(&exe) {
+                            Ok(()) => { let _ = std::fs::remove_file(marker); }
+                            Err(error) => eprintln!("enabling autostart failed: {error}"),
                         }
                     }
                 }
@@ -3422,8 +3475,13 @@ pub fn run() {
             cancel_import,
             confirm_import
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running ClipFerry");
+        .build(tauri::generate_context!())
+        .expect("error while building ClipFerry");
+    // build() initializes single-instance handling. Only the primary instance
+    // may touch history. run() creates the hidden WebView before calling setup.
+    let storage = Startup::begin(app.handle()).expect("error preparing ClipFerry storage");
+    send.send(storage).expect("missing ClipFerry setup");
+    app.run(|_, _| {});
 }
 
 #[cfg(test)]

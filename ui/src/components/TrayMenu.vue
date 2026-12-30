@@ -98,7 +98,10 @@ onMounted(async () => {
   window.addEventListener("keydown", onKey);
   document.addEventListener("contextmenu", preventContextMenu);
   unlisteners.push(
-    await listen("tray-menu-shown", refresh),
+    await listen<boolean>("tray-menu-shown", ({ payload }) => {
+      if (payload) loaded.value = false;
+      return refresh();
+    }),
     await listen<number>("capture-paused-changed", (e) => showPause(e.payload)),
     await listen("autostart-changed", refresh),
     await listen("settings-changed", refresh),

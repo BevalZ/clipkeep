@@ -34,6 +34,7 @@ mockIPC(async (cmd, args={}) => {
   if (cmd === 'locate_clip') return qa.missing ? null : {offset:0, rows:[image]};
   if (cmd === 'get_clip_image_path') {
     if (qa.fileMissing) throw '图片文件已丢失';
+    if (qa.holdImage) return new Promise(resolve=>{qa.finishImage=()=>resolve('/old-preview.svg')});
     return '/mock-image.svg';
   }
   if (cmd === 'get_image_ocr') {
@@ -253,7 +254,18 @@ with sync_playwright() as p:
     expect(panel).to_have_count(0)
 
     # Late results must not repopulate the next session, even for the same image ID.
+    await_hide = """async () => {await qa.emit('window-hidden'); await qa.emit('window-shown')}"""
+    page.evaluate('qa.holdImage=true')
+    item.hover()
+    item.get_by_role('button', name='查看大图 (Space)').click()
+    page.wait_for_function('!!qa.finishImage')
+    page.evaluate(await_hide)
+    expect(panel).to_have_count(0)
+    page.evaluate('qa.holdImage=false')
     open_image()
+    expect(preview).to_have_attribute('src', '/mock-image.svg')
+    page.evaluate('qa.finishImage()')
+    expect(preview).to_have_attribute('src', '/mock-image.svg')
     page.evaluate('qa.hold=true')
     preview.dblclick()
     page.wait_for_function('!!qa.finish')
@@ -261,7 +273,6 @@ with sync_playwright() as p:
     assert page.evaluate('qa.reads') == 3
     page.keyboard.press('Enter')
     expect(image).to_be_visible()
-    await_hide = """async () => {await qa.emit('window-hidden'); await qa.emit('window-shown')}"""
     page.evaluate(await_hide)
     page.evaluate('qa.hold=false')
     open_image()
