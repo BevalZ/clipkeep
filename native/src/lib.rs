@@ -3220,7 +3220,8 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     // The setup closure is installed before build() gives us the AppHandle.
     // Pass it the prepared paths and recovery handle once, before run().
-    let (send, startup) = std::sync::mpsc::sync_channel::<Startup>(1);
+    let prepared = std::sync::Arc::new(Mutex::new(None));
+    let startup = prepared.clone();
     let app = builder
         // With WebView2 focused, Tauri's default device filter can starve the host process's
         // WH_KEYBOARD_LL hook. Always keeps Win+V observable inside our own window too.
@@ -3236,7 +3237,7 @@ pub fn run() {
                 data_dir, lan_dir, portable_data, database,
                 #[cfg(windows)]
                 exe,
-            } = startup.try_recv()?;
+            } = startup.lock().unwrap().take().expect("storage not prepared");
             let settings_file = SettingsFile::new(&data_dir);
             #[cfg(windows)]
             win::start_hotkey_diagnostics(&data_dir);
@@ -3480,7 +3481,8 @@ pub fn run() {
     // build() initializes single-instance handling. Only the primary instance
     // may touch history. run() creates the hidden WebView before calling setup.
     let storage = Startup::begin(app.handle()).expect("error preparing ClipFerry storage");
-    send.send(storage).expect("missing ClipFerry setup");
+    *prepared.lock().unwrap() = Some(storage);
+    drop(prepared);
     app.run(|_, _| {});
 }
 
