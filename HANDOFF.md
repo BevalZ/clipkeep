@@ -14,6 +14,8 @@
 
 ### 去重验证
 
+**主分支 CI 已通过。** 实现提交 [`87d4a64`](https://github.com/BevalZ/clipkeep/commit/87d4a64c39f49420179056939890d7ec7835b3c9) 于 2026-12-30 推送 main。[CI 52782866423](https://github.com/BevalZ/clipkeep/actions/runs/52782866423) 于 15:44:23 UTC 完成，结论 `success`，`gh run watch 52782866423 --interval 15 --exit-status --compact` 退出码 0。Windows、storage、browser、Android 四项全部通过，[Windows 测试](https://github.com/BevalZ/clipkeep/actions/runs/52782866423/job/163375992888) 172 项通过、1 项默认忽略。Android 为现有工作流自动检查。后续仅回填本节和 SPEC 完成状态，[main 最新 CI](https://github.com/BevalZ/clipkeep/actions/workflows/ci.yml?query=branch%3Amain) 可按提交核对。
+
 在仓根执行。环境为 Manjaro Linux x86_64、Rust 1.101.0、Node 22.23.5、Python 3.14、Playwright 及 Chromium。初次缺少 `cc`，改用本机已有的 GCC、pkg-config 和 Playwright 环境。核心测试早期失败源于表名清单，已将新表和仅存整数 ID 的断言加入 [search_contract](native/core-tests/tests/search_contract.rs)，并在只读连接验证预览。以下是最终退出码。
 
 | 命令 | 退出码 | 核验 |
