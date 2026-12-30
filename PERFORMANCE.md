@@ -1,5 +1,56 @@
 # 性能优化与基准
 
+## 性能第二轮
+
+### 第二轮复现
+
+2026-12-30，基线为第一轮收尾 `61edbb0`，候选为 `5463fb8`。用 `43cc1cc` 中的[种子生成器](native/core-tests/src/bin/storage_perf/panel.rs)与[桌面探针](ui/tests/startup/)测量。探针只改 `git archive` 导出的副本，正式程序不采样。两次独立的订阅试验只比较 `61edbb0` 与 `c14da74`。
+
+- **桌面环境**　Manjaro Linux x86_64，内核 7.3.9，WebKitGTK 2.54.5、GTK 3.24.52、xfwm4 4.20.0、独立 Xvfb 和 D-Bus 会话。1280×800、96 dpi、DPR 1、软件渲染、关闭合成和 DMABUF，虚拟屏无可比的物理刷新率。固定 400×600、标准密度、浅色，轻透背景 88%，关闭启动检查更新。Rust 1.101.0、GCC 16.2.1、Node 22.23.5、Python 3.14.10、psutil 7.2.2。**Windows WebView2、Win+V、工作集和私有提交量未测**。Windows 编译和 CI 仅验证构建与测试。
+- **输入**　固定序号 0…99,999，100 条置顶。每十条一张图，10,000 对原图和缩略图，最新图 3840×2160，其余 96×64，带已存图片文字。核对种子和每份正式副本的行数、图片、置顶和文件数。数据在 tmpfs，未清系统页缓存。每轮重启进程并复用该版本和材质的独立资料目录。第 0 轮首次启动单列，后续 21 轮奇数正序、偶数逆序。各列按升序第 11 和第 20 个取 p50/p95，配对差先按轮算候选减基线。
+- **端到端**　从启动进程或发出桌面热键起，到输入框获得焦点、首条 ID 99002 可见且经过下一帧。对首次映射的窗口在原生 show 后等 80 ms 模拟一次桌面激活，包含在启动计时中。热键唤起、隐藏和最小化启动均不用激活辅助。每次 show 只允许一次首屏读取，取 81 行含探测行，校验显示次数、窗口数、尺寸、材质和监听数。隐藏时同时检查原 GTK 窗口与编辑框焦点，退出后等待进程树结束。
+- **查询和滚动**　唤起后等 350 ms，依次输入 `00000017`、`/img `，每 80 行翻至 640，再查 `/ocr 票据`。期望首条依次为 18、99991、99991 − 10 × 偏移、99991。核对查询、偏移、行数、首 ID、实际可见、焦点和单次请求。总耗时含既有 100 ms 输入防抖或触底等待。首屏及查询 IPC 从调用到返回，渲染从返回到可见后的帧。随后 10 秒按 0 → 30000 → 0 px 滚动，每轮单算帧间隔 p95 和超过 50 ms 次数。
+- **内存**　psutil 约每 50 ms 遍历一次应用及递归子进程，先读 RSS，再并发读 USS，进程消失则丢弃这次遍历。对每个时窗分别取样本中位数，至少 5 次。峰值按每次遍历的合计取最大值，同时保留那次的主进程及子进程分量。单位 MiB，RSS 会重复计算共享页，USS 只计独占驻留页。两个指标的峰值时刻可不同。
+
+从仓根运行。需要已有的前端依赖、Playwright Chromium、Tauri Linux 编译环境、PyGObject、psutil、xfwm4、xdotool、xauth、Xvfb 和 dbus-run-session。只在隔离桌面输入模拟按键。使用新建的临时目录，基线托盘会启动大量 WebKit 子进程，需预留内存。
+
+```bash
+set -e
+d=$(mktemp -d)
+p=ui/tests/startup
+cargo run --locked --release --manifest-path native/core-tests/Cargo.toml --bin storage_perf -- "$d/seed" 100000 --desktop-seed
+python3 -B "$p/instrument.py" "$d" 61edbb0 before
+python3 -B "$p/instrument.py" "$d" c14da74 parallel
+python3 -B "$p/instrument.py" "$d" 5463fb8 final
+cp -a "$d/before" "$d/original"
+sh "$p/desktop.sh" "$d" listeners original parallel --scenes quick --rounds 21
+sh "$p/desktop.sh" "$d" listeners2 before parallel --scenes quick --rounds 21
+sh "$p/desktop.sh" "$d" themes before final final-mist final-pure --scenes full --rounds 21
+sh "$p/desktop.sh" "$d" classic before final --scenes full --rounds 21
+sh "$p/desktop.sh" "$d" hidden before final --scenes text image ocr settings tray --cycles 100 --rounds 1
+sh "$p/desktop.sh" "$d" guards before final --scenes guard --rounds 1
+python3 -B "$p/report.py" "$d/results" --collect "$d/listeners" "$d/listeners2" "$d/themes" "$d/classic" "$d/hidden"
+for run in 1 2
+do
+  python3 -B "$p/retention.py" 61edbb0
+  python3 -B "$p/retention.py" 5463fb8 --check
+done
+```
+
+### 订阅与启动顺序
+
+两次 quick 各 21 对，仅并行注册 11 个独立的面板事件。第 1 次订阅耗时从 25/30 降到 20/26 ms，18 对更快。第 2 次从 26/32 降到 20/26 ms，19 对更快。首屏 p50 分别从 1215.62 到 1219.11、从 1245.16 到 1228.19 ms，方向不一致。保留可复现的订阅阶段收益，不能据此推断整机启动提速。
+
+- `c14da74` 先完成订阅再读初始可见性，保留可见性代数检查和预备输入框。失败或卸载时解绑已成功和迟到的监听器。模拟 IPC 覆盖注册期间的首字、迟到的可见性结果、重复显示、失败与卸载。原有隐藏再显示的撤销计时、搜索、选择及焦点回归通过。
+- `167c159` 在单实例检查后准备路径，利用隐藏 WebView 初始化时间执行一次数据库检查与恢复。`226dc00` 只交接一次路径和线程句柄，复用已解析的可执行文件路径。启动只加载一次设置，独立历史读连接保留。等待恢复完成后才取图片引用并清理，随后初始化历史读取、处理过期记录，再启动采集。没有将旧引用表交给并发写入后的清理任务。
+- guard 在一次性副本上对基线与候选各测两次。设为待删的 ID 11 原图和缩略图保留，人工孤儿文件被清理。隐藏后复制的合成文本进入历史，第二实例只唤起主实例且不建数据目录，最小化启动时原编辑框无失焦。guard 不混入计时。
+
+### 隐藏后的对象回收
+
+Playwright 1.66.1、Chromium 158.0.8127.88、生产构建和模拟 IPC，独立于 WebKitGTK 桌面采样。文本、图片、已存图片文字、设置各做两次 100 轮，每 10 轮隐藏后请求两次 GC，用 WeakRef 逐项检查。每版 80 个采样点。基线每个点均留下 1 条首次渲染的记录，文本组另留下 1 个含 4000 项的 JSON 根对象。两版的 DOM、图片、编辑器及草稿均无跟踪对象残留。候选在全部 80 个点的所有跟踪计数为零。
+
+`5463fb8` 将循环内的拖动结束回调改为不捕获首行的函数。关闭文本预览时清空内容后重新读取惰性计算值，释放上次正文、解析结果和 URL。定位用的独立大文本堆快照中，390,902 字节合成 JSON 的 4000 个不同标记降至 0。正式回归用相同项数的另一份合成文本，检查 JSON 根对象。拖拽排序仍通过。此实验只证明被跟踪对象的可达性变化，不能据此换算进程内存降幅。
+
 ## 性能第一轮
 
 2026-12-30 UTC，按 [THEME_PLAN §5](THEME_PLAN.md#5-主题完成后的两轮性能优化) 对照主题完成时的 [`db337a4`](https://github.com/BevalZ/clipkeep/commit/db337a4bfefb34650db77aa7e928fca351d739e0) 与 [`bbc218e`](https://github.com/BevalZ/clipkeep/commit/bbc218e8c4b73d5e3ee1d0684d5eb596e245a035)。候选包含 [`cffcbed`](https://github.com/BevalZ/clipkeep/commit/cffcbed6a572bb38e8fdb0b36974a5022693be68) 的取消补读修复。[`850cacb`](https://github.com/BevalZ/clipkeep/commit/850cacb3675945439a17e6a1b286a22dcb5debe8) 保存了[采集脚本](ui/tests/scroll_benchmark.py)、[逐轮数据](ui/tests/scroll_db337a4_bbc218e.csv)和回归。两版各 18 个插桩源文件与当时测量副本逐字节相同。

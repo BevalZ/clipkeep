@@ -21,6 +21,7 @@ def peaks(run):
         result["peak_" + metric] = sweep[index]
         result["peak_main_" + metric] = sweep[index - 2]
         result["peak_children_" + metric] = sweep[index - 1]
+    assert result["peak_rss"] == run["peak"] and result["peak_uss"] == run["peak_uss"]
     return result
 
 
@@ -131,19 +132,33 @@ def compare(rows, base, candidate):
               f"{quantiles(b[1:]):>15s} {quantiles(diff):>13s} {sum(d < 0 for d in diff):5d}")
 
 
+def check_samples(rows, revisions):
+    # A resumed run may use a new directory. Do not silently mix revisions,
+    # materials or independently sampled process peaks when joining the files.
+    for row in rows:
+        build, _, material = row["variant"].partition("-")
+        assert (material or "classic") == row["material"], row["variant"]
+        assert row["revision"] == revisions.setdefault(build, row["revision"]), build
+        if row["scene"] == "quick":
+            assert int(row["reads"]) == 2
+            continue
+        assert int(row["early_n"]) >= 5 and int(row["late_n"]) >= 5
+        for metric in ("rss", "uss"):
+            total = float(row["peak_" + metric])
+            components = float(row["peak_main_" + metric]) + float(row["peak_children_" + metric])
+            assert abs(total - components) < .001
+
+
 def report(folder):
     with (folder / "timings.csv").open() as f:
         rows = list(csv.DictReader(f))
     assert rows
+    revisions = {}
+    check_samples(rows, revisions)
     for row in rows:
         assert row["scene"] in ("quick", "full")
         if row["scene"] == "full":
-            assert int(row["early_n"]) >= 5 and int(row["late_n"]) >= 5
             assert int(row["frames"]) > 0 and int(row["reads"]) >= 13
-            for metric in ("rss", "uss"):
-                total = float(row["peak_" + metric])
-                components = float(row["peak_main_" + metric]) + float(row["peak_children_" + metric])
-                assert abs(total - components) < .001
     for series in sorted({r["series"] for r in rows}):
         group = [r for r in rows if r["series"] == series]
         variants = sorted({r["variant"] for r in group})
@@ -156,6 +171,7 @@ def report(folder):
                 compare(group, v.split("-")[0], v)
     with (folder / "hidden.csv").open() as f:
         rows = list(csv.DictReader(f))
+    check_samples(rows, revisions)
     print("\n9–10 s, MiB at cycles 0 / 50 / 100, RSS and USS")
     variants = sorted({r["variant"] for r in rows})
     assert len(variants) >= 2
@@ -166,8 +182,8 @@ def report(folder):
             for n in ("0", "1"):
                 seq = [r for r in part if r["variant"] == variant and r["run"] == n]
                 assert [int(r["cycle"]) for r in seq] == list(range(0, 101, 10))
-                assert all(int(r["nodes"]) + int(r["preview"]) + int(r["rows"]) == 0 and
-                           int(r["early_n"]) >= 5 and int(r["late_n"]) >= 5 for r in seq)
+                assert all(r["nodes"] == r["preview"] == r["rows"] == "0" for r in seq)
+                assert {int(r["reads"]) for r in seq} == ({1} if scene in ("text", "tray") else {2})
                 expected = ("2", "17") if scene == "tray" and variant != "before" else ("1", "12")
                 assert {(r["windows"], r["listeners"]) for r in seq} == {expected}
                 print(scene, variant, n, *(f"{float(row[key]):.1f}" for key in ("late_rss", "late_uss")
