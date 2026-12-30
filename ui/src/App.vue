@@ -513,6 +513,8 @@ async function reload(keepScroll = false) {
   cancelRead();
   const seq = loadSeq;
   const request = startRead();
+  const stillCurrent = () => windowShown.value && page.value === "list" &&
+    seq === loadSeq && activeRead === request;
   historyError.value = "";
   if (!clips.value.length && pendingLocation === null) resultsPending.value = true;
   const prev = keepScroll ? (listEl.value?.scrollTop ?? 0) : 0;
@@ -538,7 +540,7 @@ async function reload(keepScroll = false) {
       ? api.previewCleanClips(scope.value, activeGroup.value, query.value, limit, request)
       : { rows: await api.listClips(scope.value, activeGroup.value, query.value, offset, limit, request), preview: null };
     let result = await readPage(Math.min(pageLimit + 1, MAX_LIST_ROWS));
-    if (seq !== loadSeq) return;
+    if (!stillCurrent()) return;
     // The chosen result may have crossed a page boundary while new matching
     // records arrived. Re-read one bounded neighborhood by ID instead of
     // loading every match from the beginning.
@@ -553,21 +555,26 @@ async function reload(keepScroll = false) {
       ])];
       pageLimit = MAX_LIST_ROWS;
       let found = false;
+      // A cancelled IPC can still resolve. Never reuse its request ID with
+      // the next view's query, even if the old result missed the target.
       for (const candidate of candidates) {
+        if (!stillCurrent()) return;
         offset = candidate;
         result = await readPage(pageLimit);
+        if (!stillCurrent()) return;
         if (result.rows.some((c) => c.id === resume.id)) {
           found = true;
           break;
         }
       }
       if (!found) {
+        if (!stillCurrent()) return;
         offset = originalOffset;
         pageLimit = originalPageLimit;
         result = await readPage(pageLimit);
+        if (!stillCurrent()) return;
       }
     }
-    if (seq !== loadSeq) return;
     const { rows, preview } = result;
     if (offset && !rows.length && !resume) {
       restoreScroll = 0;
@@ -615,7 +622,7 @@ async function reload(keepScroll = false) {
     };
     if (centeredTop === null) scrollTop.value = keepScroll && !resume ? prev : restoreTop();
     await nextTick();
-    if (!windowShown.value || seq !== loadSeq) return;
+    if (!stillCurrent()) return;
     if (centeredTop !== null || (resume?.located && selected.value >= 0)) {
       centerLocation();
       await nextTick();

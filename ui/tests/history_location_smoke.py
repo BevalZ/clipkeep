@@ -27,7 +27,15 @@ mockIPC(async (cmd, args={}) => {
       const index = qa.snapshots = (qa.snapshots || 0) + 1;
       qa.wake.push(() => resolve([{...qa.historyRows[0], preview:'快照-' + index}]));
     });
-    if (query === '大量') return qa.historyRows.slice(offset, offset + limit);
+    if (query === '大量') {
+      const rows = (qa.matches ?? qa.historyRows).slice(offset, offset + limit);
+      if (limit === 1000 && offset === qa.holdOffset) {
+        qa.holdOffset = null;
+        qa.heldRequest = args.request;
+        return new Promise(resolve => { qa.release = () => resolve(rows); });
+      }
+      return rows;
+    }
     if (query === '延迟') return new Promise(resolve => { qa.finish = () => resolve([qa.historyRows[500]]); });
     if (query === '失败') throw '无法读取';
     const rows = query === '早期' ? qa.historyRows.filter(c => [5200,5101].includes(c.id))
@@ -47,6 +55,77 @@ mockIPC(async (cmd, args={}) => {
   return false;
 }, {shouldMockEvents:true});
 '''
+
+
+def check_neighbor_reads(page, search, rows):
+    """A cancelled read can still resolve. Count every list call with its old request ID."""
+    chosen = page.locator('.item.selected')
+    page.mouse.move(1, 1)
+    for action, offset in [('hide', 0), ('reopen', 0), ('search', 0), ('search', 920), ('resume', 0)]:
+        search.fill('大量')
+        expect(chosen).to_have_attribute('data-id', '7000')
+        page.keyboard.press('Control+j')
+        expect(page.locator('.item.located')).to_have_attribute('data-id', '7000')
+        # The original match is now outside both the first page and the first
+        # 1000-row neighborhood. Also cover a miss in the second one.
+        page.evaluate("""offset => {
+            qa.matches = Array.from({length:offset === 920 ? 2005 : 1005}, (_, i) => ({
+                ...qa.historyRows[0], id:10000+i, preview:'新增-' + i
+            })).concat(qa.historyRows);
+            qa.holdOffset = offset;
+            qa.release = null;
+            qa.calls = [];
+        }""", offset)
+        page.keyboard.press('Alt+ArrowLeft')
+        page.wait_for_function('!!qa.release')
+        if action in ('hide', 'reopen'):
+            page.evaluate('qa.emit("window-hidden")')
+            expect(rows).to_have_count(0)
+            if action == 'reopen':
+                # A new list and keyboard target already exist when the old IPC resolves.
+                page.evaluate('qa.emit("window-shown")')
+                expect(chosen).to_have_attribute('data-id', '7000')
+                page.keyboard.press('ArrowDown')
+                expect(chosen).to_have_attribute('data-id', '6999')
+        elif action == 'search':
+            search.fill('早期')
+            expect(rows).to_have_count(2)
+            page.keyboard.press('ArrowDown')
+            expect(chosen).to_have_attribute('data-id', '5101')
+
+        # Drain the resolved IPC, Vue patch and any synchronous follow-up calls.
+        page.evaluate("""() => {
+            qa.release();
+            return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }""")
+        if action == 'hide':
+            expect(rows).to_have_count(0)
+            page.evaluate('qa.emit("window-shown")')
+            expect(chosen).to_have_attribute('data-id', '7000')
+            page.keyboard.press('ArrowDown')
+        expected = {'hide': ('', 6999), 'reopen': ('', 6999),
+                    'search': ('早期', 5101), 'resume': ('大量', 7000)}
+        query, target = expected[action]
+        expect(search).to_have_value(query)
+        expect(search).to_be_focused()
+        expect(chosen).to_have_attribute('data-id', str(target))
+        page.keyboard.press('Enter')
+        assert page.evaluate('qa.calls.filter(c=>c.cmd==="paste_clip").map(c=>c.args.id)') == [target]
+        reads, cancels = page.evaluate("""() => {
+            const calls = qa.calls.filter(c => c.args.request === qa.heldRequest);
+            return [calls.filter(c => c.cmd==='list_clips').map(({args:a}) => [a.query,a.offset,a.limit]),
+                    calls.filter(c => c.cmd==='cancel_history_read').length];
+        }""")
+        expected_reads = [['大量', 0, 81], ['大量', 0, 1000]]
+        if action == 'resume' or offset == 920:
+            expected_reads.append(['大量', 920, 1000])
+        assert cancels == int(action != 'resume')
+        assert reads == expected_reads, (action, offset, reads)
+        page.evaluate('qa.matches = null; qa.release = null')
+        if query:
+            search.fill('')
+        expect(rows.first).to_have_attribute('data-id', '7000')
+    page.evaluate('qa.calls=[]')
 
 
 def check_card_layout(page, history, rows):
@@ -183,6 +262,7 @@ with sync_playwright() as p:
         assert abs(delta) <= 1, (text, delta)
         assert rows.count() < 24
 
+    check_neighbor_reads(page, search, rows)
     check_card_layout(page, history, rows)
     expect(rows.first).to_contain_text('记录-0')
     search.fill('早期')
