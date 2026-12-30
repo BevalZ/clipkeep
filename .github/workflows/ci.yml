@@ -22,7 +22,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build only the native EDIT and SendInput test fixture
         run: cargo build --locked --manifest-path native/tests/window-fixture/Cargo.toml --bin focus_probe
-      - run: python -m pip install playwright==1.65.2 comtypes==1.5.1 pywin32==312
+      - run: python -m pip install playwright==1.65.2 comtypes==1.5.1 pywin32==312 pillow==12.2.0
       - name: Public v0.21.0 portable EXE - Alt, original carets, shortcuts, dedup and image filters
         shell: pwsh
         run: |
@@ -32,6 +32,13 @@ jobs:
           '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
           'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
           python -Bu native/tests/preview_qa.py native/tests/window-fixture/target/debug/focus_probe.exe
+      - name: Save synthetic Windows QA screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-021-windows
+          path: ${{ runner.temp }}/preview-evidence/*.png
+          if-no-files-found: warn
 
   upgrades:
     needs: preview

@@ -2,7 +2,9 @@
 import os
 import shutil
 import win32clipboard
+import win32gui
 import pywintypes
+from PIL import ImageGrab
 from public_assets import runner_temp, public_exe, check
 from pathlib import Path
 from contextlib import closing, contextmanager
@@ -76,7 +78,10 @@ def find(kind=None, name=None, focused=False):
         cond = client.CreateAndCondition(cond, term)
     return desktop().FindFirst(4, cond)
 
-def menu_mode(label):
+GUI_SYSTEMMENUMODE = 0x08
+MENU_FLAGS = 0x04 | GUI_SYSTEMMENUMODE | 0x10
+
+def menu_mode(label=None):
     # GUITHREADINFO with six window handles and the caret rectangle.
     class Gui(c.Structure):
         _fields_ = [('cbSize', c.c_uint), ('flags', c.c_uint),
@@ -85,8 +90,9 @@ def menu_mode(label):
     g=Gui()
     g.cbSize=c.sizeof(Gui)
     assert user32.GetGUIThreadInfo(0, c.byref(g))
-    print(label,'flags',hex(g.flags),'focus',g.handles[1])
-    return bool(g.flags & (4 | 8 | 16))
+    if label:
+        print(label,'flags',hex(g.flags),'focus',g.handles[1],'menu owner',g.handles[3])
+    return g.flags & MENU_FLAGS
 
 def send(events):
     assert foreground()
@@ -109,13 +115,37 @@ def read_copy():
         win32clipboard.CloseClipboard()
 
 
-def alt_space():
-    # The OS may show its window menu. It must never activate an app action.
+def alt_space(context):
+    # The first Esc can close the dropdown but leave Windows in system menu
+    # mode. Never send a blind second Esc to the app (it would close the UI).
+    hwnd = user32.GetForegroundWindow()
+    assert not menu_mode(context+' before Alt+Space')
     press(18, 32)
-    if menu_mode('Alt+Space'):
-        print('Windows system menu appeared, dismissing with Esc')
+    for attempt in (1, 2):
+        state = menu_mode(context+' Alt+Space')
+        if not state:
+            break
+        assert state & GUI_SYSTEMMENUMODE and user32.GetForegroundWindow() == hwnd, context
+        print(context, 'dismissing Windows system menu, Esc', attempt)
         press(27)
-        assert not menu_mode('after dismissing Windows menu')
+        deadline = time.monotonic() + (0.5 if attempt == 1 else 2)
+        while menu_mode() and time.monotonic() < deadline:
+            time.sleep(.05)
+    assert not menu_mode(context+' after Alt+Space cleanup'), context
+    assert user32.GetForegroundWindow() == hwnd, context
+
+
+def screenshot(name, *, edit=False):
+    # Only the synthetic foreground window on the disposable desktop.
+    pid = target.process.pid if edit else app.pid
+    hwnd = user32.GetForegroundWindow()
+    assert keys.call('foreground-process') == pid
+    image = ImageGrab.grab(bbox=win32gui.GetWindowRect(hwnd), all_screens=True)
+    assert user32.GetForegroundWindow() == hwnd
+    folder = runner_temp() / 'preview-evidence'
+    folder.mkdir(exist_ok=True)
+    image.save(folder / (name + '.png'))
+    print('Screenshot', name + '.png')
 
 
 def value(control):
@@ -176,6 +206,9 @@ def diagnose():
         print('DB id,kind,size,favorite,pending', rows(
             'SELECT id,kind,size,favorite,delete_at IS NOT NULL FROM clips ORDER BY id'))
     if foreground():
+        screenshot('failure')
+        if menu_mode('failure'):
+            return  # UI Automation may block while a native menu is active.
         items = desktop().FindAll(4, client.CreateTrueCondition())
         for n in range(min(80,items.Length)):
             child = items.GetElement(n)
@@ -272,16 +305,21 @@ def verify_filters():
         assert favorites()==wanted
         print('PASS Ctrl+S',label,'favorite ids',favorites())
 
-    for first,second,wanted in [('/img','/size>1MB',[(11,)]),('/size>1MiB','/img',[]),
-                                ('/img','/size<1MB',[(12,)])]:
+    for label, first, second, wanted in [
+            ('large', '/img', '/size>1MB', [(11,)]),
+            ('reverse', '/size>1MiB', '/img', []),
+            ('small', '/img', '/size<1MB', [(12,)])]:
         query_for(first,second,1)
         select(first+' '+second,wanted)
+        screenshot('filter-' + label)
 
     query_for('/img','/size>1KB',2)
     press(40)
     select('Down to large image #11',[(11,), (12,)])
+    screenshot('filter-down')
     press(38)
     select('Up to small image #12',[(11,)])
+    screenshot('filter-up')
     assert rows('SELECT COUNT(*) FROM clips WHERE delete_at IS NULL')==[(5,)]
     assert rows('PRAGMA quick_check')==[('ok',)]
     print('PASS combined image and size filters, both orders, large text excluded')
@@ -295,8 +333,9 @@ def run():
         seq=user32.GetClipboardSequenceNumber()
         original=rows('SELECT * FROM clips ORDER BY id')
         press(18,13)
+        assert not menu_mode('list after Alt+Enter')
         press(17,18,68)
-        alt_space()
+        alt_space('list')
         assert foreground() and find(50004, focused=True)
         assert not find(50000,'拆分')
         assert target.call('text')==before
@@ -307,12 +346,15 @@ def run():
         for combo in [(18,37),(18,13),(17,18,68)]:
             press(*combo)
             assert find(50000,'拆分'), combo
-        alt_space()
+        alt_space('preview')
         assert find(50000,'拆分')
+        assert target.call('text')==before and user32.GetClipboardSequenceNumber()==seq
+        assert rows('SELECT * FROM clips ORDER BY id')==original
         print('PASS preview Alt+Left, Alt+Enter, Ctrl+Alt+D, Alt+Space, no split')
         press(18)
         picker()
         print('PASS single Alt opened the picker in WebView2')
+        screenshot('split')
         press(46)
         press(17,68)
         press(17,13)
@@ -334,6 +376,7 @@ def run():
         picker()
         press(50)
         check_paste(0,before,phone)
+        screenshot('phone-caret', edit=True)
         print('PASS copy kept the picker open and 2 pasted only the phone at the caret')
         before=show(1)
         press(115)
@@ -342,6 +385,7 @@ def run():
         press(40)
         press(13)
         check_paste(1,before,address)
+        screenshot('address-caret', edit=True)
         print('PASS F4, Down, Down and Enter pasted only the address into the other control')
         before=show(0)
         press(113)
@@ -394,13 +438,14 @@ def run():
                             ('Alt+Enter',(18,13)), ('Ctrl+Space',(17,32)), ('Shift+Space',(16,32)),
                             ('Alt+Space',(18,32)), ('F4',(115,)), ('Delete',(46,)), ('Ctrl+D',(17,68))]:
             if name=='Alt+Space':
-                alt_space()
+                alt_space('dedup')
             else:
                 press(*combo)
             assert not menu_mode('after '+name)
             assert find(50000,'确认清理全部',True).CurrentIsEnabled,name
             assert rows('SELECT * FROM clips ORDER BY id')==saved,name
             print('PASS focused dedup confirmation',name,'both rows unchanged')
+        screenshot('dedup')
         press(27)
         wait('return to search',lambda: find(50004,focused=True))
         assert rows('SELECT * FROM clips ORDER BY id')==saved
