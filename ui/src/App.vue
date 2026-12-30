@@ -1308,6 +1308,7 @@ function transferOcrResult(paste: boolean, selection?: "copy" | "cut") {
 }
 
 function discardPreview() {
+  const wasText = previewClip.value?.kind === "text";
   previewGeneration++;
   previewClip.value = null;
   previewImageSrc.value = "";
@@ -1323,6 +1324,13 @@ function discardPreview() {
   jsonFormatted.value = false;
   fullText.value = "";
   draftText.value = "";
+  if (wasText) {
+    // Once the panel disappears Vue no longer reads these lazy caches.
+    // Replace the previous text, parsed JSON and URL with their empty values.
+    void previewJsonValue.value;
+    void previewDisplayText.value;
+    void previewUrl.value;
+  }
 }
 
 function exitPreview() {
@@ -1792,6 +1800,11 @@ async function ignoreSource(name: string) {
   } catch (error) { reportFocusError(error); }
 }
 
+// An inline dragend callback cached inside v-for keeps the first row alive.
+function endPinDrag() {
+  pinDrag.value = null;
+}
+
 function dragPin(c: Clip, event: DragEvent) {
   if (!canSortPins.value || !c.pinned || !event.dataTransfer) return;
   pinDrag.value = c.id;
@@ -1801,7 +1814,7 @@ function dragPin(c: Clip, event: DragEvent) {
 
 async function dropPin(c: Clip) {
   const id = pinDrag.value;
-  pinDrag.value = null;
+  endPinDrag();
   if (!id || id === c.id || !canSortPins.value || !c.pinned) return;
   const ids = clips.value.filter((row) => row.pinned).map((row) => row.id);
   const from = ids.indexOf(id);
@@ -2242,7 +2255,7 @@ function onHidden() {
   knownTags.value = [];
   sequenceIndex.value = -1;
   closeDetails();
-  pinDrag.value = null;
+  endPinDrag();
   clearSelection();
   showPause(0);
   ++visibilityGeneration;
@@ -2692,7 +2705,7 @@ onUnmounted(() => {
           @dragstart="dragPin(c, $event)"
           @dragover="pinDrag && c.pinned && $event.preventDefault()"
           @drop.prevent="dropPin(c)"
-          @dragend="pinDrag = null"
+          @dragend="endPinDrag"
           @contextmenu="openClipMenu(c, $event)"
         >
           <div class="body" :class="{ 'image-body': c.kind === 'image' && c.thumb, annotated: c.note || c.template }">
