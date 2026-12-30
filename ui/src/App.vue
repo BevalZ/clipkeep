@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { listen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
 import { api, loadAppearanceSettings, loadUi, saveUi, type BatchAction, type CleanPreview, type Clip, type Density, type Group, type LanPeer, type OcrDraft, type Scope, type TemplatePreview } from "./api";
 import {
   applySuggestion,
@@ -281,7 +281,6 @@ function rememberCard() {
     located: centeredTop !== null && locatedId.value === row.id,
   };
 }
-const unlisteners: UnlistenFn[] = [];
 
 const groupName = (id: number | null) => groups.value.find((g) => g.id === id)?.name ?? null;
 
@@ -2385,29 +2384,60 @@ function preventNativeContextMenu(event: MouseEvent) {
   event.preventDefault();
 }
 
+const unlisteners: UnlistenFn[] = [];
+let listening = true;
+
+function stopListening() {
+  listening = false;
+  window.removeEventListener("keydown", onKey);
+  window.removeEventListener("click", closeMenus);
+  document.removeEventListener("contextmenu", preventNativeContextMenu);
+  for (const off of unlisteners.splice(0)) off();
+}
+
+async function subscribe<T>(event: string, handler: EventCallback<T>) {
+  const off = await listen<T>(event, (e) => {
+    if (listening) handler(e);
+  });
+  // A sibling can fail or the component can disappear while IPC is pending.
+  if (listening) unlisteners.push(off);
+  else off();
+}
+
 onMounted(async () => {
   const initialGeneration = visibilityGeneration;
   window.addEventListener("keydown", onKey);
   window.addEventListener("click", closeMenus);
   if (import.meta.env.PROD) document.addEventListener("contextmenu", preventNativeContextMenu);
-  unlisteners.push(
-    await listen<string | null>("clips-changed", (e) => historyChanged(e.payload)),
-    await listen("groups-changed", () => { if (windowShown.value) void reloadGroups(); }),
-    await listen("window-hidden", onHidden),
-    await listen<boolean>("window-shown", (e) => onShown(e.payload ?? false)),
-    await listen<boolean>("rename-safe-mode-changed", (e) => { preserveExplorerRename.value = e.payload; }),
-    await listen<string>("focus-error", (e) => reportFocusError(e.payload)),
-    await listen("open-about", () => openSettings(true)),
-    await listen("settings-changed", syncSettings),
-    await listen<string>("lan-sync-error", (e) => { if (windowShown.value) flash(`自动发送失败：${e.payload}`); }),
-    await listen<number>("capture-paused-changed", (e) => { if (windowShown.value) showPause(e.payload); }),
-    await listen("sequence-next", () => pasteNext()),
-  );
+  try {
+    await Promise.all([
+      subscribe("window-hidden", onHidden),
+      subscribe<boolean>("window-shown", (e) => onShown(e.payload ?? false)),
+      subscribe<string | null>("clips-changed", (e) => historyChanged(e.payload)),
+      subscribe("groups-changed", () => { if (windowShown.value) void reloadGroups(); }),
+      subscribe<boolean>("rename-safe-mode-changed", (e) => { preserveExplorerRename.value = e.payload; }),
+      subscribe<string>("focus-error", (e) => reportFocusError(e.payload)),
+      subscribe("open-about", () => openSettings(true)),
+      subscribe("settings-changed", syncSettings),
+      subscribe<string>("lan-sync-error", (e) => { if (windowShown.value) flash(`自动发送失败：${e.payload}`); }),
+      subscribe<number>("capture-paused-changed", (e) => { if (windowShown.value) showPause(e.payload); }),
+      subscribe("sequence-next", () => pasteNext()),
+    ]);
+  } catch (error) {
+    if (listening) {
+      stopListening();
+      if (windowShown.value) onHidden();
+      console.error("监听窗口事件失败", error);
+    }
+    return;
+  }
+  if (!listening) return;
   const [visible, rename] = await Promise.all([api.isMainVisible(), api.getRenameSafeMode()]);
+  if (!listening) return;
   // Startup is a fallback for a show that happened before we subscribed.
   // Replaying it after a show/hide event resets the live query and focus.
   if (initialGeneration === visibilityGeneration && (visible || rename)) await onShown(rename);
-  await syncSettings();
+  if (listening) await syncSettings();
 });
 
 let settingsRead = 0;
@@ -2433,16 +2463,14 @@ async function syncSettings() {
 }
 
 onUnmounted(() => {
+  stopListening();
+  ++visibilityGeneration;
   cancelRead();
-  window.removeEventListener("keydown", onKey);
-  window.removeEventListener("click", closeMenus);
-  if (import.meta.env.PROD) document.removeEventListener("contextmenu", preventNativeContextMenu);
   window.clearTimeout(noticeTimer);
   window.clearTimeout(searchTimer);
   window.clearTimeout(scrollTimer);
   window.clearTimeout(undoTimer);
   listResize.disconnect();
-  unlisteners.forEach((u) => u());
 });
 </script>
 

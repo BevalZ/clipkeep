@@ -28,6 +28,26 @@ mockIPC(async (cmd,args={}) => {
   if(cmd==='hide_window') { await emit('window-hidden'); return; }
   return null;
 },{shouldMockEvents:true});
+if (location.search.includes('holdListeners')) {
+  // Hold independent acknowledgements after native registration. A show can
+  // arrive between registration and the final subscription acknowledgement.
+  const send = window.__TAURI_INTERNALS__.invoke;
+  window.subs = {started:[], off:[], pending:{}};
+  window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+    if (cmd === 'plugin:event|unlisten') subs.off.push(args.event);
+    if (cmd !== 'plugin:event|listen' || args.event === 'update-state') return send(cmd, args);
+    const name = args.event;
+    subs.started.push(name);
+    if (name === 'settings-changed' && location.search.includes('fail')) {
+      return new Promise((_, reject) => { subs.fail = () => reject('registration failed'); });
+    }
+    const id = await send(cmd, args);
+    if (['clips-changed', 'settings-changed'].includes(name)) {
+      await new Promise(resolve => { subs.pending[name] = resolve; });
+    }
+    return id;
+  };
+}
 '''
 
 with sync_playwright() as p:
@@ -245,6 +265,70 @@ with sync_playwright() as p:
         else:
             expect(search).to_be_disabled()
         assert count('list_clips')==before
+    # No visibility snapshot until every listener is ready. In-flight callbacks
+    # and the fallback must not reset the same prepared input or repeat onShown.
+    def held(extra=""):
+        page.goto("http://127.0.0.1:1420/?holdListeners" + extra)
+        page.wait_for_function("subs.started.length === 11 && !!subs.pending['clips-changed'] && !!(subs.fail || subs.pending['settings-changed'])")
+        assert len(set(page.evaluate("subs.started"))) == 11
+        assert count("plugin:window|is_visible") == count("get_rename_safe_mode") == 0
+
+    held()
+    expect(search).to_be_focused()
+    page.keyboard.type("first")
+    event("window-shown", False)
+    expect(item).to_be_visible()
+    assert count("list_clips") == 1
+    page.evaluate("subs.pending['settings-changed']()")
+    assert count("plugin:window|is_visible") == 0
+    page.evaluate("subs.pending['clips-changed']()")
+    page.wait_for_function("qaCalls.some(c=>c.cmd==='get_settings')")
+    expect(search).to_have_value("first")
+    expect(search).to_be_focused()
+    assert count("list_clips") == count("plugin:window|is_visible") == 1
+
+    # A hide during registration wins over a stale visible snapshot.
+    held()
+    event("window-shown", False)
+    expect(item).to_be_visible()
+    event("window-hidden")
+    page.evaluate("Object.values(subs.pending).forEach(resolve=>resolve())")
+    page.wait_for_function("qaCalls.some(c=>c.cmd==='get_settings')")
+    expect(item).to_have_count(0)
+    assert count("list_clips") == count("plugin:window|is_visible") == 1
+
+    for scenario in ("fail", "unmount"):
+        held("&" + scenario)
+        failed = scenario == "fail"
+        if failed:
+            page.evaluate("subs.fail()")
+        else:
+            page.evaluate("document.querySelector('#app').__vue_app__.unmount()")
+        page.wait_for_function("subs.off.filter(n=>n!=='update-state').length === 9")
+        event("window-shown", False)
+        page.evaluate("Object.values(subs.pending).forEach(resolve=>resolve())")
+        page.wait_for_function("subs.off.length === subs.started.length + (subs.fail ? -1 : 1)")
+        off = page.evaluate("subs.off.filter(n=>n!=='update-state')")
+        assert len(set(off)) == len(off) == (10 if failed else 11), off
+        assert count("list_clips") == count("plugin:window|is_visible") == 0
+        assert count("get_settings") == count("get_rename_safe_mode") == 0
+
+    held("&fail")
+    event("window-shown", False)
+    expect(item).to_be_visible()
+    page.evaluate("subs.fail(); subs.pending['clips-changed']()")
+    page.wait_for_function("subs.off.length === 10")
+    expect(item).to_have_count(0)
+    event("window-shown", False)
+    assert count("list_clips") == 1 and count("plugin:window|is_visible") == 0
+
+    # Even a completed registration set must not resume an unmounted app.
+    held("&holdVisibility")
+    page.evaluate("Object.values(subs.pending).forEach(resolve=>resolve())")
+    page.wait_for_function("!!window.finishVisibility")
+    page.evaluate("document.querySelector('#app').__vue_app__.unmount(); finishVisibility(true)")
+    page.wait_for_function("subs.off.length === 12")
+    assert count("list_clips") == count("get_settings") == 0
     assert not errors, errors
     report={'result':'PASS','checks':['duplicate click/Enter/Ctrl+number suppressed','failure retry','hidden error shown next time','clipboard changed warning on reopen',
        'stale request cannot release new busy guard','Shift+Enter copy-only','Escape clears search before hide',
@@ -252,7 +336,8 @@ with sync_playwright() as p:
        'rename-safe mode disables search and leaves normal-mode autofocus intact',
        'early search preserves text, caret and IME without reading hidden history',
        'cancelled activation and Explorer rename discard early text',
-       'late startup visibility cannot clear input, reload hidden history or exit rename mode'],'pageErrors':errors}
+       'late startup visibility cannot clear input, reload hidden history or exit rename mode',
+       'parallel registration preserves early input and releases pending or failed subscriptions'],'pageErrors':errors}
     (out/'focus-ipc-smoke.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps(report,ensure_ascii=False))
     browser.close()
