@@ -9,7 +9,9 @@ from statistics import median
 MEMORY = ("processes", "main_rss", "children_rss", "rss", "main_uss", "children_uss", "uss")
 STAGES = ("pre_setup", "settings", "tray", "recovery", "await_db", "references", "gc",
           "history", "expiry", "show", "native_total")
-PAGES = ("search", "images", "page160", "page640", "ocr")
+IMAGE_PAGES = tuple(f"page{offset}" for offset in range(80, 641, 80))
+# probe.js issues these serially, one list read per query, before the scroll test.
+QUERIES = ("search", "images", *IMAGE_PAGES, "ocr")
 LOOPS = ("text", "image", "ocr", "settings", "tray")
 
 
@@ -84,9 +86,13 @@ def summary_rows(paths):
                 hidden, = run["hidden"]
                 assert hidden["listeners"] == 12 and hidden["windows"] == 1
                 assert len(run["native_reads"]) == hidden["reads"] + 1
-                for name in PAGES:
+                # Startup and wake precede the fixed query sequence. The trailing
+                # reads come from scrolling and do not belong to any query.
+                reads = run["native_reads"][2:2 + len(QUERIES)]
+                for name, read in zip(QUERIES, reads, strict=True):
                     result = run["results"][name]
                     row.update((name + "_" + key, result[key]) for key in ("total", "ipc", "render"))
+                    row[name + "_read"] = read
                 row.update(run["results"]["scroll"])
                 row.update(peaks(run))
                 row.update(snapshot(run, hidden))
@@ -158,7 +164,14 @@ def report(folder):
     for row in rows:
         assert row["scene"] in ("quick", "full")
         if row["scene"] == "full":
-            assert int(row["frames"]) > 0 and int(row["reads"]) >= 13
+            assert int(row["frames"]) > 0 and int(row["reads"]) >= 2 + len(QUERIES)
+            for name in QUERIES:
+                read, ipc, total = (float(row[name + "_" + k]) for k in ("read", "ipc", "total"))
+                # The JS clock has coarser resolution than the native timer.
+                assert 0 <= read <= ipc + 1 and 0 <= ipc <= total, (row["series"], row["run"], name)
+            # Compute per-run sums and residuals before sorting for percentiles.
+            row["pages_total"] = sum(float(row[name + "_total"]) for name in IMAGE_PAGES)
+            row["page640_ipc_other"] = float(row["page640_ipc"]) - float(row["page640_read"])
     for series in sorted({r["series"] for r in rows}):
         group = [r for r in rows if r["series"] == series]
         variants = sorted({r["variant"] for r in group})
