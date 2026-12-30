@@ -17,6 +17,11 @@
 
 ## 3. 当前状态（证据，统一格式：commit/命令/环境/报告，clip-16）
 
+- **Windows x64 [v0.21.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.21.0) 已正式发布**　2026-12-30 17:25:06 UTC，公开下载与同次构建核验通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。第 5 节的 16 块均已完成。
+  - **commit**　标签 `v0.21.0` 指向主分支 [`ac3b786`](https://github.com/BevalZ/clipkeep/commit/ac3b786a2f8e2ed32dd4a39d107698323b2e05bc)，包含 Alt 拆分、快捷键防误触和列表滚动边界调整。原有 25 个标签指向未变。
+  - **命令**　`git ls-remote --tags --refs origin`、`sha256sum --strict --check SHA256SUMS`、`unzip -t release-windows-x64.zip`、`cmp`。三份公开文件和 Actions ZIP 的大小与 SHA-256 均匹配 GitHub 记录，两项严格校验均为 `OK`，两份 EXE 和重算清单逐字节一致。
+  - **环境**　Manjaro Linux x86_64 核对下载、升级回退和 Android 双向回环。用公开包内嵌资源完成 Chromium 161 模拟 IPC 回归和 WebKitGTK 2.54.5 实窗检查。[Windows Server 2025 实窗](https://github.com/BevalZ/clipkeep/actions/runs/52800334262)只覆盖发布前候选版，公开便携版的 Windows 实窗未测。
+  - **报告**　[主分支 CI 52800664473](https://github.com/BevalZ/clipkeep/actions/runs/52800664473) 四项通过，[Release 52801249688](https://github.com/BevalZ/clipkeep/actions/runs/52801249688) 成功。[文件摘要、构建比对、升级兼容和未测项](HANDOFF.md#v0210-正式发布核验)
 - **Windows x64 [v0.20.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.20.0) 已正式发布**　2026-12-30，[`f982309`](https://github.com/BevalZ/clipkeep/commit/f9823098cd8b554442f51fc1c26c7defaf19554c) 包含桌面去重、界面材质、预览编辑和两轮性能改动。[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52788764093) 与 [Release](https://github.com/BevalZ/clipkeep/actions/runs/52790025339) 通过。公开安装版和便携版均通过 `SHA256SUMS` 严格校验，逐字节匹配构建产物。Android 保持 v0.15.0。[下载摘要、包体差值和跨版本验证](HANDOFF.md#v0200-正式发布核验)
 - **性能第二轮已完成，部分指标未达目标**　`61edbb0` → `5463fb8`。并行订阅，数据库恢复与隐藏窗口初始化重叠，Linux 复用托盘菜单，隐藏后释放首行及文本预览缓存。Manjaro Linux x64、WebKitGTK 2.54.5，10 万条合成历史，三组各 21 对热样本。经典首屏 p50 缩短 12.4%、11.5%、13.1%，唤起方向不一致。Linux 托盘开关 100 次后进程数从 104 降至 4。常规隐藏及峰值 RSS p50 变化均在 0.2% 内，搜索及翻页 p95 未达目标，深页 p95 三次增加 11、3、4 ms。Windows WebView2 实窗未测。该轮开发时版本保持 0.19.2，未单独发布。
   - [命令与验证](HANDOFF.md#第二轮验证) · [分段、材质及五组长测](PERFORMANCE.md#性能第二轮) · [深页核对](PERFORMANCE.md#深页核对) · [探针 CI 52716816812](https://github.com/BevalZ/clipkeep/actions/runs/52716816812) · [逐页复算 CI 52766867206](https://github.com/BevalZ/clipkeep/actions/runs/52766867206)

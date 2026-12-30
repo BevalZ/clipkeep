@@ -1,6 +1,55 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-30（UTC）。Windows x64 [v0.20.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.20.0) 已正式发布并完成公开下载核验。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[使用方法](README.md) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+更新于 2026-12-30（UTC）。Windows x64 [v0.21.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.21.0) 已正式发布，公开下载与同次构建产物核验通过。公开便携版的 Windows 实窗未测。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[按 Alt 拆分文字](README.md#windows-v0210--按-alt-拆分文字) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+
+## v0.21.0 正式发布核验
+
+2026-12-30 17:25:06 UTC，[Release 52801249688](https://github.com/BevalZ/clipkeep/actions/runs/52801249688) 从主分支 [`ac3b786`](https://github.com/BevalZ/clipkeep/commit/ac3b786a2f8e2ed32dd4a39d107698323b2e05bc) 发布 Windows x64 [v0.21.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.21.0)。`publish=true`、`include_android=false`，`version`、`desktop`、`publish`、`verify` 均成功，Android 按范围跳过。[主分支 CI 52800664473](https://github.com/BevalZ/clipkeep/actions/runs/52800664473) 的 Windows、storage、browser、Android 四项均通过。[Windows 测试](https://github.com/BevalZ/clipkeep/actions/runs/52800664473/job/163437016252) 172 项通过，默认忽略 1 项。
+
+**版本与标签**　GitHub `releases/latest` 和 `releases/tags/v0.21.0` 对应同一正式版（ID `504270151`），公开最新版链接跳转到 v0.21.0。发布说明与 `git show ac3b786:RELEASE_NOTES.md` 一致。将 `git ls-remote --tags --refs origin` 与发布前快照比对，原有 25 个标签的指向均未变，唯一新增的 `v0.21.0` 直接指向 `ac3b786`。
+
+**公开下载**　在 Manjaro Linux x86_64 上用 [`release_assets.py`](scripts/release_assets.py) 的 `verify_public` 调用 `curl -q -fsSL` 匿名下载。三份文件的字节数和 SHA-256 均与 GitHub 各自的 `size` 和 `digest` 一致。在下载目录执行 `sha256sum --strict --check SHA256SUMS`，安装版和便携版均为 `OK`。
+
+| 文件 | 字节 | 较公开版 v0.20.0 | SHA-256 |
+| --- | ---: | ---: | --- |
+| [clipkeep-0.21.0-windows-x64-setup.exe](https://github.com/BevalZ/clipkeep/releases/download/v0.21.0/clipkeep-0.21.0-windows-x64-setup.exe) | 3,026,843 | +4,104 | `dc0689af57641b5cc80c0318811a3fb585dedcac67b16647bc09b25a35729319` |
+| [clipkeep-0.21.0-windows-x64-portable.exe](https://github.com/BevalZ/clipkeep/releases/download/v0.21.0/clipkeep-0.21.0-windows-x64-portable.exe) | 8,633,856 | +3,584 | `2e7fb30dea21c55c4543d7afbbc15b188aa35a88a39cf0c693399f43554c3656` |
+| [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.21.0/SHA256SUMS) | 211 | 0 | `df0b273783a8417a8afbce98b79c1ae2bb31c32d4043400bf12a3f36b2e03f08` |
+
+**同次构建**　从 [Actions 产物 18261023222](https://github.com/BevalZ/clipkeep/actions/runs/52801249688/artifacts/18261023222) 下载 `release-windows-x64.zip`。实测 6,822,363 字节，SHA-256 为 `e26f5a774d95d94755158c1073099e5f7a67621cce32c76ac06a60d05cd5a097`，与 Actions 记录一致。`unzip -t` 通过，包内只有两份 EXE。两份程序及重算的清单分别通过 `cmp`，逐字节一致。
+
+在空目录复核时，公开文件用匿名链接，Actions 产物用已登录的 `gh` 下载。
+
+```bash
+set -euo pipefail
+mkdir public
+for file in clipkeep-0.21.0-windows-x64-{setup,portable}.exe SHA256SUMS; do
+  curl -q -fsSL --proto '=https' --proto-redir '=https' -o "public/$file" \
+    "https://github.com/BevalZ/clipkeep/releases/download/v0.21.0/$file"
+done
+(cd public && sha256sum --strict --check SHA256SUMS)
+gh api repos/BevalZ/clipkeep/actions/artifacts/18261023222/zip > release-windows-x64.zip
+wc -c public/* release-windows-x64.zip
+sha256sum public/* release-windows-x64.zip
+unzip -t release-windows-x64.zip
+unzip release-windows-x64.zip -d build
+cmp build/clipkeep-0.21.0-windows-x64-setup.exe public/clipkeep-0.21.0-windows-x64-setup.exe
+cmp build/clipkeep-0.21.0-windows-x64-portable.exe public/clipkeep-0.21.0-windows-x64-portable.exe
+(cd build && sha256sum *.exe) | cmp - public/SHA256SUMS
+```
+
+**程序与更新**　用 `7z t` 和 `7z x` 检查并解开 NSIS 安装包。包内的 `clipkeep.exe` 和便携版均为 x64，产品名「拾贴 ClipFerry」，版本 0.21.0，公司 BevalZ，未做 Authenticode 签名。两者仅 Tauri 打包类型标记不同。用 v0.20.0 的 [更新解析和版本比较函数](https://github.com/BevalZ/clipkeep/blob/v0.20.0/native/src/update.rs) 读取 GitHub 最新版元数据，安装地址、字节数和 SHA-256 均匹配，已是 v0.21.0 时不会重复提示。
+
+**升级兼容**　`git diff --exit-code v0.20.0 ac3b786 -- native/src android LAN_PROTOCOL.md` 退出码 0。schema 仍为 6，备份格式和 LAN 0.4 不变。在 Linux 临时目录分别编译 `f982309` 和 `ac3b786` 的存储与备份代码。用 v0.20.0 合并两组中的重复文本，以 v0.21.0 打开并计一次使用，再回退和重新升级。信息量不同和同分两种样本均通过。两个分组仍指向同一条，原文、两条备注、收藏、模板和使用次数均符合预期，`PRAGMA integrity_check` 每次均为 `ok`。两版可互读备份，备份仍只保存主分组。安装版可在应用内更新，便携版请从托盘退出后只替换 EXE，保留已启用的 `portable.flag` 和整个 `data` 目录。[数据、备份与升级](README.md#数据备份与升级)
+
+**交互与互通验证**
+
+- **公开包内嵌资源**　在 Linux 上以 CRLF 换行检出发布提交的前端，用 Node 22.23.5 执行 `npm --prefix ui ci` 和 `npm --prefix ui run build`。12 份 JS 和 CSS 与便携版内嵌资源逐字节一致。用解出的资源、Playwright 1.66.1 和 Chromium 161 模拟 Tauri IPC，运行 `ui/tests/*_smoke.py` 六组均通过，含 [Alt 组合键与拆分](ui/tests/preview_parts.py)和[去重确认防误触](ui/tests/search_tools_smoke.py)。
+- **Linux 实窗**　在独立 DBus、Xvfb、WebKitGTK 2.54.5 和临时便携目录中，用 Linux 调试程序加载解出的 JS 和 CSS。单按 Alt 拆分，按 ↓ 和 `Ctrl+C` 复制手机号，按数字键将地址粘贴至原 GTK 输入框光标处，历史原文不变。去重确认按钮聚焦时，单按 Alt、F4、Delete 或用 Ctrl、Shift 分别配合回车、空格，8 条合成记录逐字段不变。用 `/img /size>1MB`、`/size>1MiB /img` 和 `/img /size<1MB` 配合 `Ctrl+S` 核对数据库收藏 ID，大图、小图选择正确，大文本被排除。`/img /size>1KB` 返回两张图，↑、↓ 切换选中通过。
+- **本地专项**　Rust 1.101.0，`cargo test --locked --offline --manifest-path native/core-tests/Cargo.toml --test image_paging` 5 项通过，覆盖 1 MiB 边界。用 JDK 21 和 Android SDK 的 `android.jar` 单跑 `cargo test --locked --offline --manifest-path native/Cargo.toml --lib android_015_loopback -- --ignored --nocapture`，与 v0.15.0 Java 代码双向回环通过。
+- **Windows 候选版**　发布前的 [独立 QA 52800334262](https://github.com/BevalZ/clipkeep/actions/runs/52800334262) 在 Windows Server 2025 与 WebView2 上从 `ecaeacb` 构建。单按 Alt、组合键隔离、两个原生输入框的手机和地址粘贴落点、编辑焦点和去重确认防误删均通过。该次运行早于正式发布。
+
+**未测项**　本机没有 Windows 桌面，现有独立 QA 工作流只运行自行构建的程序。公开便携版在 Windows WebView2 下的 Alt 拆分与粘贴落点、组合键防误触、去重确认防误删、`/img` 与 `/size` 组合筛选和键盘选中均未实测。Windows 覆盖安装和实际回退也未测。
 
 ## v0.20.0 正式发布核验
 
