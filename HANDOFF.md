@@ -1,6 +1,32 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-30（UTC）。Windows x64 正式版为 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。v0.19.2 的发布与公开下载校验均已完成。下述主题改动尚未发布。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-30（UTC）。Windows x64 正式版为 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。v0.19.2 的发布与公开下载校验均已完成。下述主题及性能改动尚未发布。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+
+## 性能第一轮
+
+**性能第一轮完成，等待 watchdog 派发第二轮。** 2026-12-30 UTC，版本仍为 0.19.2。本轮仅推送 main，未建标签、未触发 Release、未发布，未开始第二轮。
+
+- **基线与改动**　[主题基线 `db337a4`](https://github.com/BevalZ/clipkeep/commit/db337a4bfefb34650db77aa7e928fca351d739e0) → [`cffcbed`](https://github.com/BevalZ/clipkeep/commit/cffcbed6a572bb38e8fdb0b36974a5022693be68) 在邻近页等待前后检查请求有效性 → [`bbc218e`](https://github.com/BevalZ/clipkeep/commit/bbc218e8c4b73d5e3ee1d0684d5eb596e245a035) 跳过同一布局已测卡片，只复用提示的本地时间。[`850cacb`](https://github.com/BevalZ/clipkeep/commit/850cacb3675945439a17e6a1b286a22dcb5debe8) 包含[采集脚本](ui/tests/scroll_benchmark.py)、[逐轮数据](ui/tests/scroll_db337a4_bbc218e.csv)和扩展回归。
+- **滚动与绘制**　[测量环境和复现](PERFORMANCE.md#滚动复现)覆盖经典、轻透、苹果风各 1 轮首次与 21 轮热对照。每轮 10 秒，`measure` 调用中位数仍为 596，实际读高 5,327 → 502，累计耗时降 18.9%–19.7%。`resizeCards` 仍约 187 次，`itemHint` 仍约 7,800 次，实际日期格式化降至 297 次，提示累计耗时降 48.0%–51.1%。详见[次数与耗时](PERFORMANCE.md#读高与提示耗时)。[帧间隔 p95](PERFORMANCE.md#帧间隔与绘制)约 16.7–16.8 ms，超过 50 ms 为零，Paint 无一致改善。
+- **回归**　只改材质、明暗、不透明度，滚回已测区域无重复读高。宽度、密度、内容或高亮变化仍校正卡片间距，紧凑模式固定高度。相同 ID 更换时间、备注和位置后保留本地日期格式及当前快捷键。按[旧请求 ID 计数](PERFORMANCE.md#取消与定位)，首次邻近页挂起后隐藏、重开或换词均从 4 次降到 2 次，第二次挂起后换词从 4 次降到 3 次。正常恢复仍取偏移 920 找回 ID 7000。旧响应未改写新结果、焦点或 Enter 目标。
+- **放弃与未测**　共享日期格式化器及列表 CSS containment 在初筛中增加耗时，均未采用。[Windows 探针](https://github.com/BevalZ/clipkeep/actions/runs/52674379076)找不到 WebView2 页面。结果限于 Linux Chromium 模拟 IPC，未覆盖 Windows 实窗、真实数据库及图片解码、桌面合成、原生焦点、输入法和 Android 性能。见[失败记录与边界](PERFORMANCE.md#弃用方案与测量边界)。
+
+### 第一轮验证
+
+Manjaro Linux x86_64，Rust 1.101.0、GCC 16.2.1、Node 22.23.5、Python 3.14.10、Playwright 1.66.1、Chromium 161.0.8219.4。首次复核缺少 `cc`，切回本机已有 GCC 和 pkg-config 后，库测试 151 通过、1 忽略，格式、严格 Clippy、生产构建、六组浏览器回归、品牌与 Windows 版本核对均通过。[取消修复 CI 52697760677](https://github.com/BevalZ/clipkeep/actions/runs/52697760677) · [列表优化 CI 52703277656](https://github.com/BevalZ/clipkeep/actions/runs/52703277656) · [回归与证据 CI 52704265271](https://github.com/BevalZ/clipkeep/actions/runs/52704265271)。这三次主分支 CI 的 browser、storage、windows、android 作业均通过。
+
+仓根执行。浏览器回归前在另一终端运行 `npm --prefix ui run dev -- --host 127.0.0.1`。第一个 Python 命令离线复算 132 份样本，完整采集与基线负对照命令见[性能报告](PERFORMANCE.md#性能第一轮)。
+
+```sh
+cargo fmt --manifest-path native/Cargo.toml --all -- --check
+cargo test --locked --manifest-path native/Cargo.toml --lib
+cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
+npm --prefix ui run build
+python3 -B ui/tests/scroll_benchmark.py --summary-only ui/tests/scroll_db337a4_bbc218e.csv
+for test in ui/tests/*_smoke.py; do python3 -B "$test" || exit 1; done
+python3 -B scripts/check_brand.py
+python3 scripts/release.py version --windows-only
+```
 
 ## 轻透与预览编辑
 
@@ -102,9 +128,9 @@ EXE
 
 首包包含双击编辑和空格预览，不能把全部增量计入轻透 CSS。Linux 上同依赖、同换行构建，生产 CSS 总计 43,059 → 43,432 字节（+373），JS 总计 231,564 → 233,435 字节（+1,871）。
 
-**接续**　本轮未建标签、未发布。发布需负责人单独授权。[性能第一轮](THEME_PLAN.md#5-主题完成后的两轮性能优化)尚未开始，等待 watchdog 派发。
+**接续**　本轮未建标签、未发布。发布需负责人单独授权。后续测量见[性能第一轮](#性能第一轮)。
 
-**未测**　浏览器使用模拟 IPC。Windows WebView2 实窗的桌面透出、不同缩放、焦点与真实输入法、系统 OCR 以及两轮性能实测仍待完成。
+**未测**　浏览器使用模拟 IPC。Windows WebView2 实窗的桌面透出、不同缩放、焦点与真实输入法、系统 OCR 仍待实机验证。
 
 ## C6 发布流水线与回滚演练
 

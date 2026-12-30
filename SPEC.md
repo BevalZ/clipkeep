@@ -17,10 +17,12 @@
 
 ## 3. 当前状态（证据，统一格式：commit/命令/环境/报告，clip-16）
 
+- **性能第一轮完成，等待 watchdog 派发第二轮**　以 `db337a4` 为基线，`cffcbed` 停止取消后的邻近页补读，`bbc218e` 复用已测高度与本地时间，`850cacb` 保存复现脚本与逐轮数据。Manjaro Linux x64、Chromium 161 模拟 IPC，三种材质各 21 对热样本，每轮读高中位数 5,327 → 502，提示累计耗时降 48.0%–51.1%，帧间隔 p95 约 16.7–16.8 ms。隐藏或换词后旧请求 4 → 2，正常跨页恢复和键盘流通过。Windows WebView2 实窗未取得有效样本。版本保持 0.19.2，不发布。
+  - [命令与验证](HANDOFF.md#第一轮验证) · [滚动、绘制和取消对照](PERFORMANCE.md#性能第一轮) · [主分支实现 CI 52703277656](https://github.com/BevalZ/clipkeep/actions/runs/52703277656) · [回归 CI 52704265271](https://github.com/BevalZ/clipkeep/actions/runs/52704265271)。
 - **Windows 主题第 1 步完成、等待负责人发布授权**　[`8731384`](https://github.com/BevalZ/clipkeep/commit/87313844d83db7b486e4a1d696e3aab68d0558d7) 增加实底苹果风和轻透背景滑块。滑块只改变窗口底，正文、选中项、搜索框、菜单和预览保持实底。
   - 在 Manjaro Linux x64 上，桌面库 151 项、格式、严格 Clippy、生产构建、六组浏览器回归和 108 组模拟布局通过。[命令、环境与报告](HANDOFF.md#苹果风与滑块验证) · [主分支 CI 52633244200](https://github.com/BevalZ/clipkeep/actions/runs/52633244200) 四项作业通过。
   - [Release 52633249312](https://github.com/BevalZ/clipkeep/actions/runs/52633249312) 仅构建 Windows x64，`publish=false`、`include_android=false`。解压后用 `wc -c` 和 `sha256sum` 核验，安装版 3,003,347 字节，便携版 8,567,808 字节，均小于同环境重建的 `af33f0d` 和公开版 v0.19.2。[体积差值和 SHA-256](HANDOFF.md#windows-x64-体积)
-  - 本次未测 Windows WebView2 实窗的桌面透出、不同缩放、焦点、真实输入法和系统 OCR。两轮性能实测均未开始。
+  - 本次未测 Windows WebView2 实窗的桌面透出、不同缩放、焦点、真实输入法和系统 OCR。
 - **C6 已验收、完成主分支 CI 收尾并发布**　Windows v0.19.2 完成[独立 CI 演练](https://github.com/BevalZ/clipkeep/actions/runs/52522821630)。升级、回退、跨版本备份、图片文字缺失提示与恢复、公开下载正反对照均通过。主分支提交 [`9f86a86`](https://github.com/BevalZ/clipkeep/commit/9f86a86e9fb56f00474abdf85ec55d8c9574fe52) 的 [CI run 52524636800](https://github.com/BevalZ/clipkeep/actions/runs/52524636800) 及发布准备提交 [`40c1f5c`](https://github.com/BevalZ/clipkeep/commit/40c1f5cb5bf95f0e6b56360f32203e41fcc66eca) 的 [CI run 52532212596](https://github.com/BevalZ/clipkeep/actions/runs/52532212596) 均为 `success`，四项作业全部通过。[Release 52533136687](https://github.com/BevalZ/clipkeep/actions/runs/52533136687) 的 `version`、`desktop`、`publish`、`verify` 成功，Android 按 Windows-only 范围跳过。标签 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2) 已发布，公开安装版、便携版和 `SHA256SUMS` 严格校验通过并与同次构建逐字节一致。Windows 正式版为 v0.19.2，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[发布核验记录](HANDOFF.md#v0192-正式发布核验)
 - **v0.19.1 已发布**　2026-12-29，Windows x64 [正式版](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.1) 对应 `3993567`，[主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52471739846) 与 [Release](https://github.com/BevalZ/clipkeep/actions/runs/52472545047) 均通过。已在 Linux x64 上核对公开下载、SHA256SUMS、构建产物与旧版更新检查。Android 保持 v0.15.0。[本版核验](HANDOFF.md#v0191-发布核验) · [v0.19.0 核验](HANDOFF.md#v0190-发布核验)
 - **C0 复核**　2026-12-28 在 Linux x64 核实 [v0.18.1](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.1) 已于 11:58:54 UTC 发布，远端标签对应主分支提交 `4d7ed8e`。后续 [v0.18.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.18.2) 对应 `8f601db`，是本阶段的实际 Windows 开发基线。两个版本的正式发布、下载、校验和 Actions 构建产物均已复核。[命令与证据](HANDOFF.md#c0-发布复核)
@@ -59,7 +61,7 @@
 | C5 | 故障注入回归扩展 | 前置为 C7+C8。数据库损坏、恢复中断、容量不足、并发删除与保存、设置并发的[自动化契约与用例](HANDOFF.md#c5-故障注入回归)均已通过。[PreviewLifecycleTest 环境限制](RELIABILITY.md#android-预览生命周期)已记录 | 不发版 | 已完成 |
 | C6 | 发布流水线硬化演练 | 前置为 C5。已完成[安装版与便携版升级、回滚、备份跨版本往返](RELIABILITY.md#c6-升级回滚与备份)，明示旧版重新导出丢失 `meta.ocrText` 的风险并验证恢复。主分支 CI [52524636800](https://github.com/BevalZ/clipkeep/actions/runs/52524636800) 与发布准备 CI [52532212596](https://github.com/BevalZ/clipkeep/actions/runs/52532212596) 四项作业均通过。[Release 52533136687](https://github.com/BevalZ/clipkeep/actions/runs/52533136687) 的 Windows 构建、发布和公开下载校验均通过，v0.19.2 已发布，Windows 正式版为 v0.19.2，Android 保持 v0.15.0 | Windows | 已完成 |
 | 主题第 1 步 | Windows 轻量主题与预览交互 | 经典、轻透、苹果风及滑块完成[兼容与交互验证](HANDOFF.md#苹果风与滑块验证)。两份 EXE 均通过[零增长验收](THEME_PLAN.md#61-安装包按字节比较)。实窗未测项见 §3 | 不发版，待负责人授权 | 已完成 |
-| 性能第一轮 | 滚动、绘制和无效查询 | 三种材质滚动、卡片测量和提示耗时对照，取消后停止邻近页补读，保留跨页定位与键盘流 | 不发布 | 进行中 |
+| 性能第一轮 | 滚动、绘制和无效查询 | 完成[三种材质滚动、绘制、卡片测量和提示耗时对照](PERFORMANCE.md#性能第一轮)。取消后停止邻近页补读，[跨页定位、焦点与键盘流回归](HANDOFF.md#第一轮验证)通过 | 不发布 | 已完成 |
 
 按当前阶段顺序，N1 完成后领取 N2，N2 验收后领取 N3。C1、C2 随 N3，先测 C2 再到 G-C1。其后按表依次处理可靠性块。阻塞项的前置条件见目标及验收列，同块独占领取。
 
