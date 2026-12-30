@@ -60,6 +60,7 @@ mockIPC(async (cmd, args={}) => {
 def check_neighbor_reads(page, search, rows):
     """A cancelled read can still resolve. Count every list call with its old request ID."""
     chosen = page.locator('.item.selected')
+    unexpected = []
     page.mouse.move(1, 1)
     for action, offset in [('hide', 0), ('reopen', 0), ('search', 0), ('search', 920), ('resume', 0)]:
         search.fill('大量')
@@ -120,12 +121,16 @@ def check_neighbor_reads(page, search, rows):
         if action == 'resume' or offset == 920:
             expected_reads.append(['大量', 920, 1000])
         assert cancels == int(action != 'resume')
-        assert reads == expected_reads, (action, offset, reads)
+        # Run all five cases on the old build too, including the uncancelled control.
+        print(f'Neighbor reads {action} at {offset}: {len(reads)}')
+        if reads != expected_reads:
+            unexpected.append((action, offset, reads))
         page.evaluate('qa.matches = null; qa.release = null')
         if query:
             search.fill('')
         expect(rows.first).to_have_attribute('data-id', '7000')
     page.evaluate('qa.calls=[]')
+    assert not unexpected, unexpected
 
 
 def check_hint_and_reflow(page, search, rows):
@@ -139,9 +144,15 @@ def check_hint_and_reflow(page, search, rows):
         return qa.emit('clips-changed');
     }""")
     card = page.locator('.item[data-id="7000"]')
+
     def expected_title(index, note):
         stamp = page.evaluate("i => new Date(qa.historyRows[i].updatedAt).toLocaleString('zh-CN')", index)
         return f'记录于 {stamp} · {note} · Ctrl+{index+1} 快速粘贴 · Space 预览 · Ctrl+点击多选 · Shift+点击连选'
+
+    def next_gap():
+        # The text itself can reflow even if the virtual list still uses its old height.
+        return card.evaluate('el => el.nextElementSibling.getBoundingClientRect().top - el.getBoundingClientRect().bottom')
+
     expect(card).to_have_attribute('title', expected_title(0, '旧备注'))
     height = card.bounding_box()['height']
     page.evaluate(r"""() => {
@@ -151,9 +162,11 @@ def check_hint_and_reflow(page, search, rows):
     }""")
     expect(card).to_have_attribute('title', expected_title(1, '新备注'))
     assert card.bounding_box()['height'] > height
+    assert abs(next_gap() - 6) < 1
     search.fill('大量')
     expect(card.locator('mark.hl')).to_have_text('大量')
     expect(card).to_have_attribute('title', expected_title(1, '新备注'))
+    assert abs(next_gap() - 6) < 1
     page.evaluate('qa.historyRows=qa.originalRows')
     search.fill('')
     expect(rows.first).to_contain_text('记录-0')

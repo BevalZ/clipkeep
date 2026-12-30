@@ -68,6 +68,11 @@ def check_scroll_work(page):
                 Object.assign(qa, {material,theme,opacity});
                 await qa.emit('settings-changed');
                 await settle();
+                const root = document.documentElement;
+                if (root.dataset.material !== material || root.dataset.theme !== theme ||
+                    root.style.getPropertyValue('--panel-alpha') !== opacity + '%') {
+                    throw new Error('Appearance change did not take effect');
+                }
                 await scroll(0);
                 await scroll(1200);
             }
