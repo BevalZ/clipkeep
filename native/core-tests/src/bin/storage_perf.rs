@@ -50,6 +50,9 @@ fn main() {
         .map(|v| v.parse().unwrap())
         .unwrap_or(10_000);
     let mode = std::env::args().nth(3);
+    if mode.as_deref() == Some("--desktop-seed") {
+        return panel::desktop_seed(Path::new(&root), count);
+    }
     let mixed = mode.as_deref() == Some("--panel-mixed");
     let panel = mixed || mode.as_deref() == Some("--panel");
     let stride = if panel {

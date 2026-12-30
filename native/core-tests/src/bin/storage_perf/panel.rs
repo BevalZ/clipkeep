@@ -167,3 +167,67 @@ pub(super) fn run(seed: &Path, count: usize, stride: usize, mixed: bool) {
         );
     }
 }
+
+/// Build an isolated portable data directory with real originals and thumbnails.
+/// Refuse to modify an existing directory, even if it appears to be empty.
+pub(super) fn desktop_seed(root: &Path, count: usize) {
+    use clipkeep_core_tests::images::{self, ImageStore, Rgba};
+
+    std::fs::create_dir(root).unwrap();
+    let store = ImageStore::new(root).unwrap();
+    let mut db = db::open(&root.join("clipkeep.db")).unwrap();
+    let group = db::create_group(&db, "benchmark").unwrap();
+    let tx = db.transaction().unwrap();
+    for i in 0..count {
+        let image = i.is_multiple_of(10);
+        let mut content = if image { String::new() } else { super::body(i) };
+        let meta = super::search::fixture(i, image, &mut content);
+        let (hash, size, width, height) = if image {
+            // The newest image is the large preview used in the hide/reopen test.
+            let (w, h) = if count - i <= 10 {
+                (3840, 2160)
+            } else {
+                (96, 64)
+            };
+            let pixel = [i as u8, (i >> 8) as u8, (i >> 16) as u8, 255];
+            let rgba = Rgba {
+                width: w,
+                height: h,
+                pixels: pixel.repeat((w * h) as usize),
+            };
+            let hash = images::hash(&rgba);
+            let saved = store.write(&rgba, &hash).unwrap();
+            content = saved.file;
+            (
+                hash,
+                saved.bytes as i64,
+                Some(i64::from(w)),
+                Some(i64::from(h)),
+            )
+        } else {
+            (db::text_hash(&content), content.len() as i64, None, None)
+        };
+        db::import_clip(
+            &tx,
+            &db::RawClip {
+                meta,
+                kind: if image { "image" } else { "text" }.into(),
+                size,
+                content,
+                hash,
+                width,
+                height,
+                favorite: i % 100 == 1,
+                pinned: i % 1000 == 1,
+                group_id: (i % 200 == 1).then_some(group.id),
+                created_at: i as i64,
+                updated_at: i as i64,
+            },
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    assert_eq!(db::last_clip_id(&db).unwrap(), count as i64);
+    assert_eq!(db::referenced_files(&db).unwrap().len(), count.div_ceil(10));
+}
