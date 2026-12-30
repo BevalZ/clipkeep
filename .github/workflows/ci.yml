@@ -4,45 +4,50 @@ on:
     branches: [qa/preview-021-cj6u9t6s]
 permissions:
   contents: read
+env:
+  PYTHONUTF8: '1'
 jobs:
   preview:
     runs-on: windows-latest
-    timeout-minutes: 20
-    env:
-      PYTHONUTF8: '1'
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - name: Verify anonymous downloads against the two published releases
+        run: python -Bu native/tests/public_assets.py
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-          key: preview-021
-          cache-on-failure: true
-      - run: npm --prefix ui ci
-      - run: python -m pip install playwright==1.65.2 comtypes
-      - name: Build the production WebView2 app and the native form fixture
-        working-directory: native
-        run: |
-          node ../ui/node_modules/@tauri-apps/cli/tauri.js build --no-bundle -- --locked
-          if ($LASTEXITCODE -ne 0) { throw 'App build failed' }
-          cargo build --locked --release --example focus_probe
-      - name: Check Alt, shortcut isolation, click and paste into two real Windows controls
+      - name: Build only the native EDIT and SendInput test fixture
+        run: cargo build --locked --manifest-path native/tests/window-fixture/Cargo.toml --bin focus_probe
+      - run: python -m pip install playwright==1.65.2 comtypes==1.5.1 pywin32==312
+      - name: Public v0.21.0 portable EXE - Alt, original carets, shortcuts, dedup and image filters
+        shell: pwsh
         run: |
           $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/preview-check"
-          $exe = "$dir/clipkeep.exe"
-          Copy-Item 'native/target/release/clipkeep.exe' $exe
           New-Item -ItemType File "$dir/portable.flag"
           New-Item -ItemType Directory "$dir/data"
           '{"hotkey":"ctrl+alt+v","checkUpdateOnStart":false}' | Set-Content -Encoding utf8NoBOM "$dir/data/settings.json"
           'enabled' | Set-Content -Encoding utf8NoBOM "$dir/data/hotkey-diagnostics.enabled"
-          python -u native/tests/preview_qa.py $exe native/target/release/examples/focus_probe.exe
+          python -Bu native/tests/preview_qa.py native/tests/window-fixture/target/debug/focus_probe.exe
+
+  upgrades:
+    needs: preview
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Verify anonymous downloads on the fresh upgrade desktop
+        run: python -Bu native/tests/public_assets.py
+      - run: python -m pip install pywin32==312 psutil==7.2.2
+      - name: Public NSIS - install, upgrade, roll back and re-upgrade in place
+        run: python -Bu native/tests/upgrade_qa.py installer
+      - name: Public portable - swap the EXE, roll back and re-upgrade keeping data
+        run: python -Bu native/tests/upgrade_qa.py portable
