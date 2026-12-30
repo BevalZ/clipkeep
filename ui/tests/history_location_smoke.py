@@ -147,7 +147,7 @@ def check_hint_and_reflow(page, search, rows):
 
     def expected_title(index, note):
         stamp = page.evaluate("i => new Date(qa.historyRows[i].updatedAt).toLocaleString('zh-CN')", index)
-        return f'记录于 {stamp} · {note} · Ctrl+{index+1} 快速粘贴 · Space 预览 · Ctrl+点击多选 · Shift+点击连选'
+        return f'记录于 {stamp} · {note} · Ctrl+{index+1} 快速粘贴 · Space 预览 · F4 拆分 · F2 编辑 · Ctrl+点击多选 · Shift+点击连选'
 
     def next_gap():
         # The text itself can reflow even if the virtual list still uses its old height.
@@ -294,16 +294,21 @@ with sync_playwright() as p:
     rows = page.locator('.item')
     history = page.locator('.list')
 
-    def centered(text):
+    def check_position(text):
         expect(search).to_have_value('')
         target = page.locator('.item.located')
         expect(target).to_contain_text(text)
         target.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
-        delta = target.evaluate('''el => {
+        above, below = target.evaluate('''el => {
             const card = el.getBoundingClientRect(), list = el.parentElement.getBoundingClientRect();
-            return card.y + card.height/2 - list.y - list.height/2;
+            return [card.top - list.top, list.bottom - card.bottom];
         }''')
-        assert abs(delta) <= 1, (text, delta)
+        if text == '记录-0':
+            assert abs(above) <= 1, (text, above)
+        elif text == '记录-2499':
+            assert abs(below) <= 1, (text, below)
+        else:
+            assert abs(above - below) <= 2, (text, above, below)
         assert rows.count() < 24
 
     check_neighbor_reads(page, search, rows)
@@ -314,7 +319,7 @@ with sync_playwright() as p:
     expect(rows).to_have_count(2)
     rows.last.click(button='right')
     page.locator('.clip-menu').get_by_text('定位到历史记录').click()
-    centered('记录-1899')
+    check_position('记录-1899')
     expect(history).to_contain_text('记录-1898')
     expect(history).to_contain_text('记录-1900')
     page.keyboard.press('ArrowDown')
@@ -328,7 +333,7 @@ with sync_playwright() as p:
     expect(page.locator('.item.selected')).to_contain_text('记录-1899')
     expect(go_back).to_have_count(0)
     page.keyboard.press('Control+j')
-    centered('记录-1899')
+    check_position('记录-1899')
     assert not page.evaluate('JSON.stringify(localStorage).includes("早期")')
 
     # Load both sides of the initial window. Prepending must preserve the visible row.
@@ -350,13 +355,13 @@ with sync_playwright() as p:
     expect(page.locator('.filter-chip')).to_have_count(1)
     rows.first.hover()
     rows.first.get_by_role('button', name='定位到历史记录').click()
-    centered('草图.png')
+    check_position('草图.png')
     expect(page.locator('.primary-tab.active')).to_have_text('剪贴板')
     expect(page.locator('.filter-chip')).to_have_count(0)
     expect(history).to_contain_text('记录-159')
     expect(history).to_contain_text('记录-161')
     page.set_viewport_size({'width':480, 'height':800})
-    centered('草图.png')
+    check_position('草图.png')
 
     page.keyboard.press('Alt+ArrowLeft')
     expect(search).to_have_value('/img 草图')
@@ -369,13 +374,13 @@ with sync_playwright() as p:
     expect(rows).to_have_count(1)
     expect(rows.first).to_contain_text('记录-320')
     page.keyboard.press('Control+j')
-    centered('记录-320')
+    check_position('记录-320')
     # A new entry arriving while we read must not displace the located card.
     page.evaluate('''() => {
         qa.historyRows.unshift({...qa.historyRows[0], id:9999, preview:'新记录'});
         return qa.emit("clips-changed");
     }''')
-    centered('记录-320')
+    check_position('记录-320')
     page.evaluate('qa.historyRows.shift()')
     go_back.click()
     expect(page.locator('.group-trigger.active')).to_contain_text('测试分组')
@@ -389,14 +394,23 @@ with sync_playwright() as p:
         expect(rows).to_have_count(1)
         expect(rows.first).to_contain_text(text)
         page.keyboard.press('Control+j')
-        centered(text)
+        check_position(text)
+        first = query == '开头'
+        for key in (['ArrowUp', 'PageUp'] if first else ['ArrowDown', 'PageDown']):
+            page.keyboard.press(key)
+            check_position(text)
+        history.hover()
+        page.mouse.wheel(0, -4000 if first else 4000)
+        check_position(text)
+        assert history.evaluate("el => getComputedStyle(el).overscrollBehaviorY") == 'none'
+        page.mouse.move(1, 1)
 
     search.fill('早期')
     expect(rows).to_have_count(2)
     page.keyboard.press('Control+Space')
     page.locator('.preview-head').get_by_role('button', name='定位到历史记录').click()
     expect(page.locator('.preview-panel')).to_have_count(0)
-    centered('记录-1800')
+    check_position('记录-1800')
 
     # A deleted match or late response must not replace a more recent view.
     search.fill('开头')
@@ -482,12 +496,17 @@ with sync_playwright() as p:
                 break
             assert rows.count() < 24
         expect(row).to_contain_text(expected)
+        gap = row.evaluate('''(el,edge) => {
+            const list = el.parentElement.getBoundingClientRect();
+            return el.getBoundingClientRect()[edge] - list[edge];
+        }''', edge)
+        assert abs(gap) <= 1, (edge, expected, gap)
     scroll_until('bottom', '记录-2499')
     scroll_until('top', '记录-0')
     search.fill('大量')
     expect(rows.first).to_contain_text('记录-0')
     page.keyboard.press('Control+j')
-    centered('记录-0')
+    check_position('记录-0')
     # Enough matching captures to move the old first hit past the first page.
     page.evaluate('''qa.historyRows.unshift(...Array.from({length:87}, (_, i) => ({
         ...qa.historyRows[0], id:9000+i, preview:'新增-' + i
@@ -501,7 +520,7 @@ with sync_playwright() as p:
     scroll_until('bottom', '记录-2499')
     rows.last.hover()
     page.keyboard.press('Control+j')
-    centered('记录-2499')
+    check_position('记录-2499')
     go_back.click()
     expect(search).to_have_value('大量')
     expect(page.locator('.item.selected')).to_contain_text('记录-2499')
@@ -511,7 +530,7 @@ with sync_playwright() as p:
     expect(rows).to_have_count(2)
     page.keyboard.press('ArrowDown')
     page.keyboard.press('Control+j')
-    centered('记录-1899')
+    check_position('记录-1899')
     page.evaluate('qa.removed=qa.historyRows.splice(1899,1)[0];qa.calls=[]')
     go_back.click()
     expect(page.get_by_role('status')).to_contain_text('重新选择')
@@ -552,13 +571,13 @@ with sync_playwright() as p:
         expect(rows).to_have_count(2)
         page.keyboard.press('ArrowDown')
         page.keyboard.press('Control+j')
-        centered('记录-1899')
+        check_position('记录-1899')
         page.evaluate('() => qa.emit("window-hidden")')
         expect(rows).to_have_count(0)
         page.evaluate('qa.historyRows.unshift({...qa.historyRows[0],id:9999,preview:"新记录"})')
         page.evaluate('() => qa.emit("window-shown")')
         expect(go_back).to_have_count(0)
-        centered('记录-1899')
+        check_position('记录-1899')
         expect(page.locator('.item.selected')).to_contain_text('记录-1899')
         page.evaluate('qa.calls=[]')
         page.keyboard.press('Enter')
@@ -581,7 +600,7 @@ with sync_playwright() as p:
     expect(rows).to_have_count(2)
     page.keyboard.press('ArrowDown')
     page.keyboard.press('Control+j')
-    centered('记录-1899')
+    check_position('记录-1899')
     page.evaluate('() => qa.emit("window-hidden")')
     page.evaluate('qa.historyRows = qa.historyRows.filter(row => row.id !== 5101); qa.calls=[]')
     page.evaluate('() => qa.emit("window-shown")')

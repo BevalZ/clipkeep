@@ -415,6 +415,41 @@ with sync_playwright() as p:
     expect(item).to_have_count(1)
     expect(item.locator('.ocr-flag')).to_have_count(0)
 
+    # Alt reads the corrected draft, keeping native selection and session checks.
+    open_image()
+    press = page.keyboard.press
+    reads = page.evaluate('qa.reads')
+    press('Alt')
+    expect(image).to_be_visible()
+    assert page.evaluate('qa.reads') == reads
+    recognize()
+    editor.fill('姓名：李四 手机：１３８００００００００')
+    editor.evaluate('el => el.setSelectionRange(3,5)')
+    before = page.evaluate('qa.transfers.length')
+    press('Alt')
+    parts = panel.locator('.parts .pick')
+    expect(parts).to_have_count(2)
+    expect(editor).to_be_hidden()
+    press('Control+Enter')
+    assert page.evaluate('qa.transfers.length') == before
+    press('ArrowDown')
+    press('Control+c')
+    expect(panel.get_by_role('status')).to_contain_text('已复制手机')
+    expected_part = {'id':42,'paste':False,'draft':{
+        'text':'１３８００００００００','session':reads+1,'imageKey':'receipt.png'}}
+    assert page.evaluate('qa.transfers.at(-1)') == expected_part
+    press('Escape')
+    expect(editor).to_be_focused()
+    assert editor.evaluate('el=>el.value.slice(el.selectionStart,el.selectionEnd)') == '李四'
+    expect(editor).to_have_value('姓名：李四 手机：１３８００００００００')
+    press('F4')
+    expect(parts).to_have_count(2)
+    press('2')
+    expected_part['paste'] = True
+    expect(panel).to_have_count(0)
+    assert page.evaluate('qa.transfers.at(-1)') == expected_part
+    assert page.evaluate('qa.saved === null && !qa.calls.includes("write_clipboard_text")')
+
     # A missing PNG must not prevent removal of its previously saved text.
     page.evaluate('qa.saved="遗留文字"; qa.rev="old"; qa.fileMissing=true')
     page.evaluate(await_hide)

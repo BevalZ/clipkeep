@@ -35,28 +35,48 @@ export function splitHighlight(text: string, pattern: RegExp): HighlightSegment[
   return out;
 }
 
-const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/i;
-const TRAILING_PUNCT_RE = /[.,;:!?，。；：！？、》」』】]+$/;
+// Leave punctuation between two links and closing Chinese punctuation out.
+const webTail = /(?:(?![,;](?:https?:\/\/|www\.|[\u3400-\u9fff]))[^\s<>"'`，。；！？、）》」』】|])+/i;
+// Keep scheme-less hosts copyable in the picker without making them openable URLs.
+const host = /\b(?:[a-z\d-]{1,63}\.){1,5}(?:com|cn|org|net|edu|gov|io|dev|app|co|me|top)\b/i;
+export const WEB_ADDRESS = new RegExp([
+  /\b(?:https?:\/\/|www\.)/.source + webTail.source,
+  host.source + "(?:[:/?#]" + webTail.source + ")?",
+].join("|"), "i");
+const URL_RE = new RegExp(/\bhttps?:\/\//.source + webTail.source, "i");
+const closing = new Map([[")", "("], ["]", "["], ["}", "{"]]);
+
+/** Strip prose punctuation, retaining balanced brackets in URLs and paths. */
+export function trimWebAddress(value: string) {
+  let end = value.length;
+  const surplus = new Map<string, number>();
+  while (end) {
+    const ch = value[end - 1];
+    if (/[.,;:!?：]/.test(ch)) {
+      end--;
+      continue;
+    }
+    const open = closing.get(ch);
+    if (!open) break;
+    // Count only once per bracket type even for very long punctuation tails.
+    if (!surplus.has(ch)) {
+      let count = 0;
+      for (const c of value) count += Number(c === ch) - Number(c === open);
+      surplus.set(ch, count);
+    }
+    const count = surplus.get(ch)!;
+    if (count <= 0) break;
+    surplus.set(ch, count - 1);
+    end--;
+  }
+  return value.slice(0, end);
+}
 
 /** Extracts the first safe http(s) URL from a clip text, trimming trailing sentence punctuation. */
 export function extractHttpUrl(text: string): string | null {
   const match = URL_RE.exec(text);
   if (!match) return null;
-  let url = match[0].replace(TRAILING_PUNCT_RE, "");
-  // Balance trailing closing brackets/parens commonly wrapped around URLs in prose/markdown.
-  while (url.length > 8) {
-    const last = url[url.length - 1];
-    if (last === ")" && countChar(url, "(") < countChar(url, ")")) {
-      url = url.slice(0, -1);
-    } else if (last === "]" && countChar(url, "[") < countChar(url, "]")) {
-      url = url.slice(0, -1);
-    } else if (last === "}" && countChar(url, "{") < countChar(url, "}")) {
-      url = url.slice(0, -1);
-    } else {
-      break;
-    }
-  }
-  url = url.replace(TRAILING_PUNCT_RE, "");
+  const url = trimWebAddress(match[0]);
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
@@ -65,14 +85,6 @@ export function extractHttpUrl(text: string): string | null {
   } catch {
     return null;
   }
-}
-
-function countChar(s: string, ch: string): number {
-  let n = 0;
-  for (let i = 0; i < s.length; i += 1) {
-    if (s[i] === ch) n += 1;
-  }
-  return n;
 }
 
 const MAX_JSON_FORMAT_CHARS = 512 * 1024;

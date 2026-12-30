@@ -1,3 +1,25 @@
+## 拾贴 ClipFerry v0.21.0（Windows x64）
+
+### 按 Alt 拆分文字
+
+选中一条文字，按 `Space` 预览，再单按一次 `Alt` 或点「拆分」。输入快递信息时，点手机就只粘贴手机号，点地址就只粘贴地址。在列表里按 `F4` 可以直接拆分。
+
+- 在本机识别姓名、地址、手机、座机和分机、网址、邮箱、密钥及验证码。图片识别结果支持拆分当前草稿。识别出的密钥和验证码在片段列表中遮罩，点选时传递完整值。
+- 按 `1` 到 `9` 直接粘贴，或用 `↑`、`↓`、`Home`、`End` 选择后按 `Enter`。点击行尾的复制图标、按 `Ctrl+C` 或 `Shift+Enter` 只复制并保留列表。按 `Alt` 或 `Esc` 返回原文。
+- 相同片段按首次出现的顺序显示，最多 80 项。拆分不会改写原记录。遇到复杂格式可返回原文手动选择。
+
+### 快捷键与滚动
+
+- 列表和文字预览中按 `F2` 可以直接编辑。原文预览支持 `Ctrl+O` 打开首个 HTTP 或 HTTPS 链接。
+- 修复 `Alt+Enter`、`Alt+Space`、`Ctrl+Alt+D` 可能误触粘贴、预览和删除的问题。组合键不触发单按 `Alt` 的动作。选取片段时不会误删整条记录。
+- 历史、搜索、收藏和分组列表滚动到第一张或最后一张卡片就停止。定位时尽量居中，靠近首尾时贴边。「回到顶部」移至搜索栏，避免挡住末张卡片。
+
+Windows 安装版支持应用内更新。使用便携版时请从托盘退出，再替换程序文件。Windows 发布包未做 Authenticode 签名，可用 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.21.0/SHA256SUMS) 核对下载。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
+
+[查看操作指南](https://github.com/BevalZ/clipkeep/blob/v0.21.0/README.md)
+
+---
+
 ## 拾贴 ClipFerry v0.20.0（Windows x64）
 
 ### 一键清除重复

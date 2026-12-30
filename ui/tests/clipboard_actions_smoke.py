@@ -1,6 +1,7 @@
 """Exercise desktop clipboard actions against mock Tauri IPC in a minimum-size panel."""
 import os
 from playwright.sync_api import expect, sync_playwright
+from preview_parts import check_preview_parts
 
 MOCK = r'''
 import {mockIPC, mockWindows} from '/node_modules/@tauri-apps/api/mocks.js';
@@ -97,6 +98,8 @@ with sync_playwright() as playwright:
     page.route('**/src/main.ts*', intercept)
     page.goto('http://127.0.0.1:1420/')
     rows = page.locator('.item')
+    expect(rows.first).to_be_visible()
+    check_preview_parts(page, calls)
     batch = page.locator('.batch')
     rows.nth(0).click(modifiers=['Control'])
     rows.nth(2).click(modifiers=['Shift'])
