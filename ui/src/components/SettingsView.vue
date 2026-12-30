@@ -719,6 +719,10 @@ onUnmounted(() => {
           <kbd>Ctrl+点击</kbd> 多选 · <kbd>Shift+点击</kbd> 连选 · <kbd>Ctrl+E</kbd> 发送到上次设备 ·
           <kbd>Ctrl+P</kbd> 置顶 · <kbd>Ctrl+S</kbd> 收藏 · <kbd>Ctrl+D</kbd> 删除 · <kbd>Tab</kbd> 切分组 · <kbd>Esc</kbd> 关闭
         </p>
+        <p class="hint">
+          <kbd>Space</kbd> 预览 · <kbd>F2</kbd> 编辑文字 · <kbd>F4</kbd> 直接拆分 · <kbd>Alt</kbd> 在预览中切换拆分与原文<br>
+          拆分后按 <kbd>1–9</kbd> 直接粘贴，或用 <kbd>↑</kbd><kbd>↓</kbd> 选取片段，再按 <kbd>Enter</kbd> 粘贴、<kbd>Ctrl+C</kbd> 复制。
+        </p>
       </div>
 
       <h3><ClipIcon name="database" />数据</h3>

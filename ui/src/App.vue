@@ -28,6 +28,8 @@ import EmptyHistory from "./components/EmptyHistory.vue";
 import HighlightText from "./components/HighlightText.vue";
 import QuickFilters from "./components/QuickFilters.vue";
 import ClipIcon from "./components/ClipIcon.vue";
+import PreviewParts from "./components/PreviewParts.vue";
+import type { PreviewPart } from "./previewParts";
 
 const DuplicateReview = defineAsyncComponent(() => import("./components/DuplicateReview.vue"));
 const reviewingDuplicates = ref(false);
@@ -109,13 +111,11 @@ const pagedHistory = computed(() => !searchState.value.clean);
 const locatedId = ref<number | null>(null);
 let pendingLocation: number | null = null;
 let centeredTop: number | null = null;
-// Add just enough room to center even the first or last card.
-const spaceAbove = ref(0);
-const spaceBelow = ref(0);
-const localTop = computed(() => scrollTop.value - spaceAbove.value);
+// Slots include the gap to the next card. The final card ends the scroll range.
+const listHeight = computed(() => Math.max(0, offsets.value[clips.value.length] - cardGap));
 const OVERSCAN = 2;
-const startRow = computed(() => Math.max(0, rowAt(offsets.value, localTop.value) - OVERSCAN));
-const endRow = computed(() => Math.min(clips.value.length, rowAt(offsets.value, localTop.value + viewportHeight.value) + 1 + OVERSCAN));
+const startRow = computed(() => Math.max(0, rowAt(offsets.value, scrollTop.value) - OVERSCAN));
+const endRow = computed(() => Math.min(clips.value.length, rowAt(offsets.value, scrollTop.value + viewportHeight.value) + 1 + OVERSCAN));
 const visibleClips = computed(() => clips.value.slice(startRow.value, endRow.value).map((c, index) => ({ c, i: startRow.value + index })));
 watch([visibleClips, viewportWidth, density, activeKeyword], () => {
   const list = listEl.value;
@@ -226,6 +226,13 @@ const ocrSaved = computed(() => savedOcrText.value !== null);
 const ocrUnchanged = computed(() => savedOcrText.value === ocrDraft.value?.text);
 const showOcr = ref(false);
 const ocrBusy = ref(false);
+const splitting = ref(false);
+const partsPanel = ref<InstanceType<typeof PreviewParts> | null>(null);
+const partMessage = ref("");
+const partError = ref("");
+const canSplit = computed(() => !editing.value && (previewClip.value?.kind === "text" || showOcr.value));
+let previewScroll = 0;
+let altPending = false;
 const ocrError = ref("");
 const ocrCopyStatus = ref("");
 const ocrValidation = computed(() => {
@@ -281,7 +288,7 @@ function rememberCard() {
   if (!listEl.value || (!historyScroll() && locatedId.value === null)) return;
   const row = visibleSelection();
   if (row) resumeCard = {
-    id: row.id, top: offsets.value[selected.value] - localTop.value,
+    id: row.id, top: offsets.value[selected.value] - scrollTop.value,
     located: centeredTop !== null && locatedId.value === row.id,
   };
 }
@@ -375,14 +382,13 @@ function resetLocation() {
   pendingLocation = null;
   centeredTop = null;
   locatedId.value = null;
-  spaceAbove.value = spaceBelow.value = 0;
 }
 
 function locateClip(clip: Clip) {
   if (picked.value.length || editing.value || cleanBusy.value || transferBusy.value || ocrBusy.value) return;
   closeMenus();
   // Keep the edited text available if the original has disappeared.
-  if (previewClip.value && !ocrDraft.value) closePreview();
+  if (previewClip.value && !ocrDraft.value) exitPreview();
   window.clearTimeout(searchTimer);
   pendingLocation = clip.id;
   void reload(true);
@@ -414,7 +420,7 @@ async function returnToResults() {
 // Encode the first visible row and its pixel inset in the legacy slot units.
 // This also works when preceding pages are no longer in memory.
 function historyScroll() {
-  const top = Math.max(0, (listEl.value?.scrollTop ?? scrollTop.value) - spaceAbove.value);
+  const top = Math.max(0, listEl.value?.scrollTop ?? scrollTop.value);
   const index = rowAt(offsets.value, top);
   return (historyOffset.value + index) * slotLimit.value + top - offsets.value[index];
 }
@@ -425,8 +431,8 @@ function resizeCards(old: number[]) {
   if (centeredTop !== null) return centerLocation();
   // Rows just mounted above the viewport may be shorter than their estimate.
   // Keep the same record at the same screen position as measurements settle.
-  const anchor = rowAt(old, localTop.value);
-  const shift = rowTop(anchor, localTop.value - old[anchor]) - localTop.value;
+  const anchor = rowAt(old, scrollTop.value);
+  const shift = rowTop(anchor, scrollTop.value - old[anchor]) - scrollTop.value;
   if (!shift) return;
   scrollTop.value += shift;
   const target = scrollTop.value;
@@ -456,16 +462,11 @@ function centerLocation() {
   const index = clips.value.findIndex((clip) => clip.id === locatedId.value);
   if (!list || index < 0) return;
   const seq = loadSeq;
-  const style = getComputedStyle(list);
-  const inset = parseFloat(style.paddingTop);
-  const center = inset + (offsets.value[index] + offsets.value[index + 1] - cardGap) / 2;
-  const top = center - list.clientHeight / 2;
-  const height = inset + offsets.value[clips.value.length] + parseFloat(style.paddingBottom);
-  spaceAbove.value = Math.max(0, -top);
-  spaceBelow.value = Math.max(0, center + list.clientHeight / 2 - height);
-  // Mount the destination before applying scrollTop. A measurement can
-  // refine this target in the same render cycle.
-  centeredTop = scrollTop.value = top + spaceAbove.value;
+  const center = (offsets.value[index] + offsets.value[index + 1] - cardGap) / 2;
+  // Mount the destination before applying scrollTop. Never add blank rows
+  // to force a centered first or last card, even while sizes are estimates.
+  const maxTop = Math.max(0, listHeight.value - list.clientHeight);
+  centeredTop = scrollTop.value = Math.max(0, Math.min(maxTop, center - list.clientHeight / 2));
   nextTick(() => {
     if (seq !== loadSeq || locatedId.value === null || centeredTop === null) return;
     setListScroll(centeredTop);
@@ -495,7 +496,7 @@ async function showLocation(id: number, seq: number, request: string) {
     const index = clips.value.findIndex((clip) => clip.id === id);
     searchOrigin.value = {
       query: query.value, scope: scope.value, group: activeGroup.value, id, index,
-      offset: historyOffset.value, top: offsets.value[index] - localTop.value,
+      offset: historyOffset.value, top: offsets.value[index] - scrollTop.value,
     };
   }
   restoring = true;
@@ -626,7 +627,7 @@ async function reload(keepScroll = false) {
     const restoreTop = () => {
       if (resume && selected.value >= 0) {
         const y = offsets.value[selected.value];
-        const height = offsets.value[selected.value + 1] - y;
+        const height = offsets.value[selected.value + 1] - y - cardGap;
         return y - Math.max(0, Math.min(resume.top, viewportHeight.value - height));
       }
       return rowTop(first, inset);
@@ -1220,10 +1221,51 @@ async function copyPlainText(text: string, label: string) {
   }
 }
 
-async function openPreview(c: Clip) {
+function toggleParts() {
+  if (!canSplit.value || transferBusy.value || ocrBusy.value || (!splitting.value && previewError.value)) return;
+  partError.value = partMessage.value = "";
+  if (!splitting.value) {
+    previewScroll = previewPanel.value?.querySelector(".preview-content")?.scrollTop ?? 0;
+    previewPanel.value?.focus({ preventScroll: true });
+    splitting.value = true;
+  } else {
+    splitting.value = false;
+    nextTick(() => {
+      const content = previewPanel.value?.querySelector(".preview-content");
+      if (content) content.scrollTop = previewScroll;
+      (showOcr.value && !preserveExplorerRename.value ? editorEl : previewPanel).value?.focus({ preventScroll: true });
+    });
+  }
+}
+
+function transferPart(part: PreviewPart, paste: boolean) {
+  const target = previewClip.value;
+  if (!target || !splitting.value || transferBusy.value || previewBusy.value || ocrBusy.value) return;
+  const generation = previewGeneration;
+  partError.value = partMessage.value = "";
+  void runTransfer(async () => {
+    try {
+      if (target.kind === "image") {
+        const draft = ocrDraft.value;
+        if (!draft || !showOcr.value) return;
+        await api.transferOcrText(target.id, { ...draft, text: part.value }, paste);
+      } else if (paste) await api.pasteClip(target.id, part.value);
+      else await api.writeClipboardText(part.value);
+      if (generation !== previewGeneration) return;
+      if (paste) exitPreview();
+      else partMessage.value = `已复制${part.label}，可继续选择`;
+    } catch (error) {
+      if (generation !== previewGeneration) throw error;
+      partError.value = String(error);
+    }
+  });
+}
+
+async function openPreview(c: Clip, mode: "view" | "split" | "edit" = "view") {
   discardPreview();
   const generation = previewGeneration;
   previewClip.value = c;
+  splitting.value = mode === "split";
   previewBusy.value = true;
   nextTick(() => previewPanel.value?.focus());
   try {
@@ -1238,9 +1280,15 @@ async function openPreview(c: Clip) {
       draftText.value = text;
     }
   } catch (e) {
-    if (generation === previewGeneration) previewError.value = String(e);
+    if (generation === previewGeneration) {
+      splitting.value = false;
+      previewError.value = String(e);
+    }
   } finally {
-    if (generation === previewGeneration) previewBusy.value = false;
+    if (generation === previewGeneration) {
+      previewBusy.value = false;
+      if (mode === "edit" && !splitting.value) startEditing();
+    }
   }
 }
 
@@ -1332,6 +1380,10 @@ function transferOcrResult(paste: boolean, selection?: "copy" | "cut") {
 function discardPreview() {
   const wasText = previewClip.value?.kind === "text";
   previewGeneration++;
+  altPending = false;
+  splitting.value = false;
+  partMessage.value = partError.value = "";
+  previewScroll = 0;
   previewClip.value = null;
   previewImageSrc.value = "";
   previewBusy.value = false;
@@ -1361,6 +1413,7 @@ function exitPreview() {
 }
 
 function closePreview() {
+  if (splitting.value) return toggleParts();
   if (showOcr.value) {
     if (transferBusy.value || ocrBusy.value) return;
     showOcr.value = false;
@@ -1892,19 +1945,18 @@ function move(delta: number) {
   centeredTop = null;
   if (!visibleSelection()) {
     // If the old card was removed or scrolled away, resume at a visible row.
-    const first = rowAt(offsets.value, localTop.value);
-    selected.value = Math.min(clips.value.length - 1, first + Number(offsets.value[first] < localTop.value));
+    const first = rowAt(offsets.value, scrollTop.value);
+    selected.value = Math.min(clips.value.length - 1, first + Number(offsets.value[first] < scrollTop.value));
   } else {
     selected.value = Math.min(clips.value.length - 1, Math.max(0, selected.value + delta));
   }
   browsedId = clips.value[selected.value].id;
   const list = listEl.value;
   if (!list) return;
-  const top = spaceAbove.value + offsets.value[selected.value] + 6;
-  const bottom = spaceAbove.value + offsets.value[selected.value + 1] + 6;
+  const top = offsets.value[selected.value];
+  const bottom = offsets.value[selected.value + 1] - cardGap;
   if (top < list.scrollTop) list.scrollTop = top;
-  else if (bottom > list.scrollTop + list.clientHeight - 56)
-    list.scrollTop = bottom - list.clientHeight + 56;
+  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
   scrollTop.value = list.scrollTop;
   if (selected.value < 10 && historyOffset.value) void loadMore(true);
   if (selected.value >= clips.value.length - 10) void loadMore();
@@ -1943,7 +1995,22 @@ function spacePreviewsImage(e: KeyboardEvent, clip: Clip) {
   return browsedId === clip.id || (active.length === 1 && !keyword && input.selectionEnd === query.value.length);
 }
 
+// Decide on release so Alt+Tab, Alt+V, Alt+Left and AltGr never count as a tap.
+function cancelAlt() {
+  altPending = false;
+}
+
+function onKeyUp(e: KeyboardEvent) {
+  if (!altPending) return;
+  cancelAlt();
+  if (e.key !== "Alt" || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing || e.keyCode === 229 ||
+      !windowShown.value || preserveExplorerRename.value || deleteDialog.open || !canSplit.value) return;
+  e.preventDefault();
+  toggleParts();
+}
+
 function onKey(e: KeyboardEvent) {
+  if (e.key !== "Alt" || !e.repeat) cancelAlt();
   if (reviewingDuplicates.value) return;
   if (!windowShown.value) {
     // WebView2 can focus the page just before the prepared input. Redirect
@@ -1957,6 +2024,25 @@ function onKey(e: KeyboardEvent) {
   // IME confirmation/navigation belongs to the input method, including WebView's 229 fallback.
   if (e.isComposing || e.keyCode === 229 || composingSearch.value) return;
   const space = e.key === " " || e.code === "Space";
+  const ctrl = e.ctrlKey || e.metaKey;
+  const key = e.key.toLowerCase();
+  const back = e.altKey && !ctrl && !e.shiftKey && e.key === "ArrowLeft";
+  if (e.key === "Alt" && !ctrl && !e.shiftKey && !e.getModifierState("AltGraph") &&
+      canSplit.value && !deleteDialog.open && !preserveExplorerRename.value && !transferBusy.value && !ocrBusy.value) {
+    if (!e.repeat) altPending = true;
+    e.preventDefault();
+    return;
+  }
+  // Extra modifiers must never turn a system shortcut into paste or deletion.
+  if ((e.altKey && !back) || e.getModifierState("AltGraph") || (ctrl && e.shiftKey && key !== "f")) {
+    if ((space || e.key === "Enter") && e.target instanceof HTMLButtonElement) e.preventDefault();
+    return;
+  }
+  if (e.repeat && (e.key === "Escape" || (e.key === "Enter" && !editing.value && !showOcr.value) ||
+      (ctrl && ["s", "d", "p", "o", "j"].includes(key)))) {
+    e.preventDefault();
+    return;
+  }
   if (e.target === searchEl.value && !space) browsedId = null;
   if (details.value) {
     if (e.key === "Escape") {
@@ -1971,24 +2057,49 @@ function onKey(e: KeyboardEvent) {
       cancelDeleteDialog();
       e.preventDefault();
     } else if (e.key === "Enter") {
-      void confirmDeleteAction();
+      if (!ctrl && !e.shiftKey && !e.repeat) void confirmDeleteAction();
       e.preventDefault();
     }
     return;
   }
   if (previewClip.value) {
-    if (e.key === "Tab" && previewPanel.value) {
-      const controls = Array.from(previewPanel.value.querySelectorAll<HTMLElement>("button:enabled, textarea"));
+    if (e.key === "Tab" && !ctrl && previewPanel.value) {
+      const controls = Array.from(previewPanel.value.querySelectorAll<HTMLElement>("button:enabled, textarea"))
+        .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
       const index = controls.indexOf(document.activeElement as HTMLElement);
       const next = index < 0 ? (e.shiftKey ? controls.length - 1 : 0) : index + (e.shiftKey ? -1 : 1);
       controls[(next + controls.length) % controls.length]?.focus();
       e.preventDefault();
       return;
     }
-    if (!editing.value && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "j") {
+    if (!editing.value && ctrl && key === "j") {
       if (!e.repeat) locateClip(previewClip.value);
       e.preventDefault();
       return;
+    }
+    if (canSplit.value && e.key === "F4" && !ctrl && !e.shiftKey && !preserveExplorerRename.value) {
+      if (!e.repeat) toggleParts();
+      e.preventDefault();
+      return;
+    }
+    if (splitting.value) {
+      if (e.key === "Escape") {
+        closePreview();
+        e.preventDefault();
+      } else if (!preserveExplorerRename.value) partsPanel.value?.onKey(e);
+      return;
+    }
+    if (!editing.value && previewClip.value.kind === "text" && !e.shiftKey && !preserveExplorerRename.value) {
+      if (e.key === "F2" && !ctrl) {
+        if (!e.repeat) startEditing();
+        e.preventDefault();
+        return;
+      }
+      if (ctrl && key === "o") {
+        if (previewUrl.value && !previewBusy.value && !previewError.value) void openUrl(previewUrl.value);
+        e.preventDefault();
+        return;
+      }
     }
     // Ctrl+Enter belongs to OCR text only. While comparing the original,
     // never fall through to pasting the image or activating a focused button.
@@ -2015,8 +2126,8 @@ function onKey(e: KeyboardEvent) {
                (e.key === "Enter" || e.key === " ")) {
       // Let a focused preview button perform its own keyboard action.
       if (e.repeat) e.preventDefault();
-    } else if (!editing.value && e.key === "Delete" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      requestDelete(previewClip.value, true);
+    } else if (!editing.value && canTriggerDeleteOnKey(e)) {
+      if (!e.repeat) requestDelete(previewClip.value, true);
       e.preventDefault();
     } else if (!editing.value && space) {
       if (!e.repeat) closePreview();
@@ -2027,7 +2138,7 @@ function onKey(e: KeyboardEvent) {
       }
       e.preventDefault();
     } else if (editing.value && e.ctrlKey && e.key === "Enter") {
-      savePreview();
+      if (!e.repeat) savePreview();
       e.preventDefault();
     }
     return;
@@ -2099,10 +2210,9 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault();
     return;
   }
-  if (e.target instanceof HTMLButtonElement && e.target.classList.contains("filter-trigger") &&
+  if (e.target instanceof HTMLButtonElement && e.target.matches(".filter-trigger, .back-to-top") &&
       (e.key === "Enter" || e.key === " ")) return;
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f" &&
-      !picked.value.length && !preserveExplorerRename.value) {
+  if (ctrl && key === "f" && !picked.value.length && !preserveExplorerRename.value) {
     e.preventDefault();
     if (e.shiftKey) {
       if (e.repeat) return;
@@ -2172,8 +2282,6 @@ function onKey(e: KeyboardEvent) {
     }
   }
   const current = visibleSelection();
-  const ctrl = e.ctrlKey || e.metaKey;
-  const key = e.key.toLowerCase();
   if (picked.value.length) {
     const editingSeparator = e.target instanceof HTMLInputElement && e.target !== searchEl.value;
     if (ctrl && key === "a" && !editingSeparator && !sequencing.value && !transferBusy.value && !sendBusy.value) {
@@ -2207,22 +2315,25 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   if (current && canTriggerDeleteOnKey(e)) {
-    requestDelete(current, false);
+    if (!e.repeat) requestDelete(current, false);
     e.preventDefault();
     return;
   }
   let handled = true;
   if (e.key === "Escape") query.value ? (query.value = "") : hideWindow();
-  else if (e.altKey && e.key === "ArrowLeft" && searchOrigin.value) {
+  else if (back && searchOrigin.value) {
     if (!e.repeat) void returnToResults();
+  } else if (!ctrl && !e.shiftKey && (e.key === "F2" || e.key === "F4") && current?.kind === "text" &&
+             !preserveExplorerRename.value && !transferBusy.value && !resultsPending.value) {
+    if (!e.repeat) void openPreview(current, e.key === "F4" ? "split" : "edit");
   } else if (ctrl && key === "j" && current) {
     if (!e.repeat) locateClip(current);
   } else if (e.key === "ArrowDown") move(1);
   else if (e.key === "ArrowUp") move(-1);
   else if (e.key === "PageDown") move(8);
   else if (e.key === "PageUp") move(-8);
-  else if (e.key === "Enter") e.shiftKey ? copyOnly(current) : paste(current);
-  else if (e.key === "Tab") {
+  else if (e.key === "Enter" && !ctrl) e.shiftKey ? copyOnly(current) : paste(current);
+  else if (e.key === "Tab" && !ctrl) {
     e.preventDefault();
     cycleTab(e.shiftKey ? -1 : 1);
     return;
@@ -2358,7 +2469,7 @@ function itemHint(c: Clip, index: number) {
     c.appName ? `来源应用 ${c.appName}` : "",
     c.source ? `来自 ${c.source}` : "",
     !historyOffset.value && index < 9 ? `Ctrl+${index + 1} 快速粘贴` : "",
-    "Space 预览",
+    c.kind === "text" ? "Space 预览 · F4 拆分 · F2 编辑" : "Space 预览",
     "Ctrl+点击多选 · Shift+点击连选",
   ].filter(Boolean).join(" · ");
 }
@@ -2428,6 +2539,9 @@ let listening = true;
 function stopListening() {
   listening = false;
   window.removeEventListener("keydown", onKey);
+  window.removeEventListener("keyup", onKeyUp);
+  window.removeEventListener("blur", cancelAlt);
+  window.removeEventListener("pointerdown", cancelAlt, true);
   window.removeEventListener("click", closeMenus);
   document.removeEventListener("contextmenu", preventNativeContextMenu);
   for (const off of unlisteners.splice(0)) off();
@@ -2445,6 +2559,9 @@ async function subscribe<T>(event: string, handler: EventCallback<T>) {
 onMounted(async () => {
   const initialGeneration = visibilityGeneration;
   window.addEventListener("keydown", onKey);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", cancelAlt);
+  window.addEventListener("pointerdown", cancelAlt, true);
   window.addEventListener("click", closeMenus);
   if (import.meta.env.PROD) document.addEventListener("contextmenu", preventNativeContextMenu);
   try {
@@ -2568,6 +2685,8 @@ onUnmounted(() => {
           />
           <span v-if="windowShown && resultCountLabel" class="search-count" aria-live="polite">{{ resultCountLabel }}</span>
           <button v-if="windowShown && query" class="icon-btn clear" title="清除" @click="query = ''"><ClipIcon name="close" /></button>
+          <button v-if="showBackToTop && clips.length" class="icon-btn back-to-top" type="button"
+            title="回到顶部" aria-label="回到列表顶部" @click="backToTop"><ClipIcon name="back-to-top" /></button>
           <button v-if="windowShown" type="button" class="filter-trigger"
             aria-label="快速筛选" aria-haspopup="dialog" aria-keyshortcuts="Control+Shift+F"
             :aria-expanded="quickFiltersOpen" :aria-controls="quickFiltersOpen ? 'quick-filters' : undefined"
@@ -2714,12 +2833,12 @@ onUnmounted(() => {
       <ul v-if="windowShown" ref="listEl" class="list" @scroll="onScroll">
         <!-- Keep the scroll range stable until new card measurements and the
              scroll anchor can be applied together, even at the very end. -->
-        <li v-if="clips.length" aria-hidden="true" :style="{ height: `${spaceAbove + offsets[clips.length] + spaceBelow}px` }"></li>
+        <li v-if="clips.length" aria-hidden="true" :style="{ height: `${listHeight}px` }"></li>
         <li
           v-for="{ c, i } in visibleClips"
           :key="c.id"
           :data-id="c.id"
-          :style="{ top: `calc(var(--list-inset) + ${spaceAbove + offsets[i]}px)` }"
+          :style="{ top: `${offsets[i]}px` }"
           class="item"
           :class="{ 'text-card': isTextCard(c), selected: picked.length ? picked.includes(c.id) : i === selected, pinned: c.pinned, located: !picked.length && c.id === locatedId }"
           :title="itemHint(c, i)"
@@ -2789,14 +2908,6 @@ onUnmounted(() => {
           :filtered="!!searchState.active.length" :error="historyError"
           @retry="recoverSearch('retry')" @all="recoverSearch('all')" @clear="recoverSearch('clear')" />
       </ul>
-      <button
-        v-if="showBackToTop && clips.length"
-        class="back-to-top"
-        type="button"
-        title="回到顶部"
-        aria-label="回到列表顶部"
-        @click="backToTop"
-      ><ClipIcon name="back-to-top" /></button>
     </template>
 
     <div v-if="groupPicker.open" class="menu menu-surface group-picker" :style="{ left: groupPicker.x + 'px', top: groupPicker.y + 'px' }" @click.stop>
@@ -2920,28 +3031,36 @@ onUnmounted(() => {
       </div>
     </form>
 
-    <section v-if="previewClip" ref="previewPanel" tabindex="-1" class="preview-panel" :aria-label="showOcr ? 'OCR 文字预览' : previewClip.kind === 'image' ? '图片预览' : '文本全文预览'">
+    <section v-if="previewClip" ref="previewPanel" tabindex="-1" class="preview-panel" @compositionstart="cancelAlt" :aria-label="showOcr ? 'OCR 文字预览' : previewClip.kind === 'image' ? '图片预览' : '文本全文预览'">
       <header class="preview-head">
-        <button class="icon-btn" :title="showOcr ? '返回原图 (Esc)' : '返回 (Esc / Space)'" :disabled="showOcr && (transferBusy || ocrBusy)" @click="closePreview"><ClipIcon name="back" /></button>
+        <button class="icon-btn" :title="splitting ? '返回原文 (Esc)' : showOcr ? '返回原图 (Esc)' : '返回 (Esc / Space)'" :disabled="(showOcr || splitting) && (transferBusy || ocrBusy)" @click="closePreview"><ClipIcon name="back" /></button>
         <div class="preview-title">
           <ClipIcon :name="showOcr ? 'file-text' : previewClip.kind === 'image' ? 'image' : editing ? 'edit' : 'file-text'" />
-          <span class="preview-title-text">{{ showOcr ? '识别结果' : previewClip.kind === 'image' ? (previewClip.source || '剪贴板图片') : editing ? '编辑文本' : '文本全文' }}</span>
+          <span class="preview-title-text">{{ splitting ? '选择片段' : showOcr ? '识别结果' : previewClip.kind === 'image' ? (previewClip.source || '剪贴板图片') : editing ? '编辑文本' : '文本全文' }}</span>
         </div>
+        <button v-if="canSplit" class="preview-action split-toggle" :aria-pressed="splitting"
+                :title="splitting ? '返回原文 (Alt / Esc)' : '拆分文字 (Alt / F4)'" aria-keyshortcuts="Alt F4"
+                :disabled="transferBusy || ocrBusy || !!previewError" @click="toggleParts">
+          {{ splitting ? '原文' : '拆分' }}<kbd aria-hidden="true">Alt</kbd>
+        </button>
         <button v-if="!editing" class="icon-btn" title="定位到历史记录 (Ctrl+J)" aria-label="定位到历史记录" :disabled="transferBusy || ocrBusy" @click="locateClip(previewClip)"><ClipIcon name="locate" /></button>
         <button v-if="previewClip.kind === 'image' && !showOcr" class="icon-btn" title="另存为 PNG" :disabled="previewBusy || transferBusy" @click="saveSelection(previewClip)"><ClipIcon name="download" /></button>
-        <span class="preview-size">
+        <span v-if="!splitting" class="preview-size" :class="{ 'with-split': canSplit }">
           <template v-if="showOcr">{{ !ocrSaved ? '仅本次预览' : ocrUnchanged ? '已加入搜索' : '修改未保存' }}</template>
           <template v-else-if="previewClip.kind === 'image'">
             {{ previewClip.width && previewClip.height ? `${previewClip.width}×${previewClip.height}` : '' }}{{ previewClip.size ? ` · ${formatBytes(previewClip.size)}` : '' }}
           </template>
           <template v-else>{{ (editing ? draftText.length : fullText.length).toLocaleString() }} 字符</template>
         </span>
-        <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" :disabled="showOcr && (transferBusy || ocrBusy)" @click="showOcr ? exitPreview() : closePreview()"><ClipIcon name="close" /></button>
+        <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" :disabled="(showOcr || splitting) && (transferBusy || ocrBusy)" @click="showOcr || splitting ? exitPreview() : closePreview()"><ClipIcon name="close" /></button>
       </header>
       <div v-if="previewError" class="preview-error">{{ previewError }}</div>
-      <div v-if="ocrError || ocrValidation" class="preview-error" role="alert">{{ ocrError || ocrValidation }}</div>
+      <div v-if="ocrError || (!splitting && ocrValidation)" class="preview-error" role="alert">{{ ocrError || ocrValidation }}</div>
+      <PreviewParts v-if="splitting && !previewBusy" ref="partsPanel" :text="ocrDraft?.text ?? fullText"
+                    :busy="transferBusy" :error="partError" :message="partMessage" @transfer="transferPart" />
       <template v-if="previewClip.kind === 'image'">
-        <template v-if="showOcr && ocrDraft">
+        <!-- Retain native undo, caret and scroll position while picking from a draft. -->
+        <div v-if="showOcr && ocrDraft" v-show="!splitting" class="ocr-view">
           <div v-if="preserveExplorerRename" class="preview-loading" role="note">资源管理器正在重命名，键盘仍由它接收。识别结果暂时只读。</div>
           <textarea ref="editorEl" v-model="ocrDraft.text" class="preview-editor" aria-label="OCR 识别结果"
                     :aria-invalid="!!ocrValidation" :readonly="transferBusy || ocrBusy || preserveExplorerRename" spellcheck="false"
@@ -2963,7 +3082,7 @@ onUnmounted(() => {
               <button class="preview-action" :title="preserveExplorerRename ? '粘贴到原输入框' : '粘贴 (Ctrl+Enter)'" :disabled="!!ocrValidation || transferBusy || ocrBusy || !!previewError" @click="transferOcrResult(true)">粘贴<kbd v-if="!preserveExplorerRename" aria-hidden="true">Ctrl+Enter</kbd></button>
             </div>
           </footer>
-        </template>
+        </div>
         <template v-else>
           <div v-if="previewBusy && !previewImageSrc" class="preview-loading">正在加载原图…</div>
           <div v-else-if="previewImageSrc" class="preview-image-stage"
@@ -2982,7 +3101,7 @@ onUnmounted(() => {
           </footer>
         </template>
       </template>
-      <template v-else>
+      <template v-else-if="!splitting || previewBusy">
         <div v-if="previewColorVariants && !editing" class="color-bar">
           <span class="color-bar-swatch"><span :style="{ background: previewColorVariants.hex }"></span></span>
           <button type="button" class="color-copy-btn" :title="`复制 ${previewColorVariants.hex}`" @click="copyPlainText(previewColorVariants.hex, ' HEX')">HEX <code>{{ previewColorVariants.hex }}</code></button>
@@ -2991,15 +3110,15 @@ onUnmounted(() => {
         </div>
         <div v-if="previewBusy && !fullText" class="preview-loading">正在读取全文…</div>
         <textarea v-else-if="editing" ref="editorEl" v-model="draftText" class="preview-editor" aria-label="编辑文本" spellcheck="false"></textarea>
-        <pre v-else class="preview-content" title="双击编辑文本" @dblclick.left="startEditing">{{ previewDisplayText }}</pre>
+        <pre v-else class="preview-content" title="双击或按 F2 编辑文本" @dblclick.left="startEditing">{{ previewDisplayText }}</pre>
         <footer class="preview-foot">
           <span>{{ editing ? 'Ctrl+Enter 保存 · Esc 取消' : 'Space / Esc 关闭 · 可选区复制' }}</span>
           <div class="preview-actions">
-            <button v-if="!editing && previewUrl" class="preview-action secondary" :title="previewUrl" @click="openUrl(previewUrl)"><ClipIcon name="external-link" class="tiny" />打开链接</button>
+            <button v-if="!editing && previewUrl" class="preview-action secondary" :title="previewUrl + ' (Ctrl+O)'" @click="openUrl(previewUrl)"><ClipIcon name="external-link" class="tiny" />打开链接</button>
             <button v-if="!editing && previewJsonValue !== null" class="preview-action secondary" @click="jsonFormatted = !jsonFormatted">{{ jsonFormatted ? '查看原文' : '格式化 JSON' }}</button>
             <button v-if="!editing && previewJsonValue !== null && jsonFormatted" class="preview-action secondary" @click="copyPlainText(previewDisplayText, '格式化 JSON')">复制格式化</button>
             <button v-if="editing" class="preview-action" :disabled="previewBusy" @click="savePreview">保存</button>
-            <button v-else class="preview-action" :disabled="previewBusy || !!previewError" @click="startEditing()">编辑</button>
+            <button v-else class="preview-action" :disabled="previewBusy || !!previewError" title="编辑 (F2)" @click="startEditing()">编辑</button>
           </div>
         </footer>
       </template>
@@ -3471,7 +3590,6 @@ onUnmounted(() => {
 }
 
 .list {
-  --list-inset: 6px;
   --list-side: 9px;
   position: relative;
   flex: 1;
@@ -3480,32 +3598,10 @@ onUnmounted(() => {
   overflow-anchor: none;
   list-style: none;
   margin: 0;
-  padding: var(--list-inset) var(--list-side) 56px;
-  scroll-padding-bottom: 56px;
+  padding: 0 var(--list-side);
+  overscroll-behavior: none;
 }
-.back-to-top {
-  position: absolute;
-  right: 18px;
-  bottom: 16px;
-  z-index: 4;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-md);
-  background: var(--elevated);
-  box-shadow: var(--shadow-sm), 0 4px 12px rgba(0, 0, 0, 0.12);
-  color: var(--text-2);
-}
-.back-to-top:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.back-to-top svg {
-  width: 17px;
-  height: 17px;
-}
+.search .back-to-top { width: 24px; height: 24px; color: var(--accent); }
 .item {
   height: calc(var(--slot-limit) - var(--card-gap));
   box-sizing: border-box;
@@ -3791,6 +3887,7 @@ onUnmounted(() => {
   flex-direction: column;
   background: var(--surface);
 }
+.ocr-view { display: contents; }
 .preview-head {
   display: flex;
   align-items: center;
@@ -3908,6 +4005,11 @@ onUnmounted(() => {
   color: var(--accent);
   font-weight: 600;
   white-space: nowrap;
+}
+.preview-action.split-toggle { padding: 5px 8px; gap: 6px; }
+.split-toggle:hover { background: var(--selected); }
+@media (max-width: 375px) {
+  .preview-size.with-split { display: none; }
 }
 .preview-action.secondary {
   border: 1px solid var(--border-strong);
