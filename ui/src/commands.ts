@@ -13,6 +13,7 @@ export type CommandIconName =
   | "folder-open"
   | "mail"
   | "calendar"
+  | "copy"
   | "trash";
 
 export type CommandGroup = "content" | "date" | "type";
@@ -58,6 +59,17 @@ export interface SearchState {
   clean: boolean;
   cleanToken: TokenSpan | null;
 }
+
+// A global action, never a composable search filter.
+export const DEDUP_COMMAND: SlashCommand = {
+  cmd: "/dedup",
+  aliases: [],
+  label: "一键清除重复",
+  description: "一键清除重复 · 先预览全部历史",
+  example: "/dedup",
+  icon: "copy",
+  group: "type",
+};
 
 const CLEAN_COMMAND: SlashCommand = {
   cmd: "/clean",
@@ -466,7 +478,8 @@ export function parseSearchState(query: string): SearchState {
       pos = end;
       continue;
     }
-    if (end === query.length && !token.slice(1).includes("/")) {
+    const dedup = !active.length && token.toLowerCase() === DEDUP_COMMAND.cmd && !query.slice(end).trim();
+    if (dedup || (end === query.length && !token.slice(1).includes("/"))) {
       pending = {
         start: pos,
         end,
@@ -544,6 +557,7 @@ export function filterSuggestions(state: SearchState): SlashCommand[] {
   const needle = state.pending.text.toLowerCase();
   const activeSet = new Set(state.active.map((t) => t.canonical));
   const pool = SLASH_COMMANDS.filter((item) => item.template || !activeSet.has(item.cmd));
+  if (!state.active.length && !state.clean) pool.push(DEDUP_COMMAND);
   if (hasFilter(state.active) && !state.clean) {
     pool.push(CLEAN_COMMAND);
   }

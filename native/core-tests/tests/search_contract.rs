@@ -40,7 +40,29 @@ fn searches_are_read_only_and_keep_schema_six_matching_rules() {
         .unwrap();
     assert_eq!(
         tables,
-        ["clipboard_groups", "clips", "image_ocr", "storage_totals"]
+        [
+            "clip_extra_groups",
+            "clipboard_groups",
+            "clips",
+            "image_ocr",
+            "storage_totals"
+        ]
+    );
+    // Merged clips can belong to multiple groups. This relation holds IDs
+    // only, never normalized content or a second searchable text corpus.
+    let memberships: Vec<(String, String)> = conn
+        .prepare("SELECT name,type FROM pragma_table_info('clip_extra_groups') ORDER BY cid")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        memberships,
+        [
+            ("clip_id".into(), "INTEGER".into()),
+            ("group_id".into(), "INTEGER".into())
+        ]
     );
     // The existing content index covers image filenames only. Partial
     // indexes may test whether a note exists without indexing its text.
@@ -56,6 +78,12 @@ fn searches_are_read_only_and_keep_schema_six_matching_rules() {
         .unwrap();
     assert_eq!(indexed_text, 0);
     conn.pragma_update(None, "query_only", true).unwrap();
+    assert!(
+        db::duplicates::preview(&conn, true)
+            .unwrap()
+            .groups
+            .is_empty()
+    );
     for (query, expected) in [
         ("ickET", &[1, 2, 3, 4][..]),
         ("Été", &[1]),

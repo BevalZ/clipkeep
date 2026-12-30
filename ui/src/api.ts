@@ -21,6 +21,7 @@ export interface Clip {
   template?: boolean;
   hasOcr?: boolean;
   groupId: number | null;
+  extraGroupIds?: number[];
   thumb: string | null;
   color: string | null;
 }
@@ -67,6 +68,22 @@ export interface Settings {
   checkUpdateOnStart: boolean;
   pasteImageAsFile: boolean;
   confirmDelete: boolean;
+}
+
+export interface DuplicateItem {
+  id: number;
+  bytes: number;
+  preview: string;
+  favorite: boolean;
+  hasNote: boolean;
+  groupIds: number[];
+  updatedAt: number;
+}
+
+export interface DuplicatePreview {
+  revision: string;
+  deleteCount: number;
+  groups: { keep: DuplicateItem; remove: DuplicateItem[]; groupIds: number[] }[];
 }
 
 export interface CleanSummary {
@@ -160,6 +177,11 @@ export const api = {
     await settingsWrites;
     return invoke<{ offset: number; rows: Clip[] } | null>("locate_clip", { id, limit, request });
   },
+  previewDuplicates: async (request: string) => {
+    await settingsWrites;
+    return invoke<DuplicatePreview>("preview_duplicates", { request });
+  },
+  clearDuplicates: (revision: string) => invoke<number | null>("clear_duplicates", { revision }),
   previewCleanClips: async (scope: Scope, groupId: number | null, query: string, limit: number, request: string) => {
     await settingsWrites;
     return invoke<{ rows: Clip[]; preview: CleanPreview }>("preview_clean_clips", { scope, groupId, query, limit, request });

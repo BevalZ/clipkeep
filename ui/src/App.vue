@@ -5,6 +5,7 @@ import { listen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/eve
 import { api, loadAppearanceSettings, loadUi, saveUi, type BatchAction, type CleanPreview, type Clip, type Density, type Group, type LanPeer, type OcrDraft, type Scope, type TemplatePreview } from "./api";
 import {
   applySuggestion,
+  DEDUP_COMMAND,
   filterSuggestions,
   parseSearchState,
   quickFilterBlock,
@@ -28,6 +29,8 @@ import HighlightText from "./components/HighlightText.vue";
 import QuickFilters from "./components/QuickFilters.vue";
 import ClipIcon from "./components/ClipIcon.vue";
 
+const DuplicateReview = defineAsyncComponent(() => import("./components/DuplicateReview.vue"));
+const reviewingDuplicates = ref(false);
 const SettingsView = defineAsyncComponent(() => import("./components/SettingsView.vue"));
 const { newer: newerVersion } = useUpdate();
 const focusAbout = ref(false);
@@ -194,6 +197,7 @@ const latestDelete = computed(() => pendingDeletes.value[pendingDeletes.value.le
 let undoTimer: number | undefined;
 const details = shallowRef<Clip | null>(null);
 const noteDraft = ref("");
+const noteLimit = ref(120);
 const templateDraft = ref(false);
 const templatePreviewResult = shallowRef<TemplatePreview | null>(null);
 const templatePreviewError = ref("");
@@ -284,6 +288,11 @@ function rememberCard() {
 
 const groupName = (id: number | null) => groups.value.find((g) => g.id === id)?.name ?? null;
 
+function clipGroups(clip: Clip) {
+  if (!clip.groupId) return "";
+  return [clip.groupId, ...(clip.extraGroupIds ?? [])].map(groupName).filter(Boolean).join("、");
+}
+
 const cleanSummary = ref<CleanPreview | null>(null);
 const cleanLoading = ref(false);
 const cleanBusy = ref(false);
@@ -335,7 +344,10 @@ function finishRead(request: string) {
 }
 
 function historyChanged(reason: string | null) {
-  if (reason === "privacy") knownTags.value = [];
+  if (reason === "privacy") {
+    knownTags.value = [];
+    reviewingDuplicates.value = false;
+  }
   if (!windowShown.value || page.value !== "list" || sequencing.value) return;
   if (reason === "privacy") {
     invalidateResults();
@@ -786,6 +798,16 @@ function pickTag(tag: string) {
 function pickCommand(item: SlashCommand) {
   const pending = searchState.value.pending;
   if (!pending) return;
+  if (item.cmd === DEDUP_COMMAND.cmd) {
+    if (picked.value.length || cleanBusy.value || transferBusy.value || sendBusy.value) {
+      flash("请先完成当前操作");
+      return;
+    }
+    closeMenus();
+    query.value = "";
+    reviewingDuplicates.value = true;
+    return;
+  }
   query.value = applySuggestion(query.value, pending, item);
   paletteIndex.value = 0;
   nextTick(() => {
@@ -1764,6 +1786,7 @@ async function editDetails(c: Clip) {
     const note = await api.getNote(c.id);
     if (details.value !== c) return;
     noteDraft.value = note ?? "";
+    noteLimit.value = Math.max(120, noteDraft.value.length);
     detailsBusy.value = false;
     nextTick(() => noteInput.value?.focus());
   } catch (error) {
@@ -1921,6 +1944,7 @@ function spacePreviewsImage(e: KeyboardEvent, clip: Clip) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (reviewingDuplicates.value) return;
   if (!windowShown.value) {
     // WebView2 can focus the page just before the prepared input. Redirect
     // focus during keydown so the browser itself inserts the character once.
@@ -2248,6 +2272,7 @@ function backToTop() {
 }
 
 function onHidden() {
+  reviewingDuplicates.value = false;
   historyError.value = "";
   browsedId = null;
   composingSearch.value = false;
@@ -2489,7 +2514,7 @@ onUnmounted(() => {
 
 <template>
   <div v-if="windows || windowShown" class="shell" :class="[density, { preparing: !windowShown }]" :style="{ '--slot-limit': slotLimit + 'px', '--card-gap': cardGap + 'px' }">
-    <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" />
+    <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" @dedup="reviewingDuplicates = true" />
 
     <template v-else>
       <header v-if="windowShown" class="topbar" @mousedown.self.left="startWindowDrag">
@@ -2739,7 +2764,7 @@ onUnmounted(() => {
                 <span v-if="c.appName" class="app-name" :title="c.appName">{{ c.appName }}</span>
                 <span v-else class="meta-type"><ClipIcon :name="c.kind === 'image' ? 'image' : 'file-text'" class="tiny" />{{ c.kind === 'image' ? '图片' : '文本' }}</span>
                 <span v-if="c.pinned" class="meta-flag pin-flag" :title="canSortPins ? '拖动卡片调整置顶顺序' : '置顶'"><ClipIcon name="pin" class="tiny" />置顶</span>
-                <span v-if="scope !== 'group' && groupName(c.groupId)" class="meta-flag group-flag" :title="groupName(c.groupId) ?? ''"><ClipIcon name="folder" class="tiny" /><span class="group-label">{{ groupName(c.groupId) }}</span></span>
+                <span v-if="scope !== 'group' && clipGroups(c)" class="meta-flag group-flag" :title="clipGroups(c)"><ClipIcon name="folder" class="tiny" /><span class="group-label">{{ clipGroups(c) }}</span></span>
               </div>
               <div v-if="!picked.length" class="ops">
                 <button v-if="!fullHistory" class="icon-btn sm" title="定位到历史记录 (Ctrl+J)" aria-label="定位到历史记录" @click.stop="locateClip(c)"><ClipIcon name="locate" /></button>
@@ -2847,7 +2872,7 @@ onUnmounted(() => {
       <div class="menu-label">移动到</div>
       <div v-if="groups.length >= 7" class="menu-search"><ClipIcon name="search" /><input v-model="moveFilter" aria-label="搜索目标分组" placeholder="查找分组…" spellcheck="false" /></div>
       <div class="move-menu-scroll">
-        <button v-for="g in visibleMoveGroups" :key="g.id" class="menu-row" :title="g.name" @click="moveTo(g.id)"><ClipIcon name="folder" /><span class="menu-text">{{ g.name }}</span><ClipIcon v-if="moveClip?.groupId === g.id" name="check" class="menu-chevron" /></button>
+        <button v-for="g in visibleMoveGroups" :key="g.id" class="menu-row" :title="g.name" @click="moveTo(g.id)"><ClipIcon name="folder" /><span class="menu-text">{{ g.name }}</span><ClipIcon v-if="moveClip?.groupId === g.id || moveClip?.extraGroupIds?.includes(g.id)" name="check" class="menu-chevron" /></button>
         <div v-if="!groups.length" class="menu-label">先在分组菜单中新建分组</div>
         <div v-else-if="!visibleMoveGroups.length" class="menu-label">没有匹配的分组</div>
       </div>
@@ -2980,10 +3005,12 @@ onUnmounted(() => {
       </template>
     </section>
 
+    <DuplicateReview v-if="reviewingDuplicates" :groups="groups" @close="reviewingDuplicates = false" />
+
     <div v-if="details" class="delete-backdrop" role="dialog" aria-modal="true" aria-label="记录备注" @click.self="closeDetails">
       <form class="delete-modal menu-surface details" @submit.prevent="saveDetails">
         <label for="note-input">备注或别名</label>
-        <input id="note-input" ref="noteInput" class="group-editor-input" v-model="noteDraft" maxlength="120" :disabled="detailsBusy" placeholder="例如 客户回复 #售后 #退款" />
+        <input id="note-input" ref="noteInput" class="group-editor-input" v-model="noteDraft" :maxlength="noteLimit" :disabled="detailsBusy" placeholder="例如 客户回复 #售后 #退款" />
         <p class="help">用空格分隔 #标签。直接搜关键词，或用 /note 只搜备注。留空保存可清除备注。</p>
         <template v-if="details.kind === 'text'">
           <label class="delete-modal-opt"><input type="checkbox" v-model="templateDraft" :disabled="detailsBusy" />作为文本模板</label>

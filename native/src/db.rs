@@ -5,6 +5,9 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "db/duplicates.rs"]
+pub mod duplicates;
+
 pub const PREVIEW_CHARS: usize = 400;
 const SCHEMA_VERSION: i64 = 6;
 // A negative SQLite cache_size is a budget in KiB, independent of page size.
@@ -47,6 +50,8 @@ pub struct Clip {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub masked: bool,
     pub group_id: Option<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extra_group_ids: Vec<i64>,
     #[serde(skip)]
     pub file: Option<String>,
     pub thumb: Option<String>,
@@ -227,6 +232,19 @@ fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         "CREATE INDEX IF NOT EXISTS idx_clips_order ON clips(pinned DESC,pinned_at DESC,updated_at DESC) WHERE delete_at IS NULL;
          CREATE INDEX IF NOT EXISTS idx_clips_note_order ON clips(pinned DESC,pinned_at DESC,updated_at DESC) WHERE delete_at IS NULL AND note IS NOT NULL AND note<>'';
          CREATE INDEX IF NOT EXISTS idx_clips_template_order ON clips(pinned DESC,pinned_at DESC,updated_at DESC) WHERE delete_at IS NULL AND template=1;"
+    )?;
+    // Only a merge across different groups needs extra memberships.
+    // Keep the primary group for existing quota rules and schema-6 readers.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS clip_extra_groups (
+             clip_id INTEGER NOT NULL, group_id INTEGER NOT NULL,
+             PRIMARY KEY (clip_id, group_id)
+         ) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS idx_extra_group ON clip_extra_groups(group_id);
+         CREATE TRIGGER IF NOT EXISTS clips_delete_groups AFTER DELETE ON clips
+         WHEN OLD.group_id IS NOT NULL BEGIN
+             DELETE FROM clip_extra_groups WHERE clip_id=OLD.id;
+         END;",
     )?;
     // Sparse, opt-in metadata. Older schema-6 builds can still use clips;
     // triggers also clean up when such a build removes an image. Adjust
@@ -499,6 +517,17 @@ fn merge_equal(
     } else {
         matches[0]
     };
+    // An edit or exact-content repair may absorb a previously reviewed
+    // record. Transfer all its memberships before either primary changes.
+    conn.execute(
+        &format!(
+            "INSERT OR IGNORE INTO clip_extra_groups(clip_id,group_id)
+             SELECT ?2,group_id FROM clips WHERE {equal} AND group_id IS NOT NULL
+             UNION ALL SELECT ?2,group_id FROM clip_extra_groups
+                WHERE clip_id IN (SELECT id FROM clips WHERE {equal})"
+        ),
+        params![representative, survivor],
+    )?;
     conn.execute(
         &format!(
             "INSERT OR IGNORE INTO image_ocr(clip_id,body)
@@ -516,10 +545,18 @@ fn merge_equal(
             group_id=(SELECT group_id FROM clips WHERE {equal} AND group_id IS NOT NULL ORDER BY updated_at DESC,id DESC LIMIT 1),
             created_at=(SELECT MIN(created_at) FROM clips WHERE {equal}),
             updated_at=(SELECT MAX(updated_at) FROM clips WHERE {equal}),
-            note=COALESCE(note, (SELECT note FROM clips WHERE {equal} AND note IS NOT NULL ORDER BY updated_at DESC,id DESC LIMIT 1)),
+            note=(SELECT group_concat(note, ' · ') FROM (
+                SELECT note FROM clips WHERE {equal} AND note IS NOT NULL AND note<>''
+                GROUP BY note ORDER BY MAX(id=?2) DESC, MAX(updated_at) DESC, MAX(id) DESC
+            )),
             template=(SELECT MAX(template) FROM clips WHERE {equal}),
             use_count=(SELECT SUM(use_count) FROM clips WHERE {equal})
          WHERE id=?2"), params![representative, survivor],
+    )?;
+    conn.execute(
+        "DELETE FROM clip_extra_groups WHERE clip_id=?1 AND
+             group_id=(SELECT group_id FROM clips WHERE id=?1)",
+        [survivor],
     )?;
     conn.execute(
         &format!("DELETE FROM clips WHERE {equal} AND id<>?2"),
@@ -657,6 +694,11 @@ fn map_clip_row(r: &rusqlite::Row) -> rusqlite::Result<Clip> {
         updated_at: r.get(9)?,
         source: r.get(10)?,
         group_id: r.get(11)?,
+        extra_group_ids: r
+            .get::<_, Option<String>>(17)?
+            .map(|ids| serde_json::from_str(&ids).map_err(|_| rusqlite::Error::InvalidQuery))
+            .transpose()?
+            .unwrap_or_default(),
         app_name: r.get(12)?,
         use_count: r.get(13)?,
         note: r.get(14)?,
@@ -984,9 +1026,22 @@ fn build_query_filters(
             "idx_clips_favorite_order"
         }
         Scope::Group(id) => {
-            filters.push("group_id = ?".into());
             args.push(id.into());
-            "idx_clips_group_order"
+            if conn
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM clip_extra_groups WHERE group_id=?)")?
+                .query_row([id], |r| r.get::<_, bool>(0))?
+            {
+                filters.push(
+                    "id IN (SELECT id FROM clips WHERE group_id=? UNION ALL
+                                      SELECT clip_id FROM clip_extra_groups WHERE group_id=?)"
+                        .into(),
+                );
+                args.push(id.into());
+                ""
+            } else {
+                filters.push("group_id = ?".into());
+                "idx_clips_group_order"
+            }
         }
     };
     if parsed.favorite_only && !matches!(scope, Scope::Favorites) {
@@ -1151,13 +1206,15 @@ pub(crate) fn list_at_page(
         Sort::Largest => "ORDER BY size DESC, updated_at DESC, id DESC",
         Sort::Oldest => "ORDER BY updated_at ASC, id ASC",
     };
-    let index = if parsed.sort == Sort::Recent {
+    let index = if parsed.sort == Sort::Recent && !order_index.is_empty() {
         format!("INDEXED BY {order_index}")
     } else {
         String::new()
     };
     // Never send saved OCR bodies in the list or fetch them for text clips.
     let has_ocr = "CASE WHEN kind='image' THEN EXISTS(SELECT 1 FROM image_ocr WHERE clip_id=clips.id) ELSE 0 END";
+    let extra_groups = "CASE WHEN group_id IS NOT NULL THEN
+        (SELECT json_group_array(group_id) FROM clip_extra_groups WHERE clip_id=clips.id) END";
     if parsed.content_filters.is_empty() {
         let candidates = if image_page {
             image_page_candidates(conn, offset, &conditions, &args)?
@@ -1177,7 +1234,7 @@ pub(crate) fn list_at_page(
         };
         let sql = format!(
             "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
-                    size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template, {has_ocr}
+                    size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template, {has_ocr}, {extra_groups}
              FROM {candidates}"
         );
         args.push((page_limit as i64).into());
@@ -1205,7 +1262,7 @@ pub(crate) fn list_at_page(
     };
     let sql = format!(
         "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
-                size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template, {has_ocr}, content
+                size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template, {has_ocr}, {extra_groups}, content
          FROM {candidates}"
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -1213,7 +1270,7 @@ pub(crate) fn list_at_page(
     let mut result = Vec::with_capacity(page_limit.min(128));
     let mut skipped = 0usize;
     while let Some(row) = rows.next()? {
-        let content = row.get_ref(17)?.as_str()?;
+        let content = row.get_ref(18)?.as_str()?;
         if parsed
             .content_filters
             .iter()
@@ -1561,11 +1618,14 @@ pub fn toggle_pinned(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
 }
 
 pub fn set_group(conn: &Connection, id: i64, group_id: Option<i64>) -> rusqlite::Result<()> {
-    conn.execute(
-        "UPDATE clips SET group_id = ?2 WHERE id = ?1",
-        params![id, group_id],
-    )?;
-    Ok(())
+    write_atomic(conn, || {
+        conn.execute("DELETE FROM clip_extra_groups WHERE clip_id=?1", [id])?;
+        conn.execute(
+            "UPDATE clips SET group_id = ?2 WHERE id = ?1",
+            params![id, group_id],
+        )?;
+        Ok(())
+    })
 }
 
 pub fn delete(conn: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
@@ -1631,6 +1691,10 @@ pub fn batch_update(
         };
         let mut stmt = conn.prepare(sql)?;
         for id in ids {
+            if matches!(action, BatchAction::Move) {
+                conn.prepare_cached("DELETE FROM clip_extra_groups WHERE clip_id=?1")?
+                    .execute([id])?;
+            }
             if stmt.execute(params![id, value])? != 1 {
                 return Err(rusqlite::Error::QueryReturnedNoRows);
             }
@@ -1808,17 +1872,27 @@ pub fn delete_group(
     id: i64,
     delete_items: bool,
 ) -> rusqlite::Result<Vec<String>> {
-    let files = if delete_items {
-        delete_where(conn, "group_id = ?1", [id])?
-    } else {
+    write_atomic(conn, || {
+        // Promote a remaining membership before removing the primary group.
+        // Shared items stay accessible from their other groups.
         conn.execute(
-            "UPDATE clips SET group_id = NULL WHERE group_id = ?1",
-            params![id],
+            "UPDATE clips SET group_id=(SELECT MIN(group_id) FROM clip_extra_groups WHERE clip_id=clips.id)
+             WHERE group_id=?1 AND id IN (SELECT clip_id FROM clip_extra_groups)", [id],
         )?;
-        Vec::new()
-    };
-    conn.execute("DELETE FROM clipboard_groups WHERE id = ?1", params![id])?;
-    Ok(files)
+        conn.execute(
+            "DELETE FROM clip_extra_groups WHERE group_id=?1 OR
+             group_id=(SELECT group_id FROM clips WHERE id=clip_id)",
+            [id],
+        )?;
+        let files = if delete_items {
+            delete_where(conn, "group_id = ?1", [id])?
+        } else {
+            conn.execute("UPDATE clips SET group_id = NULL WHERE group_id = ?1", [id])?;
+            Vec::new()
+        };
+        conn.execute("DELETE FROM clipboard_groups WHERE id = ?1", [id])?;
+        Ok(files)
+    })
 }
 
 pub fn reorder_groups(conn: &Connection, ids: &[i64]) -> rusqlite::Result<()> {

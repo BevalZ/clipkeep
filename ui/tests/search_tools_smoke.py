@@ -16,6 +16,22 @@ mockIPC(async (cmd,args={}) => {
   if(cmd==='get_settings') return {settings:{theme:qa.theme,material:qa.material,panelOpacity:qa.opacity,density:'standard'},hotkeys:[]};
   if(cmd==='get_update_state') return {kind:'idle'};
   if(cmd==='get_capture_paused') return 0;
+  if(cmd==='preview_duplicates') {
+    if(qa.holdReview) return new Promise(resolve=>qa.finishReview=resolve);
+    if(qa.scanFails) throw '无法检查';
+    const item=(id,preview)=>({id,preview,bytes:32,favorite:id===1,hasNote:id===2,groupIds:id===2?[9]:[],updatedAt:id});
+    return qa.noDuplicates ? {revision:'empty',deleteCount:0,groups:[]} : {
+      revision:qa.fresh?'new':'review',deleteCount:3,groups:[
+        {keep:item(1,'保留内容'),remove:[item(2,'重复内容'),item(3,'重复内容')],groupIds:[8,9]},
+        {keep:item(5,'很长的预览'.repeat(24)),remove:[item(4,'敏感内容 · 已遮罩')],groupIds:[]}
+      ]
+    };
+  }
+  if(cmd==='clear_duplicates') {
+    if(qa.deleteFails) throw '写入失败';
+    if(qa.stale) { qa.stale=false; qa.fresh=true; return null; }
+    return new Promise(resolve=>qa.finishClear=resolve);
+  }
   if(cmd==='preview_clean_clips') {
     if(args.query==='/ocr clean') return {rows:[row(1)],preview:{
       count:1,imageCount:1,totalBytes:100,protectedCount:0,revision:'original'}};
@@ -34,6 +50,103 @@ mockIPC(async (cmd,args={}) => {
   return false;
 },{shouldMockEvents:true});
 '''
+
+def check_duplicates(page, search, button):
+    press = page.keyboard.press
+    dialog = page.get_by_role('dialog', name='一键清除重复')
+    confirm = dialog.get_by_role('button', name='确认清理全部')
+
+    def confirmations():
+        return page.evaluate('qa.calls.filter(c=>c.cmd==="clear_duplicates").map(c=>c.args.revision)')
+
+    page.evaluate('qa.calls=[]')
+    for query in ('//dedup', '/freq /dedup', '/img /dedup', '搜索 /dedup'):
+        search.fill(query)
+        expect(page.locator('.command-palette')).to_have_count(0)
+    assert not page.evaluate('qa.calls.some(c=>c.cmd==="preview_duplicates")')
+    search.fill('/dedup')
+    expect(page.locator('.palette-row')).to_have_count(1)
+    press('Enter')
+    expect(dialog).to_contain_text('2 组重复，将永久删除 3 条')
+    cards = dialog.locator('article')
+    expect(cards).to_have_count(2)
+    expect(cards.first).to_contain_text('保留 #1')
+    expect(cards.first).to_contain_text('删除 2 条')
+    expect(cards.first).to_contain_text('保留内容')
+    expect(cards.first).to_contain_text('删除 #2 · 有备注 · 工作')
+    expect(cards.last).to_contain_text('敏感内容 · 已遮罩')
+    expect(dialog).to_contain_text('信息最全')
+    expect(dialog).to_contain_text('备份仅含主分组')
+    assert dialog.evaluate("""el => {
+        const rect = el.getBoundingClientRect();
+        const list = el.querySelector('.review');
+        const footer = el.querySelector('footer').getBoundingClientRect();
+        return rect.x>=0 && rect.y>=0 && rect.right<=innerWidth && rect.bottom<=innerHeight &&
+            footer.bottom<=innerHeight && list.scrollHeight>list.clientHeight &&
+            list.clientHeight>60 && list.scrollWidth===list.clientWidth;
+    }""")
+    press('Control+Enter')
+    expect(confirm).to_be_enabled()
+    press('Escape')
+    expect(dialog).to_have_count(0)
+    expect(search).to_be_focused()
+    assert confirmations() == []
+
+    # The settings entry shares the same preview, including a harmless empty state.
+    page.evaluate('qa.noDuplicates=true')
+    button('设置').click()
+    trigger = button('一键清除重复')
+    trigger.click()
+    expect(dialog).to_contain_text('没有可清理的重复记录')
+    expect(confirm).to_have_count(0)
+    dialog.get_by_role('button', name='关闭').click()
+    expect(trigger).to_be_focused()
+    assert confirmations() == []
+    page.evaluate('qa.noDuplicates=false;qa.stale=true')
+    trigger.click()
+    confirm.click()
+    expect(dialog).to_contain_text('记录已变化，未删除')
+    expect(confirm).to_be_enabled()
+    assert confirmations() == ['review']
+    confirm.click()
+    expect(dialog.get_by_role('button', name='清理中…')).to_be_disabled()
+    press('Escape')
+    expect(dialog).to_be_visible()
+    page.evaluate('qa.finishClear(2)')
+    expect(dialog).to_contain_text('已删除 2 条重复记录')
+    expect(confirm).to_have_count(0)
+    assert confirmations() == ['review','new']
+    press('Escape')
+    expect(dialog).to_have_count(0)
+    press('Escape')
+    expect(search).to_be_visible()
+
+    # Failed operations and cancelled scans cannot leave a valid confirmation around.
+    page.evaluate('qa.deleteFails=true')
+    search.fill('/DEDUP ')
+    press('Enter')
+    confirm.click()
+    expect(dialog).to_contain_text('写入失败')
+    expect(confirm).to_have_count(0)
+    press('Escape')
+    expect(dialog).to_have_count(0)
+    page.evaluate('qa.scanFails=true')
+    search.fill('/ded')
+    page.locator('.palette-row').filter(has_text='/dedup').click()
+    expect(dialog).to_contain_text('无法检查')
+    expect(confirm).to_have_count(0)
+    page.evaluate('qa.scanFails=false;qa.holdReview=true')
+    dialog.get_by_role('button', name='重新预览').click()
+    page.wait_for_function('!!qa.finishReview')
+    page.evaluate('qa.emit("window-hidden")')
+    expect(dialog).to_have_count(0)
+    page.evaluate('qa.finishReview({groups:[],deleteCount:0});qa.emit("window-shown",false)')
+    expect(search).to_be_visible()
+    expect(dialog).to_have_count(0)
+    assert page.evaluate('qa.calls.some(c=>c.cmd==="cancel_history_read" && c.args.request.startsWith("dedup-"))')
+    assert confirmations() == ['review','new','new']
+    assert not page.evaluate('qa.calls.some(c=>["paste_clip","clean_clips","delete_clip"].includes(c.cmd))')
+
 
 def check_scroll_work(page):
     # Count only card height reads and localized dates during controlled
@@ -447,6 +560,8 @@ with sync_playwright() as p:
     page.keyboard.insert_text('发票')
     check_closed('/ocr 发票')
     assert not page.evaluate('qa.calls.some(c=>c.cmd.includes("clean_clips"))')
+    page.set_viewport_size({'width':340,'height':380})
+    check_duplicates(page, search, button)
     assert not errors, errors
-    print('PASS: scoped shortcuts, empty states, retry, quick filters, focus, themes, IME and cleanup safety')
+    print('PASS: scoped shortcuts, empty states, retry, quick filters, focus, themes, IME, cleanup and duplicate review safety')
     browser.close()

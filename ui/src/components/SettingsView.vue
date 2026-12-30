@@ -5,7 +5,7 @@ import { api, loadAppearanceSettings, minOpacity, opacityDraft, panel, panelOpac
 import { formatSize, useUpdate } from "../update";
 import ClipIcon from "./ClipIcon.vue";
 
-defineEmits<{ back: [] }>();
+defineEmits<{ back: []; dedup: [] }>();
 
 const appearance = {
   theme: {
@@ -641,6 +641,13 @@ onUnmounted(() => {
               <button class="btn" :disabled="!!daysDraft && !expiry" :class="{ danger: daysDraft > 0 }" @click="save({ retentionDays: daysDraft })">{{ daysDraft ? `保存并永久删除 ${daysDraft} 天前的普通历史` : '关闭按天清理' }}</button>
             </template>
           </template>
+        </div>
+        <div class="row">
+          <div class="label">
+            <div class="name">重复记录</div>
+            <div class="desc">预览全部历史，合并内容相同或仅空白、换行格式不同的记录。也可输入 <code>/dedup</code>。</div>
+          </div>
+          <button type="button" class="btn" @click="$emit('dedup')"><ClipIcon name="copy" class="tiny" />一键清除重复</button>
         </div>
       </div>
 

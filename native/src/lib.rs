@@ -502,6 +502,32 @@ fn prepare_clip_previews(core: &Core, clips: &mut [db::Clip]) -> CmdResult<()> {
 }
 
 #[tauri::command]
+async fn preview_duplicates(app: AppHandle, request: String) -> CmdResult<db::duplicates::Preview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        let mask = core.settings.read().map_err(to_err)?.mask_sensitive;
+        core.read_history(Some(request), |conn| db::duplicates::preview(conn, mask))
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[tauri::command]
+async fn clear_duplicates(app: AppHandle, revision: String) -> CmdResult<Option<usize>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        let mask = core.settings.read().map_err(to_err)?.mask_sensitive;
+        let count = db::duplicates::confirm(&*core.conn()?, &revision, mask).map_err(to_err)?;
+        if count.is_some_and(|n| n > 0) {
+            changed(&app);
+        }
+        Ok(count)
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[tauri::command]
 async fn preview_clean_clips(
     app: AppHandle,
     scope: String,
@@ -783,10 +809,25 @@ fn set_details(
     note: String,
     template: bool,
 ) -> CmdResult<()> {
-    if note.chars().count() > 120 || note.contains('\0') {
-        return Err("备注最多 120 个字符".into());
+    let conn = core.conn()?;
+    // Merging distinct notes can exceed the normal input limit. Allow edits
+    // up to the stored length without truncating the existing note.
+    let length = note.chars().count() as i64;
+    let limit = if length > 120 {
+        conn.query_row(
+            "SELECT length(COALESCE(note,'')) FROM clips WHERE id=?1 AND delete_at IS NULL",
+            [id],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(to_err)?
+    } else {
+        120
+    };
+    if note.contains('\0') || length > limit {
+        return Err("新备注最多 120 个字符，合并后的长备注可保留原长度".into());
     }
-    db::set_details(&*core.conn()?, id, &note, template).map_err(to_err)?;
+    db::set_details(&conn, id, &note, template).map_err(to_err)?;
+    drop(conn);
     changed(&app);
     Ok(())
 }
@@ -3407,6 +3448,8 @@ pub fn run() {
             list_clips,
             cancel_history_read,
             locate_clip,
+            preview_duplicates,
+            clear_duplicates,
             preview_clean_clips,
             clean_clips,
             get_clip_text,

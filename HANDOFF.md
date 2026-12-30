@@ -1,6 +1,36 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-30（UTC）。Windows x64 正式版为 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。v0.19.2 的发布与公开下载校验均已完成。下述主题及性能改动尚未发布。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+更新于 2026-12-30（UTC）。Windows x64 正式版为 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。v0.19.2 的发布与公开下载校验均已完成。下述去重、主题及性能改动尚未发布。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
+
+## N2 补充 · 桌面版一键清除重复
+
+2026-12-30 UTC，监督代行决定按整条记录判重，在桌面版开发、推送 main 并核对 CI。正式发布需负责人另行授权。本块不发布、不建标签、不改版本号、Android、备份格式或 LAN 协议。[使用说明](README.md#桌面开发版--一键清除重复尚未发布)
+
+- **入口**　[现有指令](ui/src/commands.ts)用小写短词或缩写，如 `/img`、`/ocr`、`/freq`。选择 `/dedup` 和动作 `/clean` 呼应，表达去重。`/dup` 也可能指复制一份，`/repeat` 容易被理解成重复上次操作。单独输入 `/dedup` 后按 Enter，或在「设置 → 存储」点「一键清除重复」，均打开[同一预览](ui/src/components/DuplicateReview.vue)。范围为全部可见历史，跳过待撤销的删除，不受当前分组、收藏或列表页数限制。`//dedup` 仍作字面搜索。
+- **分组**　[实现及测试](native/src/db/duplicates.rs)按整条文本去首尾空白，去每行行尾空白并统一 CRLF/LF。保留大小写、内部空行、缩进和重复行。先按规范化摘要找候选，再逐条比较完整规范化正文，至少两条才成组。图片沿用像素内容哈希，库中 `clips.hash` 唯一，同哈希保存时已合并。文件名、OCR 文字或未知类型无法证明重复，均不据此删除。`/freq` 和使用次数不参与判重、保留排序和预览有效性判断。
+- **保留与合并**　收藏、非空备注、有分组各计一分，降序比较分数、更新时间、ID。保留胜出条目的 ID 和原文。收藏、置顶和模板取并集，创建时间取最早，更新时间取最新，使用次数相加。不同备注按优先级用「 · 」连接，重复的整条备注只收一次。合并超过 120 字的备注完整保留，允许在原长度内编辑。
+- **跨分组**　优先保留胜出者的主分组，缺失时按上述顺序补入。schema 6 增加只含两个整数 ID 的 `clip_extra_groups`，其他原分组仍能查到同一条。删除主分组时先提升剩余分组，主动移动则替换为目标分组。已有精确合并路径也保留附加分组和不同备注。现有备份只存主分组，跨组预览会显式提醒。
+- **确认**　只读预览列出各组保留和待删条目、预览片段、总组数、待删数及规则，沿用敏感内容遮罩。按「确认清理全部」才进入写事务。重算签名不一致时不写入，重新预览并等待再次确认。合并元数据后才删，失败整批回滚，成功按实际删除数报告。永久删除不可撤销，空结果不提供确认按钮。
+
+### 去重验证
+
+在仓根执行。环境为 Manjaro Linux x86_64、Rust 1.101.0、Node 22.23.5、Python 3.14、Playwright 及 Chromium。初次缺少 `cc`，改用本机已有的 GCC、pkg-config 和 Playwright 环境。核心测试早期失败源于表名清单，已将新表和仅存整数 ID 的断言加入 [search_contract](native/core-tests/tests/search_contract.rs)，并在只读连接验证预览。以下是最终退出码。
+
+| 命令 | 退出码 | 核验 |
+|---|---:|---|
+| `cargo fmt --manifest-path native/Cargo.toml --all -- --check` | 0 | 桌面格式 |
+| `cargo test --locked --manifest-path native/Cargo.toml --lib` | 0 | 160 通过，默认忽略 Android 旧版回环 1 项 |
+| `cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings` | 0 | 桌面严格检查 |
+| `cargo fmt --manifest-path native/core-tests/Cargo.toml --all -- --check` | 0 | 核心格式 |
+| `cargo test --locked --manifest-path native/core-tests/Cargo.toml` | 0 | 123 通过，包含与桌面共用的 9 个去重用例 |
+| `cargo clippy --locked --manifest-path native/core-tests/Cargo.toml --all-targets -- -D warnings` | 0 | 核心严格检查 |
+| `cargo check --locked --manifest-path native/Cargo.toml --target x86_64-pc-windows-gnu --all-targets --jobs 6` | 0 | Windows GNU 交叉编译检查，未做 Windows 实窗测试 |
+| `npm --prefix ui run build` | 0 | 类型检查与生产构建 |
+| `for test in ui/tests/*_smoke.py; do python3 -B "$test" \|\| exit 1; done` | 0 | 先启动 `npm --prefix ui run dev -- --host 127.0.0.1`。六组通过，含 [340×380 的双入口、取消、过期、写入失败、遮罩、空结果和隐藏回归](ui/tests/search_tools_smoke.py) |
+| `python3 -B scripts/check_brand.py` | 0 | 品牌核对 |
+| `cargo build --locked --manifest-path native/Cargo.toml` | 0 | 本地调试应用 |
+
+额外实测使用临时便携目录、独立 DBus、Xvfb、xfwm4 和 WebKitGTK，键盘驱动真实 Tauri 应用，脚本退出码 0。8 条合成历史取消后仍为 8 条，确认后 3 组共删 4 条。直接查 SQLite 核对两个原分组、三条备注、合并后使用 12 次和唯一记录的 800 次使用均保留，完整性快检通过。单元测试另覆盖 1,001 个重复组、长文同前缀、已删除待撤销、使用次数单独变化、重开数据库及写入中断回滚。
 
 ## 性能第二轮
 
