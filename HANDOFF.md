@@ -2,9 +2,47 @@
 
 更新于 2026-12-30（UTC）。Windows x64 正式版为 [v0.19.2](https://github.com/BevalZ/clipkeep/releases/tag/v0.19.2)，Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。v0.19.2 的发布与公开下载校验均已完成。下述主题及性能改动尚未发布。使用方法见 [README](README.md)，更新内容见 [RELEASE_NOTES](RELEASE_NOTES.md)。
 
+## 性能第二轮
+
+**启动、唤起和隐藏内存的对照已完成。** 2026-12-30 UTC，基线 `61edbb0`，最终应用代码 `5463fb8`。本块只推送 main，版本仍为 0.19.2，未建标签、未触发 Release、未发布，未开始后续块。
+
+- **启动路径**　`c14da74` 并行注册 11 个面板监听器，完成后再查询可见性。订阅 p50 两次分别从 25 和 26 ms 降至 20 ms。单独改订阅没有稳定的整机提速。`167c159` 将数据库恢复与隐藏窗口初始化重叠，`226dc00` 一次性交接路径和线程句柄。单实例检查在前，恢复完成后才读取图片引用、清理孤儿文件，再初始化历史读取、处理过期记录和启动采集。
+- **首屏与唤起**　[三材质和独立经典对照](PERFORMANCE.md#两次经典对照)均用 10 万条合成记录和 1 万张图，首次单列，各取 21 对热样本。经典首屏 p50 从 1217.4 降至 1066.5 ms、1194.4 降至 1056.6 ms，缩短 12.4% 和 11.5%。[主线程等待数据库](PERFORMANCE.md#桌面首屏分段)缩短约 156 和 158 ms。[反序复测](PERFORMANCE.md#反序复测)将候选调整为奇数轮先跑，首屏从 1237.0 降至 1075.0 ms，缩短 13.1%。三次 63 对热启动全部更快，首次启动和热键唤起方向不一致。
+- **隐藏内存**　[五组长测](PERFORMANCE.md#五组隐藏长测)各版各做两次 100 轮，每 10 轮采样。`167c159` 让 Linux 复用托盘菜单，重开前刷新状态。第 100 次隐藏后进程数从基线的 104 降至 4，进程树 RSS 从约 19,300–19,500 降至 820–832 MiB。其他平台保留销毁行为。其余四组候选相对预热仍增加 22–40 MiB。三次常规隐藏 9–10 秒和峰值 RSS p50 变化均在 0.2% 内，未达到下降 5%–10% 的目标。
+- **对象回收**　`5463fb8` 移除拖拽结束回调对首行的捕获，释放惰性计算缓存中的预览正文、JSON 和 URL。两版各 80 个[对象采样点](PERFORMANCE.md#隐藏后的对象回收)，基线每次保留首行、文本组另留已解析的 JSON，候选全部跟踪计数为零。此结论只覆盖跟踪对象。
+- **未达目标**　搜索和翻页 p95 未达到缩短 10% 的目标。经典偏移 640 的 p95 三次为 139 → 150、146 → 149、155 → 159 ms。[深页核对](PERFORMANCE.md#深页核对)保留反序样本、八次翻页明细和原生读取时长。返回至可见的 p95 各组内持平，原生读取 p95 方向不同，深页端到端变慢的原因未确定。
+- **取舍与边界**　保留原有搜索、分页、撤销计时和写入前的图片清理。未改数据库结构、协议或备份格式。未做强制内存回收，未把并行运行时的 USS 跳变计入优化收益。Windows GNU 交叉检查只验证编译。本轮未测 Windows WebView2 实窗、Win+V、工作集、私有提交量或安装版与便携版 EXE 体积及差值。
+
+### 第二轮验证
+
+Manjaro Linux x86_64、Rust 1.101.0、Node 22.23.5、Python 3.14.10。桌面探针使用 Xvfb、xfwm4、WebKitGTK 2.54.5，浏览器回归使用 Playwright 1.66.1。仓根执行以下命令。浏览器回归前在独立终端启动 `npm --prefix ui run dev -- --host 127.0.0.1`。采集和复算步骤见[第二轮复现](PERFORMANCE.md#第二轮复现)。
+
+```bash
+cargo fmt --manifest-path native/Cargo.toml --all -- --check
+cargo test --locked --manifest-path native/Cargo.toml --lib
+cargo clippy --locked --manifest-path native/Cargo.toml --all-targets -- -D warnings
+cargo fmt --manifest-path native/core-tests/Cargo.toml --all -- --check
+cargo test --locked --manifest-path native/core-tests/Cargo.toml
+cargo clippy --locked --manifest-path native/core-tests/Cargo.toml --all-targets -- -D warnings
+cargo check --locked --manifest-path native/Cargo.toml --target x86_64-pc-windows-gnu --all-targets --jobs 6
+npm --prefix ui run build
+for test in ui/tests/*_smoke.py
+do
+  python3 -B "$test" || exit 1
+done
+python3 -B scripts/check_brand.py
+python3 scripts/release.py version --windows-only
+python3 -B ui/tests/startup/report.py ui/tests/startup/results
+```
+
+- **本地**　Rust 桌面库 151 通过、1 忽略，core-tests 114 通过。两套格式检查、严格 Clippy、Windows GNU 交叉检查、前端生产构建、六组浏览器回归、品牌检查及 Windows 版本查询通过。接续时系统 Python 缺 Playwright，切回原测试环境后六组全部通过。
+- **行为**　浏览器检查注册期间的首字、光标及输入法组合、监听失败与卸载、可见性迟到、同次显示不重复读取、隐藏后撤销、拖拽排序、查询与翻页。独立桌面每次隐藏检查原编辑框焦点。基线与候选各两次 guard 验证最小化启动、第二实例唤起、后台采集、待删图片保留和孤儿清理。
+- **样本**　保留三材质中断前第 0–5 轮，续测第 6–21 轮。中途版本 `226dc00` 的样本未混入最终对照。早期托盘采样不足的循环整次作废，改为并行读取 USS 后复测。接续时从原始 JSON 重建[计时](ui/tests/startup/results/timings.csv)和[长测](ui/tests/startup/results/hidden.csv)，逐字节核验。264 行计时和 220 个长测检查点均通过复算，另用 7 份错误样本验证检查会拒绝混版、错误轮次和异常耗时等情况。中断与取舍见[样本检查](PERFORMANCE.md#第二轮样本检查)。
+- **main 验证记录**　[实现和探针 `43cc1cc`](https://github.com/BevalZ/clipkeep/actions/runs/52716816812)、[长测 `d38b266`](https://github.com/BevalZ/clipkeep/actions/runs/52719348594)、[订阅及三材质 `4e8b575`](https://github.com/BevalZ/clipkeep/actions/runs/52720661539)、[独立经典 `d205b46`](https://github.com/BevalZ/clipkeep/actions/runs/52763101758)、[分段报告 `f432185`](https://github.com/BevalZ/clipkeep/actions/runs/52764826018)和[反序及逐页复算 `1bcefaa`](https://github.com/BevalZ/clipkeep/actions/runs/52766867206)均通过。最后一项的 browser、storage、windows 和 android 四项作业全部成功。
+
 ## 性能第一轮
 
-**性能第一轮完成，等待 watchdog 派发第二轮。** 2026-12-30 UTC，版本仍为 0.19.2。本轮仅推送 main，未建标签、未触发 Release、未发布，未开始第二轮。
+**性能第一轮已完成。** 2026-12-30 UTC，版本仍为 0.19.2。本轮仅推送 main，未建标签、未触发 Release、未发布。
 
 - **基线与改动**　[主题基线 `db337a4`](https://github.com/BevalZ/clipkeep/commit/db337a4bfefb34650db77aa7e928fca351d739e0) → [`cffcbed`](https://github.com/BevalZ/clipkeep/commit/cffcbed6a572bb38e8fdb0b36974a5022693be68) 在邻近页等待前后检查请求有效性 → [`bbc218e`](https://github.com/BevalZ/clipkeep/commit/bbc218e8c4b73d5e3ee1d0684d5eb596e245a035) 跳过同一布局已测卡片，只复用提示的本地时间。[`850cacb`](https://github.com/BevalZ/clipkeep/commit/850cacb3675945439a17e6a1b286a22dcb5debe8) 包含[采集脚本](ui/tests/scroll_benchmark.py)、[逐轮数据](ui/tests/scroll_db337a4_bbc218e.csv)和扩展回归。
 - **滚动与绘制**　[测量环境和复现](PERFORMANCE.md#滚动复现)覆盖经典、轻透、苹果风各 1 轮首次与 21 轮热对照。每轮 10 秒，`measure` 调用中位数仍为 596，实际读高 5,327 → 502，累计耗时降 18.9%–19.7%。`resizeCards` 仍约 187 次，`itemHint` 仍约 7,800 次，实际日期格式化降至 297 次，提示累计耗时降 48.0%–51.1%。详见[次数与耗时](PERFORMANCE.md#读高与提示耗时)。[帧间隔 p95](PERFORMANCE.md#帧间隔与绘制)约 16.7–16.8 ms，超过 50 ms 为零，Paint 无一致改善。
