@@ -1,6 +1,6 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-30（UTC）。Windows x64 [v0.21.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.21.0) 已正式发布，公开下载与同次构建产物核验通过。公开便携版的 Windows 实窗未测。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[按 Alt 拆分文字](README.md#windows-v0210--按-alt-拆分文字) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+更新于 2026-12-30（UTC）。Windows x64 [v0.21.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.21.0) 已正式发布，公开下载与同次构建产物核验通过。[Windows 便携版实窗及两种发行包的升级与回退](#v0210-公开版-windows-实窗与回退)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[按 Alt 拆分文字](README.md#windows-v0210--按-alt-拆分文字) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
 
 ## v0.21.0 正式发布核验
 
@@ -49,7 +49,27 @@ cmp build/clipkeep-0.21.0-windows-x64-portable.exe public/clipkeep-0.21.0-window
 - **本地专项**　Rust 1.101.0，`cargo test --locked --offline --manifest-path native/core-tests/Cargo.toml --test image_paging` 5 项通过，覆盖 1 MiB 边界。用 JDK 21 和 Android SDK 的 `android.jar` 单跑 `cargo test --locked --offline --manifest-path native/Cargo.toml --lib android_015_loopback -- --ignored --nocapture`，与 v0.15.0 Java 代码双向回环通过。
 - **Windows 候选版**　发布前的 [独立 QA 52800334262](https://github.com/BevalZ/clipkeep/actions/runs/52800334262) 在 Windows Server 2025 与 WebView2 上从 `ecaeacb` 构建。单按 Alt、组合键隔离、两个原生输入框的手机和地址粘贴落点、编辑焦点和去重确认防误删均通过。该次运行早于正式发布。
 
-**未测项**　本机没有 Windows 桌面，现有独立 QA 工作流只运行自行构建的程序。公开便携版在 Windows WebView2 下的 Alt 拆分与粘贴落点、组合键防误触、去重确认防误删、`/img` 与 `/size` 组合筛选和键盘选中均未实测。Windows 覆盖安装和实际回退也未测。
+### v0.21.0 公开版 Windows 实窗与回退
+
+2026-12-30 UTC，发布时列出的 Windows 未测项均已通过。首次失败来自测试脚本对 Windows 系统菜单退出条件的误判。本次未发现公开 EXE 的产品缺陷。
+
+- **commit**　测试分支 `qa/preview-021-cj6u9t6s` 从 [`363bef5`](https://github.com/BevalZ/clipkeep/commit/363bef519725e815374e7806046773bd2dfc1553) 更新到 [`9e87600`](https://github.com/BevalZ/clipkeep/commit/9e87600632b7f1b156bb84d337900b5e6491238f)，只改 `native/tests/preview_qa.py` 和该分支的 [CI 配置](https://github.com/BevalZ/clipkeep/blob/9e87600632b7f1b156bb84d337900b5e6491238f/.github/workflows/ci.yml)。被测程序取自公开 v0.21.0（`ac3b786`）和 v0.20.0（`f982309`）。
+- **命令**　先在本地匿名下载两版的四份 EXE 和两份清单，逐份核对两版发布记录中的字节数及 SHA-256，分别运行 `sha256sum --strict --check SHA256SUMS`。两个 Windows 作业各自先运行 `python -Bu native/tests/public_assets.py` 复核六份文件。实窗作业只编译测试用的 `focus_probe.exe`，执行 `python -Bu native/tests/preview_qa.py native/tests/window-fixture/target/debug/focus_probe.exe`。升级作业依次执行 `python -Bu native/tests/upgrade_qa.py installer` 和 `python -Bu native/tests/upgrade_qa.py portable`。
+- **环境**　Manjaro Linux x86_64 核对下载。GitHub 托管的两个独立 Windows Server 2025 x64 桌面（10.0.26100，Python 3.13.17），实窗使用 WebView2、UI Automation、SendInput 和两个原生 EDIT 输入框。用 `Ctrl+Alt+V` 唤起，数据均为临时合成样本。
+- **报告**　[QA 52846545295](https://github.com/BevalZ/clipkeep/actions/runs/52846545295) 的 `preview` 和 `upgrades` 均成功。[9 张 PNG 截图](https://github.com/BevalZ/clipkeep/actions/runs/52846545295/artifacts/18280222291)已下载，ZIP 的 SHA-256 与 Actions 记录一致，解压校验通过。截图包预计于 2027-03-30 UTC 到期。可用 `gh run view 52846545295 --log` 查看下表对应的日志。
+
+[首次 QA 52844828058](https://github.com/BevalZ/clipkeep/actions/runs/52844828058/job/163587332657#step:8:32) 在 [`alt_space()` 第 118 行](https://github.com/BevalZ/clipkeep/blob/363bef519725e815374e7806046773bd2dfc1553/native/tests/preview_qa.py#L112-L118) 要求一次 Esc 后约 140 ms 就退出菜单模式，升级作业随之跳过。复测保留了 Alt+Space。在列表、预览、去重确认三处，第一次 Esc 后 [`GetGUIThreadInfo` 的菜单标志](https://learn.microsoft.com/zh-cn/windows/win32/api/winuser/ns-winuser-guithreadinfo)仍为 `0xc`。脚本等候并确认同一前台窗口仍在系统菜单模式后才补发第二次 Esc。三处均恢复 `0x0`，焦点句柄不变，随后继续校验应用行为。单按 Alt 没有补发 Esc。
+
+| 验收项 | 结果与判据 | 证据 |
+| --- | --- | --- |
+| Alt 拆分与粘贴落点 | 通过。单按 Alt 在拆分和原文间切换。↓、Ctrl+C 只复制手机号，按 2 将手机号插入第一个输入框的「左」「右」之间。F4、↓、↓、Enter 将地址插入第二个输入框的原光标处。另一框及历史原文不变。 | [实窗日志](https://github.com/BevalZ/clipkeep/actions/runs/52846545295/job/163593215262#step:8:47) · `split.png`、`phone-caret.png`、`address-caret.png` |
+| 组合键防误触 | 通过。列表和预览中的 Alt+Enter、Ctrl+Alt+D、Alt+Space 以及预览中的 Alt+← 未误触粘贴、删除、预览或拆分。片段列表中 Delete、Ctrl+D、Ctrl+Enter、Ctrl+1 未改变剪贴板、目标或记录。搜索与编辑时单按 Alt 后仍可输入。 | [列表和预览](https://github.com/BevalZ/clipkeep/actions/runs/52846545295/job/163593215262#step:8:32) · [片段和焦点](https://github.com/BevalZ/clipkeep/actions/runs/52846545295/job/163593215262#step:8:49) |
+| 去重确认防误删 | 通过。「确认清理全部」已聚焦且可用，测试 Alt、F4、Delete、Ctrl+D 以及 Shift、Ctrl、Alt 分别搭配 Enter 或 Space。共 10 组，每组按键后两条记录逐字段不变。Esc 退出后再次核对通过。 | [逐键日志](https://github.com/BevalZ/clipkeep/actions/runs/52846545295/job/163593215262#step:8:64) · `dedup.png` |
+| 图片组合筛选和键盘选中 | 通过。`/img /size>1MB` 与 `/size>1MiB /img` 只命中大图（ID 11），`/img /size<1MB` 只命中小图（ID 12）。`/img /size>1KB` 命中两图，↓ 选大图，↑ 选小图，以 Ctrl+S 后的数据库收藏 ID 核实。四次均排除文本。 | [查询与收藏 ID](https://github.com/BevalZ/clipkeep/actions/runs/52846545295/job/163593215262#step:8:92) · `filter-*.png` |
+| 安装版覆盖升级、回退、再升级 | 通过。初装 0.20.0 后依次用 NSIS `/P /R` 覆盖至 0.21.0 → 0.20.0 → 0.21.0，三次均自动启动。安装路径和唯一卸载键不变，版本及安装后的 EXE 摘要匹配。 | [安装版日志](https://github.com/BevalZ/clipkeep/actions/runs/52846545295/job/163594187454#step:6:12) |
+| 便携版升级、回退、再升级 | 通过。相同版本顺序，进程结束后只替换 EXE，保留 `portable.flag` 和同一 `data` 目录，每次启动前核对版本和摘要。 | [便携版日志](https://github.com/BevalZ/clipkeep/actions/runs/52846545295/job/163594187454#step:7:12) |
+
+两条升级路径每次启动各采集一条新文本，分别累计 4 条。历次 ID、正文、创建和更新时间均保留，schema 为 6，`foreign_key_check` 无结果，`integrity_check` 为 `ok`。脚本在每次换版前结束进程，未覆盖应用内点击更新、运行中覆盖安装或图片与 OCR 数据迁移。
 
 ## v0.20.0 正式发布核验
 
