@@ -94,10 +94,10 @@ const resultCountLabel = computed(() => {
 const showBackToTop = ref(false);
 // Only mount visible rows and a small overscan; decoded thumbnails leave the DOM on scroll.
 const density = ref<Density>("standard");
-const { limit: slotLimit, offsets, measure } = useCardLayout(clips, density);
+const viewportWidth = ref(0);
+const { limit: slotLimit, offsets, measure } = useCardLayout(clips, density, viewportWidth, activeKeyword);
 const scrollTop = ref(0);
 const viewportHeight = ref(600);
-const viewportWidth = ref(0);
 const historyOffset = ref(0);
 const fullHistory = computed(() => scope.value === "all" && !query.value);
 // Normal lists use the same bounded sliding window, including searches,
@@ -114,7 +114,7 @@ const OVERSCAN = 2;
 const startRow = computed(() => Math.max(0, rowAt(offsets.value, localTop.value) - OVERSCAN));
 const endRow = computed(() => Math.min(clips.value.length, rowAt(offsets.value, localTop.value + viewportHeight.value) + 1 + OVERSCAN));
 const visibleClips = computed(() => clips.value.slice(startRow.value, endRow.value).map((c, index) => ({ c, i: startRow.value + index })));
-watch([visibleClips, viewportWidth, density], () => {
+watch([visibleClips, viewportWidth, density, activeKeyword], () => {
   const list = listEl.value;
   if (!list) return;
   const old = offsets.value;
@@ -2300,9 +2300,22 @@ function timeAgo(ms: number) {
   return sameYear ? `${d.getMonth() + 1}月${d.getDate()}日` : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
 
+// Only reuse the localized timestamp. Notes and shortcuts depend on the
+// current row and index, and an open panel can cross a time zone change.
+const hintDates = new WeakMap<Clip, { ms: number; offset: number; text: string }>();
+function hintTime(c: Clip) {
+  const date = new Date(c.updatedAt);
+  const offset = date.getTimezoneOffset();
+  const saved = hintDates.get(c);
+  if (saved && saved.ms === c.updatedAt && saved.offset === offset) return saved.text;
+  const text = date.toLocaleString("zh-CN");
+  hintDates.set(c, { ms: c.updatedAt, offset, text });
+  return text;
+}
+
 function itemHint(c: Clip, index: number) {
   return [
-    `记录于 ${new Date(c.updatedAt).toLocaleString("zh-CN")}`,
+    `记录于 ${hintTime(c)}`,
     c.kind === "image" ? `${c.width}×${c.height}` : "",
     c.note ?? "",
     c.appName ? `来源应用 ${c.appName}` : "",

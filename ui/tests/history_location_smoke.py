@@ -128,6 +128,37 @@ def check_neighbor_reads(page, search, rows):
     page.evaluate('qa.calls=[]')
 
 
+def check_hint_and_reflow(page, search, rows):
+    # Reuse the same row instance and ID, but change the date, note and index.
+    # A cached full title would retain the original shortcut and private note.
+    page.evaluate("""() => {
+        qa.originalRows = qa.historyRows;
+        qa.historyRows = qa.historyRows.map((r,i) => i ? r : {
+            ...r, updatedAt: Date.UTC(2024,1,29,1,2,3), note:'旧备注', preview:'大量'
+        });
+        return qa.emit('clips-changed');
+    }""")
+    card = page.locator('.item[data-id="7000"]')
+    def expected_title(index, note):
+        stamp = page.evaluate("i => new Date(qa.historyRows[i].updatedAt).toLocaleString('zh-CN')", index)
+        return f'记录于 {stamp} · {note} · Ctrl+{index+1} 快速粘贴 · Space 预览 · Ctrl+点击多选 · Shift+点击连选'
+    expect(card).to_have_attribute('title', expected_title(0, '旧备注'))
+    height = card.bounding_box()['height']
+    page.evaluate(r"""() => {
+        Object.assign(qa.historyRows[0], {updatedAt:0, note:'新备注', preview:'大量\n第二行'});
+        qa.historyRows.unshift({...qa.historyRows[1],id:9001});
+        return qa.emit('clips-changed');
+    }""")
+    expect(card).to_have_attribute('title', expected_title(1, '新备注'))
+    assert card.bounding_box()['height'] > height
+    search.fill('大量')
+    expect(card.locator('mark.hl')).to_have_text('大量')
+    expect(card).to_have_attribute('title', expected_title(1, '新备注'))
+    page.evaluate('qa.historyRows=qa.originalRows')
+    search.fill('')
+    expect(rows.first).to_contain_text('记录-0')
+
+
 def check_card_layout(page, history, rows):
     # Use real wrapping and line clamping. A fixed-size mock cannot detect
     # gaps, overlapping footers or a jump after rows above us are measured.
@@ -263,6 +294,7 @@ with sync_playwright() as p:
         assert rows.count() < 24
 
     check_neighbor_reads(page, search, rows)
+    check_hint_and_reflow(page, search, rows)
     check_card_layout(page, history, rows)
     expect(rows.first).to_contain_text('记录-0')
     search.fill('早期')

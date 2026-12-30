@@ -35,6 +35,60 @@ mockIPC(async (cmd,args={}) => {
 },{shouldMockEvents:true});
 '''
 
+def check_scroll_work(page):
+    # Count only card height reads and localized dates during controlled
+    # scrolling. Playwright geometry assertions run outside this interval.
+    first, repeat, resized = page.evaluate("""async () => {
+        const list = document.querySelector('.list');
+        const rect = Element.prototype.getBoundingClientRect;
+        const format = Date.prototype.toLocaleString;
+        let reads = [], formats = 0;
+        Element.prototype.getBoundingClientRect = function() {
+            if (this.classList.contains('text-card')) reads.push(this.dataset.id);
+            return rect.call(this);
+        };
+        Date.prototype.toLocaleString = function(...args) {
+            if (args[0] === 'zh-CN') formats++;
+            return format.apply(this, args);
+        };
+        const settle = () => new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        const scroll = async top => { list.scrollTop = top; await settle(); };
+        try {
+            // Initial measurements shift the scroll anchor. Re-apply the
+            // destination once with the actual heights before comparing.
+            await scroll(1200);
+            await scroll(1200);
+            const first = [reads, formats];
+            reads = []; formats = 0;
+            for (const [material,theme,opacity] of [
+                ['mist','light',88], ['mist','light',82], ['mist','dark',82],
+                ['pure','dark',82], ['classic','light',88]
+            ]) {
+                Object.assign(qa, {material,theme,opacity});
+                await qa.emit('settings-changed');
+                await settle();
+                await scroll(0);
+                await scroll(1200);
+            }
+            await scroll(0);
+            const repeat = [reads, formats];
+            reads = [];
+            list.style.width = '90%';
+            await settle();
+            return [first, repeat, reads];
+        } finally {
+            list.style.width = '';
+            Element.prototype.getBoundingClientRect = rect;
+            Date.prototype.toLocaleString = format;
+        }
+    }""")
+    ids, formatted = first
+    assert ids and len(ids) == len(set(ids)) and formatted == len(ids), first
+    assert repeat == [[], 0], repeat
+    assert resized, 'Width changes must remeasure even known cards'
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get('CLIPKEEP_QA_BROWSER_EXE'))
     page = browser.new_page(viewport={'width':340,'height':380}, user_agent='Windows NT 10.0')
@@ -67,6 +121,7 @@ with sync_playwright() as p:
     expect(rows.first).to_contain_text('记录-1')
     search.fill('长列表')
     expect(rows.first).to_contain_text('记录-1001')
+    check_scroll_work(page)
     for _ in range(12):
         press('ArrowDown')
     selected = page.locator('.item.selected')

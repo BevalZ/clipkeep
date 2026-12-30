@@ -22,9 +22,16 @@ export function rowAt(offsets: number[], top: number) {
   return low;
 }
 
-export function useCardLayout(clips: Ref<Clip[]>, density: Ref<Density>) {
+export function useCardLayout(
+  clips: Ref<Clip[]>, density: Ref<Density>, width: Ref<number>, keyword: Ref<RegExp | null>,
+) {
   const limit = computed(() => slotLimits[density.value]);
   const measured = shallowRef(new Map<number, number>());
+  // A second pass or scrolling back can mount the same card again. Keep its
+  // height as an estimate across reflows, but recheck it in the new layout.
+  const checked = new Set<number>();
+  watch([clips, density, width, keyword], () => checked.clear(), { flush: "sync" });
+
   // Only retain dimensions for the current window. A new density also
   // changes the line height, padding and maximum number of preview lines.
   watch(density, () => { measured.value = new Map(); }, { flush: "sync" });
@@ -50,10 +57,13 @@ export function useCardLayout(clips: Ref<Clip[]>, density: Ref<Density>) {
     if (density.value === "compact") return;
     let changed = false;
     for (const card of list.querySelectorAll<HTMLElement>(".text-card")) {
-      const height = card.getBoundingClientRect().height;
       const id = Number(card.dataset.id);
+      if (checked.has(id)) continue;
+      const height = card.getBoundingClientRect().height;
+      if (!height) continue;
+      checked.add(id);
       const slot = height + cardGap;
-      if (height && (measured.value.get(id) ?? limit.value) !== slot) {
+      if ((measured.value.get(id) ?? limit.value) !== slot) {
         measured.value.set(id, slot);
         changed = true;
       }
