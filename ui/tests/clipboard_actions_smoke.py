@@ -16,7 +16,8 @@ qa.details = {1:{note:'客户回复 #售后 #退款'}, 2:{note:'常用地址 #�
 mockIPC(async (cmd, args = {}) => {
   qa.calls.push({cmd, args});
   if (cmd === 'plugin:window|is_visible') return true;
-  if (cmd === 'list_groups') return [];
+  if (cmd === 'list_groups') return qa.groups ?? [];
+  if (cmd === 'create_group') throw '无法创建分组 ' + 'x'.repeat(128);
   if (cmd === 'list_clips') return ['甲', '乙', '丙', '图片'].map((preview, i) => ({
     ...qa.details?.[i+1], preview, id:i+1, kind:i === 3 ? 'image' : 'text', size:2048, updatedAt:Date.now(),
     pinned:qa.pins && i < 2, appName:'chrome.exe', useCount:7, masked:qa.settings.maskSensitive && i === 0
@@ -410,6 +411,26 @@ with sync_playwright() as playwright:
     rows.nth(2).click(button='right')
     page.get_by_text('粘贴并删除', exact=True).click()
     assert calls('paste_clip')[-1] == {'id': 3, 'remove': True}
+
+    # The last action in a tall picker opens the editor near the bottom edge.
+    page.evaluate("""() => {
+        qa.groups = Array.from({length:9}, (_,i)=>({id:i+1, name:'分组'+i}));
+        return qa.emit('groups-changed');
+    }""")
+    page.get_by_title('查看分组（9）').click()
+    page.get_by_role('button', name='新建分组').click()
+    group_name = page.get_by_label('新建分组')
+    group_name.fill('分组1')
+    group_name.press('Enter')
+    expect(group_name).to_have_accessible_description('已有同名分组')
+    group_name.fill('出差')
+    group_name.press('Enter')
+    expect(page.get_by_role('alert')).to_contain_text('无法创建分组')
+    expect(page.get_by_role('button', name='创建', exact=True)).to_be_in_viewport(ratio=1)
+    expect(group_name).to_have_value('出差')
+    page.keyboard.press('Escape')
+    expect(search).to_be_focused()
+    assert calls('create_group') == [{'name': '出差'}]
 
     # A long file name must not push either retry action outside the storage card.
     page.evaluate("qa.diskError = 'x'.repeat(110) + '.db'")

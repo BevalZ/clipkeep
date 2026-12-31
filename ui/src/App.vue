@@ -1721,6 +1721,10 @@ function renameFromGroupMenu() {
   if (group) showGroupEditor("rename", group, groupMenu.x, groupMenu.y);
 }
 
+watch(() => groupEditor.error, (error) => {
+  if (error && groupEditor.open) fitMenu(groupEditor, ".group-editor");
+});
+
 async function saveGroup() {
   if (groupEditor.busy) return;
   const name = groupEditor.name.trim();
