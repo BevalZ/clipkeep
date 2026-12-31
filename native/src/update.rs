@@ -1,6 +1,6 @@
 //! Update check, download and install.
 //!
-//! The check asks GitHub and jsDelivr at the same time. GitHub's answer is the one that counts;
+//! Linux needs a matching package on GitHub. Other builds also ask jsDelivr in parallel;
 //! jsDelivr only stands in when GitHub can't be reached (it is often slow or blocked from
 //! mainland China). Downloads come from GitHub Releases and are
 //! verified against the SHA-256 digest GitHub publishes for the asset; nothing is installed
@@ -158,16 +158,29 @@ fn is_portable() -> bool {
         .unwrap_or(true)
 }
 
-/// The macOS build is a plain .app: there is no elevated installer to run in place, so the
-/// release page is the only update path. `download()` bails out just as it does for a portable
-/// Windows copy, and the UI keeps offering the "open download page" button.
+/// These builds only offer the release page. Never run an installer in place.
 #[cfg(not(windows))]
 fn is_portable() -> bool {
     true
 }
 
+#[cfg(not(target_os = "linux"))]
 fn installer_file_name(version: &str) -> String {
     format!("clipkeep-{version}-windows-x64-setup.exe")
+}
+
+#[cfg(target_os = "linux")]
+fn installer_file_name(version: &str) -> String {
+    linux_package_name(version, tauri::utils::platform::bundle_type())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_package_name(version: &str, bundle: Option<tauri::utils::config::BundleType>) -> String {
+    let extension = match bundle {
+        Some(tauri::utils::config::BundleType::Deb) => "deb",
+        _ => "AppImage",
+    };
+    format!("clipkeep-{version}-linux-x64.{extension}")
 }
 
 /// Ignore malformed and prerelease versions; a downgrade is never an update.
@@ -235,17 +248,16 @@ fn parse_release(v: &serde_json::Value) -> Result<Release, String> {
     if !parsed.pre.is_empty() {
         return Err("不是稳定版本".into());
     }
+    let name = installer_file_name(&version);
     let setup = v["assets"].as_array().and_then(|assets| {
-        assets.iter().find(|a| {
-            a["name"]
-                .as_str()
-                .is_some_and(|n| n == installer_file_name(&version))
-        })
+        assets
+            .iter()
+            .find(|a| a["name"].as_str().is_some_and(|n| n == name))
     });
     let expected_url = format!(
         "https://github.com/{REPO}/releases/download/{}/{}",
         v["tag_name"].as_str().unwrap_or_default(),
-        installer_file_name(&version)
+        name
     );
     Ok(Release {
         version,
@@ -278,8 +290,19 @@ async fn jsdelivr_latest() -> Result<String, String> {
 /// The latest version on offer. GitHub lists published releases and is authoritative. jsDelivr
 /// lists git tags behind a cache: it can still name a tag that was withdrawn, or one whose
 /// release isn't published yet, so it is only believed when GitHub didn't answer.
-fn remote_version(github: Option<&str>, jsdelivr: Option<String>) -> Option<String> {
-    github.map(str::to_owned).or(jsdelivr)
+fn remote_version(github: Option<&Release>, jsdelivr: Option<String>) -> Option<String> {
+    if cfg!(target_os = "linux") {
+        // Linux packages are optional on every release. A bare tag proves nothing.
+        let release = github?;
+        if !cfg!(target_arch = "x86_64")
+            || release.url.is_none()
+            || release.size == 0
+            || release.sha256.is_none()
+        {
+            return None;
+        }
+    }
+    github.map(|r| r.version.clone()).or(jsdelivr)
 }
 
 /// `quiet` is the start-up check: it only ever announces a new version, never "up to date" or
@@ -300,16 +323,15 @@ pub async fn check(app: &AppHandle, quiet: bool) {
     }
     let local = app.package_info().version.to_string();
     let github = tauri::async_runtime::spawn(github_latest());
-    let jsdelivr = tauri::async_runtime::spawn(jsdelivr_latest());
+    let jsdelivr =
+        (!cfg!(target_os = "linux")).then(|| tauri::async_runtime::spawn(jsdelivr_latest()));
     let github = github.await.ok().and_then(Result::ok);
-    // Only wait for jsDelivr when it is needed; both were started together, so falling back
-    // costs no extra time.
-    let jsdelivr = match github {
-        Some(_) => None,
-        None => jsdelivr.await.ok().and_then(Result::ok),
+    let jsdelivr = match (github.as_ref(), jsdelivr) {
+        (None, Some(task)) => task.await.ok().and_then(Result::ok),
+        _ => None,
     };
 
-    let remote = remote_version(github.as_ref().map(|r| r.version.as_str()), jsdelivr);
+    let remote = remote_version(github.as_ref(), jsdelivr);
     let next = match remote {
         Some(version) if newer(&version, &local) => {
             let release = github.filter(|r| r.version == version);
@@ -326,6 +348,7 @@ pub async fn check(app: &AppHandle, quiet: bool) {
         Some(_) if quiet => return,
         Some(_) => State::UpToDate,
         None if quiet => return,
+        None if github.is_some() => State::UpToDate,
         None => State::Error {
             message: "无法连接更新服务器，请检查网络后重试".into(),
             version: None,
@@ -655,9 +678,12 @@ mod tests {
     use super::{Image, State, badged, newer, remote_version};
 
     #[test]
-    fn release_matches_only_the_fork_installer_and_digest() {
+    fn release_matches_only_the_fork_platform_asset_and_digest() {
         let name = super::installer_file_name("0.4.3");
+        #[cfg(windows)]
         assert_eq!(name, "clipkeep-0.4.3-windows-x64-setup.exe");
+        #[cfg(target_os = "linux")]
+        assert_eq!(name, "clipkeep-0.4.3-linux-x64.AppImage");
         let url = format!("https://github.com/BevalZ/clipkeep/releases/download/v0.4.3/{name}");
         let mut metadata = serde_json::json!({
             "tag_name": "v0.4.3", "draft": false, "prerelease": false,
@@ -690,23 +716,61 @@ mod tests {
         assert!(super::Operation::claim().is_some());
     }
 
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn github_decides_and_jsdelivr_only_fills_in() {
-        // A withdrawn tag still cached by jsDelivr must not be announced.
+        let github = super::parse_release(&serde_json::json!({"tag_name":"v0.2.2"})).unwrap();
         assert_eq!(
-            remote_version(Some("0.2.2"), Some("0.2.3".into())).as_deref(),
-            Some("0.2.2")
-        );
-        // GitHub unreachable: jsDelivr is better than nothing.
-        assert_eq!(
-            remote_version(None, Some("0.2.3".into())).as_deref(),
-            Some("0.2.3")
+            remote_version(Some(&github), Some("0.2.3".into())),
+            Some("0.2.2".into())
         );
         assert_eq!(
-            remote_version(Some("0.2.2"), None).as_deref(),
-            Some("0.2.2")
+            remote_version(None, Some("0.2.3".into())),
+            Some("0.2.3".into())
         );
+        assert_eq!(remote_version(Some(&github), None), Some("0.2.2".into()));
         assert_eq!(remote_version(None, None), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_offers_only_the_matching_verified_package() {
+        use tauri::utils::config::BundleType;
+        assert_eq!(
+            super::linux_package_name("0.4.3", Some(BundleType::Deb)),
+            "clipkeep-0.4.3-linux-x64.deb"
+        );
+        assert_eq!(
+            super::linux_package_name("0.4.3", Some(BundleType::AppImage)),
+            "clipkeep-0.4.3-linux-x64.AppImage"
+        );
+        assert!(super::is_portable());
+        assert_eq!(remote_version(None, Some("0.4.3".into())), None);
+        let offer = |assets| {
+            let release =
+                super::parse_release(&serde_json::json!({"tag_name":"v0.4.3", "assets":assets}))
+                    .unwrap();
+            remote_version(Some(&release), Some("0.4.4".into()))
+        };
+        let asset = |name: &str| {
+            serde_json::json!({
+                "name":name, "size":123, "digest":format!("sha256:{}", "ab".repeat(32)),
+                "browser_download_url":format!("https://github.com/BevalZ/clipkeep/releases/download/v0.4.3/{name}")
+            })
+        };
+        let windows = asset("clipkeep-0.4.3-windows-x64-setup.exe");
+        let linux = asset(&super::installer_file_name("0.4.3"));
+        assert_eq!(offer(vec![]), None);
+        assert_eq!(offer(vec![windows.clone()]), None);
+        assert_eq!(
+            offer(vec![windows, linux.clone()]),
+            cfg!(target_arch = "x86_64").then(|| "0.4.3".to_string())
+        );
+        for key in ["size", "digest", "browser_download_url"] {
+            let mut invalid = linux.clone();
+            invalid[key] = serde_json::Value::Null;
+            assert_eq!(offer(vec![invalid]), None);
+        }
     }
 
     #[test]
