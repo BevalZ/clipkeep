@@ -40,6 +40,7 @@ const peerCode = ref("");
 const lanBusy = ref(false);
 const error = ref("");
 const notice = ref("");
+const linux = navigator.userAgent.includes("Linux") && !navigator.userAgent.includes("Android");
 const windows = navigator.userAgent.includes("Windows");
 const appDraft = ref("");
 const daysDraft = ref(0);
@@ -781,6 +782,13 @@ onBeforeUnmount(() => {
 
       <h3>关于与更新</h3>
       <div ref="aboutEl" class="card">
+        <div v-if="linux" class="row">
+          <div class="label">
+            <div class="name">后台运行</div>
+            <div class="desc">面板隐藏后，可从应用启动器重新打开拾贴。</div>
+          </div>
+          <button class="btn" @click="api.quit().catch(e => error = String(e))">退出拾贴</button>
+        </div>
         <div class="row update-row">
           <div class="label">
             <div class="name">拾贴 ClipFerry <span v-if="appVersion" class="app-version">v{{ appVersion }}</span><span v-if="newer" class="update-dot" aria-label="有新版本"></span></div>

@@ -2742,6 +2742,10 @@ fn show_main(app: &AppHandle) {
     let _ = w.unminimize();
     // Showing and focusing the WebView can emit a transient blur event.
     SUPPRESS_HIDE_UNTIL.store(db::now_ms() + SHOW_BLUR_GRACE_MS, Ordering::Relaxed);
+    // Tao otherwise restores accept-focus only after the first GTK draw.
+    // A window manager can already have declined focus at map time.
+    #[cfg(target_os = "linux")]
+    let _ = w.set_focusable(true);
     if let Err(e) = w.show() {
         win::log_diagnostic(&format!("show-main-failed {e}"));
         eprintln!("show main window failed: {e}");
@@ -3183,6 +3187,24 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
         });
+    // Linux exports a D-Bus menu via AppIndicator. Tray click events are
+    // unavailable there, so the menu must work without the WebView popup.
+    #[cfg(target_os = "linux")]
+    {
+        let menu = tauri::menu::MenuBuilder::new(app)
+            .text("show", "打开拾贴")
+            .text("pause", "暂停 / 恢复记录")
+            .text("autostart", "开启 / 关闭登录自启")
+            .text("update", "关于与更新")
+            .separator()
+            .text("quit", "退出拾贴")
+            .build()?;
+        tray = tray.menu(&menu).on_menu_event(|app, event| {
+            if let Err(error) = tray_menu_action(app.clone(), event.id().as_ref().to_owned()) {
+                eprintln!("托盘操作失败：{error}");
+            }
+        });
+    }
     if let Some(icon) = update::tray_icon(app) {
         tray = tray.icon(icon);
     }
@@ -3292,7 +3314,7 @@ pub fn run() {
                 settings.hotkey = Settings::default().hotkey;
                 if !win::set_hotkey(settings.hotkey_enabled, &settings.hotkey) {
                     settings.hotkey_enabled = false;
-                    eprintln!("No global shortcut available; open ClipFerry from the tray");
+                    eprintln!("No global shortcut available; relaunch ClipFerry to open the panel");
                 }
             }
             clipboard::set_capture_images(settings.capture_images);
@@ -3305,6 +3327,11 @@ pub fn run() {
                     eprintln!("removing legacy autostart entry failed: {e}");
                 }
             }
+            #[cfg(target_os = "linux")]
+            if let Err(error) = build_tray(&handle) {
+                eprintln!("托盘不可用，请从应用启动器打开拾贴：{error}");
+            }
+            #[cfg(not(target_os = "linux"))]
             build_tray(&handle)?;
 
             // Finish recovery before consulting image references or starting any writers.
@@ -3413,6 +3440,8 @@ pub fn run() {
             let to_tray = std::env::args().any(|a| a == AUTOSTART_ARG);
             #[cfg(windows)]
             let to_tray = recover::resume_in_tray(&handle.state::<Core>().data_dir).unwrap_or(to_tray);
+            #[cfg(target_os = "linux")]
+            let to_tray = to_tray && settings.hotkey_enabled;
             if !to_tray {
                 show_main(&handle);
             }

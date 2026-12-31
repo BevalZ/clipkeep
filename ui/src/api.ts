@@ -239,6 +239,7 @@ export const api = {
   setPasteSequence: (active: boolean) => invoke<void>("set_paste_sequence", { active }),
   copyClip: (id: number) => invoke<void>("copy_clip", { id }),
   isMainVisible: () => invoke<boolean>("plugin:window|is_visible", { label: "main" }),
+  quit: () => invoke<void>("tray_menu_action", { action: "quit" }),
   hideWindow: () => invoke<void>("hide_window"),
   getRenameSafeMode: () => invoke<boolean>("get_rename_safe_mode"),
   startDrag: () => invoke<void>("start_drag"),
