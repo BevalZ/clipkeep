@@ -81,7 +81,7 @@ defineExpose({ onKey });
     <span>按 Alt 返回原文，可选中文字复制。</span>
   </div>
   <footer class="parts-foot">
-    <span v-if="error" role="alert">{{ error }}</span>
+    <span v-if="error" role="alert" tabindex="0">{{ error }}</span>
     <span v-else-if="message || busy" role="status">{{ busy ? '正在准备内容…' : message }}</span>
     <span v-else-if="parts.length && copyOnly">点击或按 1–9 复制 · ↑↓ 选择 · Enter 复制</span>
     <span v-else-if="parts.length">点击或按 1–9 粘贴 · ↑↓ 选择 · Enter 粘贴 · Ctrl+C 复制</span>

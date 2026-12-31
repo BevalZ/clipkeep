@@ -191,6 +191,20 @@ def check_preview_parts(page, calls):
     assert panel.evaluate('el=>el.scrollHeight===el.clientHeight')
     expect(pick.last).to_be_focused()
     expect(pick.last).to_be_in_viewport(ratio=1)
+    press('Tab')
+    press('Tab')
+    expect(error).to_be_focused()
+    expect(error).to_have_css('outline-width', '2px')
+    press('PageDown')
+    page.wait_for_function("document.activeElement.scrollTop > 0")
+    before = len(calls('paste_clip'))
+    for key in ['Enter', '1', 'ArrowUp']:
+        press(key)
+        expect(error).to_be_focused()
+    assert len(calls('paste_clip')) == before
+    press('Shift+Tab')
+    press('Shift+Tab')
+    expect(pick.last).to_be_focused()
     press('Control+c')
     expect(error).to_have_count(0)
     assert calls('write_clipboard_text')[-1] == {'text':'条目79'}

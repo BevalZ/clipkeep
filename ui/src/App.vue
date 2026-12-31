@@ -2229,14 +2229,17 @@ function onKey(e: KeyboardEvent) {
   }
   if (previewClip.value) {
     if (e.key === "Tab" && !ctrl && previewPanel.value) {
-      const controls = Array.from(previewPanel.value.querySelectorAll<HTMLElement>("button:enabled, textarea"))
-        .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+      const controls = Array.from(previewPanel.value.querySelectorAll<HTMLElement>("button:enabled, textarea, [role=alert]"))
+        .filter(el => el.tabIndex >= 0 && el.getClientRects().length &&
+          (!el.matches("[role=alert]") || el.scrollHeight > el.clientHeight));
       const index = controls.indexOf(document.activeElement as HTMLElement);
       const next = index < 0 ? (e.shiftKey ? controls.length - 1 : 0) : index + (e.shiftKey ? -1 : 1);
       controls[(next + controls.length) % controls.length]?.focus();
       e.preventDefault();
       return;
     }
+    // Let the user scroll an error without activating the selected clip or part.
+    if (e.key !== "Escape" && e.target instanceof HTMLElement && e.target.matches("[role=alert]")) return;
     if (!editing.value && ctrl && key === "j") {
       if (!e.repeat) locateClip(previewClip.value);
       e.preventDefault();
@@ -3273,8 +3276,8 @@ onUnmounted(() => {
         </span>
         <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" :aria-label="editing ? '取消编辑' : '关闭'" :disabled="(showOcr || splitting) && (transferBusy || ocrBusy)" @click="showOcr || splitting ? exitPreview() : closePreview()"><ClipIcon name="close" /></button>
       </header>
-      <div v-if="previewError || editError" id="preview-error" class="preview-error" role="alert">{{ previewError || editError }}</div>
-      <div v-if="ocrAlert" id="ocr-error" class="preview-error" role="alert">{{ ocrAlert }}</div>
+      <div v-if="previewError || editError" id="preview-error" class="preview-error" role="alert" tabindex="0">{{ previewError || editError }}</div>
+      <div v-if="ocrAlert" id="ocr-error" class="preview-error" role="alert" tabindex="0">{{ ocrAlert }}</div>
       <PreviewParts :copy-only="copyMode" v-if="splitting && !previewBusy" ref="partsPanel" :text="ocrDraft?.text ?? fullText"
                     :busy="transferBusy" :error="partError" :message="partMessage" @transfer="transferPart" />
       <template v-if="previewClip.kind === 'image'">
