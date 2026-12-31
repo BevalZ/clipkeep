@@ -35,6 +35,7 @@ mockIPC(async (cmd, args = {}) => {
   }
   if (cmd === 'paste_text_file') return;
   if (cmd === 'preview_template') return {text:'您好，申请已于 2026-12-22 受理。', cursorMoves:0, masked:false};
+  if (cmd === 'get_note' && qa.noteError) throw qa.noteError;
   if (cmd === 'get_note') return qa.details?.[args.id]?.note ?? null;
   if (cmd === 'set_details') {
     qa.details ??= {};
@@ -348,9 +349,20 @@ with sync_playwright() as playwright:
     expect(search).to_have_value('/note #售后 ')
     expect(page.locator('.filter-chip')).to_contain_text('备注')
     search.fill('')
+    page.evaluate("qa.noteError = 'x'.repeat(512) + '.db'")
     rows.first.click(button='right')
     page.get_by_text('备注与模板', exact=True).click()
     details = page.get_by_role('dialog', name='记录备注')
+    error = details.get_by_role('alert')
+    expect(error).to_contain_text('.db')
+    assert error.evaluate('el=>el.scrollWidth<=el.clientWidth && el.scrollHeight>el.clientHeight')
+    expect(details.get_by_text('取消', exact=True)).to_be_in_viewport(ratio=1)
+    expect(details.get_by_text('保存', exact=True)).to_be_disabled()
+    page.keyboard.press('Escape')
+    expect(search).to_be_focused()
+    page.evaluate('qa.noteError = null')
+    rows.first.click(button='right')
+    page.get_by_text('备注与模板', exact=True).click()
     note = page.get_by_label('备注或别名')
     expect(note).to_be_focused()
     page.keyboard.press('Shift+Tab')

@@ -4085,7 +4085,16 @@ onUnmounted(() => {
   color: var(--text);
 }
 .group-editor-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-.group-editor-error { margin: 6px 0 0; color: var(--danger); font-size: var(--fs-xs); }
+.group-editor-error {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  max-height: 5.8em; /* Keep the actions visible after four lines. */
+  flex-shrink: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
 .group-editor-actions { margin-top: 10px; }
 .preview-panel {
   position: absolute;
