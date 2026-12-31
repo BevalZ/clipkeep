@@ -223,6 +223,17 @@ with sync_playwright() as playwright:
     page.keyboard.press('Escape')
     expect(content).to_contain_text('target')
     expect(panel).to_be_focused()
+    assert abs(content.evaluate('el=>el.scrollTop') - top) <= 1
+    for action in ('keyboard', 'button'):
+        if action == 'keyboard':
+            page.keyboard.press('F2')
+        else:
+            panel.get_by_text('编辑', exact=True).click()
+        expect(editor).to_be_focused()
+        assert abs(editor.evaluate('el=>el.scrollTop') - top) <= 1
+        editor.evaluate('el=>el.scrollTop=0')
+        editor.press('Escape')
+        assert abs(content.evaluate('el=>el.scrollTop') - top) <= 1
     assert not calls('update_clip_text')
     content.dblclick()
     page.evaluate('qa.writeError=true')

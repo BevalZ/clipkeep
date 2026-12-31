@@ -260,6 +260,7 @@ const variables = ["{{date}}", "{{time}}", "{{datetime}}", "{{clipboard}}", "{{c
 let noticeTimer: number | undefined;
 const previewClip = ref<Clip | null>(null);
 const previewPanel = ref<HTMLElement | null>(null);
+const previewContent = ref<HTMLElement | null>(null);
 const previewImageSrc = ref("");
 const fullText = ref("");
 const draftText = ref("");
@@ -1310,14 +1311,13 @@ function toggleParts() {
   if (!canSplit.value || transferBusy.value || ocrBusy.value || (!splitting.value && previewError.value)) return;
   partError.value = partMessage.value = "";
   if (!splitting.value) {
-    previewScroll = previewPanel.value?.querySelector(".preview-content")?.scrollTop ?? 0;
+    previewScroll = previewContent.value?.scrollTop ?? 0;
     previewPanel.value?.focus({ preventScroll: true });
     splitting.value = true;
   } else {
     splitting.value = false;
     nextTick(() => {
-      const content = previewPanel.value?.querySelector(".preview-content");
-      if (content) content.scrollTop = previewScroll;
+      if (previewContent.value) previewContent.value.scrollTop = previewScroll;
       (showOcr.value && !preserveExplorerRename.value ? editorEl : previewPanel).value?.focus({ preventScroll: true });
     });
   }
@@ -1506,11 +1506,14 @@ function exitPreview() {
   nextTick(() => searchEl.value?.focus());
 }
 
-function finishEditing() {
+function finishEditing(top = previewScroll) {
   editing.value = false;
   editError.value = "";
   draftText.value = fullText.value;
-  nextTick(() => previewPanel.value?.focus({ preventScroll: true }));
+  nextTick(() => {
+    if (previewContent.value) previewContent.value.scrollTop = top;
+    previewPanel.value?.focus({ preventScroll: true });
+  });
 }
 
 function closePreview() {
@@ -1532,7 +1535,7 @@ function startEditing(event?: MouseEvent) {
   const source = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
   const selection = window.getSelection();
   const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-  const top = source?.scrollTop ?? 0;
+  previewScroll = previewContent.value?.scrollTop ?? 0;
   draftText.value = previewDisplayText.value;
   // Preserve the double-clicked word, including after CRLFs normalized by textarea.
   const offset = (n: number) => draftText.value.slice(0, n).replace(/\r\n/g, "\n").length;
@@ -1545,7 +1548,7 @@ function startEditing(event?: MouseEvent) {
     if (!editor || !editing.value) return;
     editor.focus({ preventScroll: true });
     if (word) editor.setSelectionRange(word[0], word[1]);
-    editor.scrollTop = top;
+    editor.scrollTop = previewScroll;
   });
 }
 
@@ -1569,7 +1572,7 @@ async function savePreview() {
     await api.updateClipText(id, text);
     if (generation !== previewGeneration) return;
     fullText.value = text;
-    if (editing.value) finishEditing();
+    if (editing.value) finishEditing(editorEl.value?.scrollTop);
     flash("文本已更新");
   } catch (e) {
     if (generation === previewGeneration) editError.value = String(e);
@@ -3305,7 +3308,7 @@ onUnmounted(() => {
         <div v-if="previewBusy && !fullText" class="preview-loading">正在读取全文…</div>
         <textarea v-else-if="editing" ref="editorEl" v-model="draftText" class="preview-editor" aria-label="编辑文本" spellcheck="false"
                   :readonly="previewBusy" :aria-describedby="editError ? 'preview-error' : undefined"></textarea>
-        <pre v-else class="preview-content" title="双击或按 F2 编辑文本" @dblclick.left="startEditing">{{ previewDisplayText }}</pre>
+        <pre v-else ref="previewContent" class="preview-content" title="双击或按 F2 编辑文本" @dblclick.left="startEditing">{{ previewDisplayText }}</pre>
         <footer class="preview-foot">
           <span>{{ editing ? 'Ctrl+Enter 保存 · Esc 取消' : 'Space / Esc 关闭 · 可选区复制' }}</span>
           <div class="preview-actions">
