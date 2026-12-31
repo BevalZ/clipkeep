@@ -21,7 +21,7 @@ pub mod linux_rendering;
 mod mac_focus;
 #[cfg(any(target_os = "macos", test))]
 mod mac_paste;
-mod mcp;
+pub mod mcp;
 mod ocr;
 #[cfg(any(windows, test))]
 mod paste_files;

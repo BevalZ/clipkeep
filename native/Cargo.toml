@@ -6,6 +6,10 @@ authors = ["clipkeep contributors"]
 edition = "2024"
 license = "MIT"
 
+[[bin]]
+name = "clipferry-mcp"
+path = "src/bin/clipferry-mcp.rs"
+
 [lib]
 # Keep the library name distinct from the desktop executable.
 name = "clipkeep_lib"
