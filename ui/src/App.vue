@@ -287,7 +287,7 @@ const canSplit = computed(() => !editing.value && (previewClip.value?.kind === "
 let previewScroll = 0;
 let altPending: "split" | "ignore" | null = null;
 const ocrError = ref("");
-const ocrCopyStatus = ref("");
+const ocrStatus = ref("");
 const ocrValidation = computed(() => {
   if (!showOcr.value || !ocrDraft.value) return "";
   const text = ocrDraft.value.text;
@@ -1380,6 +1380,10 @@ async function openPreview(c: Clip, mode: "view" | "split" | "edit" = "view") {
   }
 }
 
+function focusOcrEditor() {
+  if (!preserveExplorerRename.value) editorEl.value?.focus({ preventScroll: true });
+}
+
 async function openImageText() {
   if (!canOpenImageText.value) return;
   const target = previewClip.value;
@@ -1394,7 +1398,7 @@ async function openImageText() {
     if (!ocrDraft.value) savedOcrText.value = result.revision ? result.text : null;
     ocrDraft.value = result;
     showOcr.value = true;
-    if (!preserveExplorerRename.value) nextTick(() => editorEl.value?.focus({ preventScroll: true }));
+    nextTick(focusOcrEditor);
   } catch (e) {
     if (generation === previewGeneration) ocrError.value = String(e);
   } finally {
@@ -1412,7 +1416,8 @@ async function saveImageText(remove = false) {
   const wasSaved = ocrSaved.value;
   ocrBusy.value = true;
   ocrError.value = "";
-  ocrCopyStatus.value = "";
+  ocrStatus.value = remove ? "正在移出搜索…" : wasSaved ? "正在更新文字…" : "正在加入搜索…";
+  focusOcrEditor();
   try {
     const revision = await api.setImageOcr(target.id, draft, text);
     if (generation !== previewGeneration) return;
@@ -1420,14 +1425,14 @@ async function saveImageText(remove = false) {
     previewClip.value = { ...target, hasOcr: !remove, size: target.size + bytes(text) - bytes(savedOcrText.value) };
     draft.revision = revision ?? undefined;
     savedOcrText.value = text;
-    ocrCopyStatus.value = remove ? "已移出搜索" : wasSaved ? "已更新文字" : "已加入搜索";
+    ocrStatus.value = remove ? "已移出搜索" : wasSaved ? "已更新文字" : "已加入搜索";
   } catch (e) {
-    if (generation === previewGeneration) ocrError.value = String(e);
-  } finally {
     if (generation === previewGeneration) {
-      ocrBusy.value = false;
-      if (!preserveExplorerRename.value) nextTick(() => editorEl.value?.focus());
+      ocrStatus.value = "";
+      ocrError.value = String(e);
     }
+  } finally {
+    if (generation === previewGeneration) ocrBusy.value = false;
   }
 }
 
@@ -1445,7 +1450,7 @@ function transferOcrResult(paste: boolean, selection?: "copy" | "cut") {
   // Native WebView copy/cut would bypass the clipboard writeback guard.
   const payload = selection ? { ...draft, text: editor.value.slice(start, end) } : draft;
   const generation = previewGeneration;
-  ocrCopyStatus.value = "";
+  ocrStatus.value = "";
   ocrError.value = "";
   // Keep only the IPC promise across the wait. The panel may be hidden
   // while the native clipboard operation is still pending.
@@ -1462,7 +1467,7 @@ function transferOcrResult(paste: boolean, selection?: "copy" | "cut") {
           current.setRangeText("", start, end, "start");
           ocrDraft.value.text = current.value;
         }
-        ocrCopyStatus.value = selection === "cut" ? "已剪切选区" : selection ? "已复制选区" : "已复制 OCR 结果";
+        ocrStatus.value = selection === "cut" ? "已剪切选区" : selection ? "已复制选区" : "已复制 OCR 结果";
       }
     } catch (error) {
       if (generation !== previewGeneration) throw error;
@@ -1488,7 +1493,7 @@ function discardPreview() {
   ocrDraft.value = null;
   savedOcrText.value = null;
   showOcr.value = false;
-  ocrCopyStatus.value = "";
+  ocrStatus.value = "";
   ocrBusy.value = false;
   ocrError.value = "";
   jsonFormatted.value = false;
@@ -1524,7 +1529,7 @@ function closePreview() {
     if (transferBusy.value || ocrBusy.value) return;
     showOcr.value = false;
     ocrError.value = "";
-    ocrCopyStatus.value = "";
+    ocrStatus.value = "";
     nextTick(() => previewPanel.value?.focus());
     return;
   }
@@ -3277,7 +3282,7 @@ onUnmounted(() => {
           <textarea ref="editorEl" v-model="ocrDraft.text" class="preview-editor" aria-label="OCR 识别结果"
                     :aria-invalid="!!ocrValidation" :readonly="transferBusy || ocrBusy || preserveExplorerRename" spellcheck="false"
                     @copy.prevent="transferOcrResult(false, 'copy')" @cut.prevent="transferOcrResult(false, 'cut')"
-                    @input="ocrError = ''; ocrCopyStatus = ''"></textarea>
+                    @input="ocrError = ''; ocrStatus = ''"></textarea>
           <div class="ocr-search">
             <span id="ocr-storage-hint">{{ ocrSaved ? '图片文字保存在本机，随明文备份导出。' : '加入后可在本机搜索，文字会写入明文备份。' }}</span>
             <button v-if="ocrSaved" class="preview-action secondary" title="删除本机保存的文字，保留原图和当前草稿。已有备份不变。"
@@ -3286,7 +3291,7 @@ onUnmounted(() => {
                     :disabled="!!ocrValidation || ocrBusy || transferBusy || !!previewError" @click="saveImageText()">{{ ocrSaved ? '更新文字' : '加入搜索' }}</button>
           </div>
           <footer class="preview-foot">
-            <span v-if="ocrCopyStatus" class="ocr-copied" role="status">{{ ocrCopyStatus }}</span>
+            <span v-if="ocrStatus" class="ocr-copied" role="status">{{ ocrStatus }}</span>
             <span v-else-if="preserveExplorerRename">仅可点击操作</span>
             <span v-else>Esc 查看原图</span>
             <div class="preview-actions">
