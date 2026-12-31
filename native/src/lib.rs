@@ -99,6 +99,7 @@ struct Core {
     history: Option<history::HistoryReader>,
     images: ImageStore,
     lan: lan::LanService,
+    mcp: Mutex<mcp::Broker>,
     settings: RwLock<Settings>,
     settings_file: SettingsFile,
     position_dirty: AtomicBool,
@@ -2328,6 +2329,13 @@ fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> 
     if new.mask_sensitive != old.mask_sensitive {
         let _ = app.emit("clips-changed", "privacy");
     }
+    if new.mcp_enabled != old.mcp_enabled {
+        core.mcp
+            .lock()
+            .map_err(to_err)?
+            .set_enabled(new.mcp_enabled, db::now_ms());
+        let _ = app.emit("mcp-state-changed", new.mcp_enabled);
+    }
     if new.retention_days != old.retention_days {
         let files = {
             let conn = core.conn()?;
@@ -3560,6 +3568,7 @@ pub fn run() {
                 db: Mutex::new(db),
                 images,
                 lan: lan::LanService::new(&lan_dir),
+                mcp: Mutex::new(mcp::Broker::default()),
                 portable_data,
                 next_expiry_check: AtomicI64::new(0),
                 settings: RwLock::new(settings.clone()),
