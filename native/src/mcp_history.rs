@@ -194,6 +194,30 @@ mod tests {
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
+    fn listener_start_and_stop_keep_the_broker_in_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = Core::for_test(dir.path());
+        let run_dir = dir.path().join("mcp");
+        let socket = run_dir.join("clipferry.sock");
+        assert!(crate::start_mcp_worker(&core, |_| {}).is_err());
+        assert!(!run_dir.exists());
+        let path = dir.path().join("history.db");
+        core.db = std::sync::Mutex::new(db::open(&path).unwrap());
+        core.history = Some(HistoryReader::open(&path).unwrap());
+        std::fs::create_dir(&run_dir).unwrap();
+        std::fs::write(&socket, b"fixture").unwrap();
+        assert!(crate::start_mcp_worker(&core, |_| {}).is_err());
+        assert!(!core.mcp.lock().unwrap().enabled());
+        assert_eq!(std::fs::read(&socket).unwrap(), b"fixture");
+        std::fs::remove_file(&socket).unwrap();
+        crate::start_mcp_worker(&core, |_| {}).unwrap();
+        assert!(socket.exists() && core.mcp.lock().unwrap().enabled());
+        crate::stop_mcp_listener(&core);
+        assert!(!socket.exists() && !core.mcp.lock().unwrap().enabled());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
     fn unix_socket_checks_permissions_and_confirms_each_read() {
         use std::io::{BufRead, BufReader};
         use std::os::unix::fs::PermissionsExt;

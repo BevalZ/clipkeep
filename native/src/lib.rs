@@ -445,7 +445,25 @@ fn on_local_copy(app: &AppHandle, captured: clipboard::Capture) {
 
 #[cfg(unix)]
 fn start_mcp_listener(app: &AppHandle) -> CmdResult<()> {
-    let core = app.state::<Core>();
+    let handle = app.clone();
+    start_mcp_worker(&app.state::<Core>(), move |stream| {
+        let app = handle.clone();
+        std::thread::spawn(move || {
+            handle_mcp_connection(&app.state::<Core>(), stream, |prompt| {
+                app.emit("mcp-confirmation-request", prompt).is_ok()
+            });
+        });
+    })
+}
+
+#[cfg(unix)]
+fn start_mcp_worker(
+    core: &Core,
+    accept: impl Fn(std::os::unix::net::UnixStream) + Send + 'static,
+) -> CmdResult<()> {
+    if !mcp::SUPPORTED || core.history.is_none() {
+        return Err("本机 MCP 需要受支持的平台和独立的只读历史连接".into());
+    }
     let mut worker = core.mcp_listener.lock().map_err(to_err)?;
     if worker.is_some() {
         return Ok(());
@@ -454,18 +472,14 @@ fn start_mcp_listener(app: &AppHandle) -> CmdResult<()> {
     listener.set_nonblocking(true).map_err(to_err)?;
     let stop = std::sync::Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
-    let handle = app.clone();
+    core.mcp
+        .lock()
+        .map_err(to_err)?
+        .set_enabled(true, db::now_ms());
     let join = std::thread::spawn(move || {
         while !stop_thread.load(Ordering::Relaxed) {
             match listener.accept() {
-                Ok((stream, _)) => {
-                    let app = handle.clone();
-                    std::thread::spawn(move || {
-                        handle_mcp_connection(&app.state::<Core>(), stream, |prompt| {
-                            app.emit("mcp-confirmation-request", prompt).is_ok()
-                        });
-                    });
-                }
+                Ok((stream, _)) => accept(stream),
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     std::thread::sleep(std::time::Duration::from_millis(30));
                 }
@@ -483,13 +497,17 @@ fn start_mcp_listener(_app: &AppHandle) -> CmdResult<()> {
 }
 
 fn stop_mcp_listener(core: &Core) {
-    if let Ok(mut worker) = core.mcp_listener.lock()
-        && let Some(worker) = worker.take()
-    {
+    if let Ok(mut worker) = core.mcp_listener.lock() {
+        if let Ok(mut broker) = core.mcp.lock() {
+            broker.set_enabled(false, db::now_ms());
+        }
+        let Some(worker) = worker.take() else {
+            return;
+        };
         worker.stop.store(true, Ordering::Relaxed);
         #[cfg(unix)]
-        let _ = std::fs::remove_file(core.data_dir.join("mcp").join("clipferry.sock"));
-        drop(worker.join);
+        let _ = mcp::remove_local_socket(&core.data_dir);
+        let _ = worker.join.join();
     }
 }
 
@@ -2578,6 +2596,18 @@ fn commit_settings(
 fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> {
     let core = app.state::<Core>();
     let (old, new) = commit_settings(&core, patch, win::set_hotkey, clipboard::set_capture_images)?;
+    if new.mcp_enabled != old.mcp_enabled {
+        if new.mcp_enabled {
+            if let Err(error) = start_mcp_listener(app) {
+                let mut current = core.settings.write().map_err(to_err)?;
+                current.mcp_enabled = false;
+                core.settings_file.save(&current).map_err(to_err)?;
+                return Err(error);
+            }
+        } else {
+            stop_mcp_listener(&core);
+        }
+    }
     let _ = app.emit("settings-changed", ());
     #[cfg(target_os = "macos")]
     if new.mac_simulated_paste != old.mac_simulated_paste {
@@ -2585,18 +2615,6 @@ fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> 
     }
     if new.mask_sensitive != old.mask_sensitive {
         let _ = app.emit("clips-changed", "privacy");
-    }
-    if new.mcp_enabled != old.mcp_enabled {
-        core.mcp
-            .lock()
-            .map_err(to_err)?
-            .set_enabled(new.mcp_enabled, db::now_ms());
-        if new.mcp_enabled {
-            start_mcp_listener(app)?;
-        } else {
-            stop_mcp_listener(&core);
-        }
-        let _ = app.emit("mcp-state-changed", new.mcp_enabled);
     }
     if new.retention_days != old.retention_days {
         let files = {
@@ -3850,7 +3868,12 @@ pub fn run() {
                 Err(error) => eprintln!("清理过期记录失败：{error}"),
             }
             app.manage(core);
-            if settings.mcp_enabled { let _ = start_mcp_listener(&handle); }
+            if settings.mcp_enabled && start_mcp_listener(&handle).is_err() {
+                // Keep the UI off and let the user retry without restoring any old grant.
+                if let Ok(mut current) = handle.state::<Core>().settings.write() {
+                    current.mcp_enabled = false;
+                }
+            }
             if let Some(archive) = recovered {
                 handle.dialog().message(format!(
                     "历史数据库损坏，已创建新的历史。旧数据库和原图均已保留在：\n{}\n请保留此目录以便恢复数据。", archive.display()

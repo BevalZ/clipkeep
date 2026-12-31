@@ -361,17 +361,34 @@ fn nonce(prefix: &str) -> String {
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
 
 #[cfg(unix)]
+pub(crate) fn remove_local_socket(data_dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::FileTypeExt;
+    let path = data_dir.join("mcp").join("clipferry.sock");
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_socket() => std::fs::remove_file(path),
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(unix)]
 pub fn bind_local_listener(data_dir: &Path) -> io::Result<UnixListener> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     let run_dir = data_dir.join("mcp");
-    std::fs::create_dir_all(&run_dir)?;
-    use std::os::unix::fs::PermissionsExt;
+    match std::fs::DirBuilder::new().mode(0o700).create(&run_dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    let meta = std::fs::symlink_metadata(&run_dir)?;
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     std::fs::set_permissions(&run_dir, std::fs::Permissions::from_mode(0o700))?;
     let path = run_dir.join("clipferry.sock");
-    match std::fs::remove_file(&path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
-    }
+    remove_local_socket(data_dir)?;
     let listener = UnixListener::bind(&path)?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     Ok(listener)
