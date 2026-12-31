@@ -12,7 +12,7 @@
 
 ## Linux 接续点 · 2026-12-31 UTC
 
-负责人确定顺序为 Linux → macOS → MCP。本次只做 Linux，版本仍为 0.22.0。只推 main、核 CI，不发版、不改版本或标签。单 Agent，小步修改后立即短验，终端一行报告步名、数字和剩余步数。约 75 轮先写交接。下一会话从 **LIN-6 内部打包** 接续，先查 Git、CI 和已有产物。不要重跑 P4 长测。Linux 汇报完等负责人确认。
+**本轮已收尾，停在 Linux。** 负责人确定顺序为 Linux → macOS → MCP。LIN-1 至 LIN-6 已完成本轮实现与定向短验。版本保持 0.22.0，仅推 main 并核对 CI。未触发 Release，未发布、改版本或移动标签。等负责人确认后再进入 macOS，MCP 未启动。继续遵守单 Agent、分钟级短验和每步终端一行状态，约 75 轮提前写交接，不补跑 P4 长测。
 
 | 步骤 | 本次已实现与短验 | 仍需区分的边界 |
 |---|---|---|
@@ -20,17 +20,33 @@
 | LIN-2 · `3197909` | Linux AppIndicator 导出 5 项原生菜单，测试宿主经 StatusNotifier 与 D-Bus Menu 实际打开、暂停、恢复及退出。无宿主时第二实例能重开。设置内有退出，快捷键关闭或不可用时登录启动显示面板 | 测试宿主并非完整桌面。GNOME 无扩展、KDE、真实快捷键冲突、面板内退出点击和登录会话仍需单验 |
 | LIN-3 · `0b863a9` | XFixes 只监听 CLIPBOARD。先验 TARGETS、保护标记、所有权与大小，文本限制 2 MiB，PNG 输入限制 32 MiB，解码复用像素与分配上限。来源未知默认不采集，设置中可选择仅存本机。有忽略项时拒绝，禁止自动发送。只提供手动复制，拒绝模拟粘贴与粘贴后删除，剪贴板模板变量不可用 | 文本 Enter、图片 Ctrl+1 回读及使用次数、两个 GTK 编辑器无误贴、PRIMARY、带保护提示的正文零请求、暂停通过。托盘重开后仅按 Enter 复制图片未通过，需查可见选中行。INCR 超限、快速换主和管理器重放尚缺独立实窗证据 |
 | LIN-4 / LIN-5 · `db944d2` | 按 GDK 实际连接与会话辨别 X11、XWayland、原生 Wayland 及未知，分类测试 5 例。只在 X11 启动 XFixes 和全局热键。Wayland / XWayland 仅前台 GTK 提供文本和 PNG，禁后台、发键及粘贴删除。设置显示后端和监听状态 | Weston 15.0.1 嵌套在私有 Xvfb。应用移除 DISPLAY 和 XAUTHORITY，wl_data_device_manager v3，无 data-control。最小化参数启动、Ctrl+1 后 wl-paste 文本回读、外部 GTK 复制未入库通过。日志有 GTK scale-factor 断言警告。原生 PNG、XWayland 实窗、GNOME/KDE 未测。未申请门户或后台权限，不承诺后台监听 |
-| LIN-6 · 未启动 | 现有 `native/tauri.linux.conf.json` 指定 deb、AppImage。仅在忽略的 `artifacts/lin/tools` 中按本机包库摘要核对并解包 dpkg、Weston 和 Wayland 工具，未修改系统安装 | 先修正 Linux 更新资产匹配，禁止错用 Windows 资产和纯标签。再按 deb → AppImage 生成内部包，在隔离目录验证桌面文件、图标、依赖、启动、自启、覆盖和回退、卸载残留及 SHA256。禁止上传或改版本。尚无可交付安装包 |
+| LIN-6 · `79a246f`、`c8808a2` | Linux x64 更新提示按 Tauri 包型匹配 deb 或 AppImage，检查 GitHub 资产地址、正数大小和 SHA256 格式。忽略纯标签及仅 Windows 的发布，更新只打开发布页。更新器 6/6，发布资产离线单测 15/15，格式、Clippy 和品牌检查通过 | [打包入口](scripts/package-linux.sh)产出内部包。[Release](.github/workflows/release.yml) 仅手动显式选择 `include_linux` 时加入两份 Linux 资产，标签触发和手动默认都关闭。未运行远端 Release，未检验公开下载 |
 
-**CI 接续**　首轮 `db944d2` 的 browser 在 `check_preview_parts` 找不到原列表。已按平台能力区分“可复制的片段”和“可粘贴的片段”，本地 `ui/tests/clipboard_actions_smoke.py` 通过。接手以 main 当前提交对应的 CI 为准。
+### LIN-6 内部包短验
+
+2026-12-31 UTC，Manjaro x86_64。两包使用相同的未插桩构建。登录和剪贴板验证均使用临时 HOME、独立 XDG 目录、D-Bus、Xvfb、xfwm4、llvmpipe 和合成数据，未在宿主安装应用。结果只覆盖本轮内部样本。
+
+- **打包**　Tauri 原始 deb 的中文 `Package` 被 dpkg 拒绝。仅在 deb 封装时设为 `clipkeep`，[桌面入口](native/clipkeep.desktop)仍显示“拾贴 ClipFerry”。AppImage 首次打包失败源于隔离 umask 留下的私有暂存文件。移走旧 `bundle/appimage_deb` 和 `bundle/appimage` 后以 `umask 022` 完成自动打包，保留权限检查，未放宽应用配置。
+- **启动**　隔离根下用非特权 dpkg 解包，核对包名、版本、架构、依赖声明、启动器、图标和本机动态链接。工作流的元数据检查已用两份实际文件离线执行。deb 解包程序与 AppImage 本体各通过 5/5，覆盖首次聚焦与搜索、隐藏与热键、文本和 PNG 回读、外部编辑器、PRIMARY、保护提示、暂停及原生菜单退出。
+- **自启和数据**　从只读的解包目录启动。经原生菜单分别开关两种包的登录自启，核对 XDG 文件并实际执行其中的 `--minimized` 命令。AppImage 指向原文件。deb 同版覆盖后可启动。切包前先关闭自启，deb → AppImage → deb 往返后，合成记录的 ID、正文和使用次数一致。隔离 dpkg 清除后应用、图标、启动器和已关闭的自启项均无残留，历史保留。
+- **未覆盖**　在目标 Debian 或 Ubuntu 系统上安装依赖并完整配置、真实图形登录、跨版本升级回退及移动 AppImage 后自动修正自启路径。当前 Manjaro 样本链接本机库，不能据此承诺发行版兼容性。主分支 [CI](https://github.com/BevalZ/clipkeep/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush) 与可选的 Linux 封装作业分开核对。
+
+本机忽略目录 `artifacts/lin/lin6-close/assets/` 保留两个文件及 `SHA256SUMS`，`sha256sum -c` 通过 2/2。以下值只对应本次内部构建。
+
+| 内部文件 | SHA256 |
+|---|---|
+| `clipkeep-0.22.0-linux-x64.deb` | `5e96a9e439d0eb317668f1faa74d5e3036d031ac9e76c89f25d68294781e8f17` |
+| `clipkeep-0.22.0-linux-x64.AppImage` | `58c26a194dcdf7d7b05ded1253f17d2eec17f4afac6e62222c3fc4ce0169765b` |
+
+**打包复现**　在安装好 UI 与 Linux 构建依赖的干净工作区运行 `sh scripts/package-linux.sh --target x86_64-unknown-linux-gnu`。使用 `python3 scripts/release.py collect --target x86_64-unknown-linux-gnu --platform linux-x64 --windows-only --include-linux` 收集。此处 `--windows-only` 沿用原脚本跳过 Android 版本核对的语义。Tauri CLI 可能自动改写 Cargo.toml 的其他平台特性，核对差异，不提交无关改动。用下述 `software` 入口分别传入隔离解包后的 `usr/bin/clipkeep` 与可执行的 AppImage 文件。
 
 **复现入口**　当前机器的 `artifacts/lin/env.sh`、`step.sh`、`progress.log`、`clipkeep-lin1` 均为本地辅助产物，不提交。先审阅脚本和工具路径。在仓根用 `npm --prefix ui run build` 和 `cargo build --locked --manifest-path native/Cargo.toml --features tauri/custom-protocol`。只用 `native/tests/linux-smoke.sh native/target/debug/clipkeep software`（含原生菜单、保护和图片）、`default`（无宿主）或 `wayland`（X11 写入合成历史后切换 Weston）运行需要的单项。脚本要求 Xvfb、xfwm4、xdotool、xclip、glxinfo、D-Bus、Python GI GTK 3。Wayland 另需 Weston、wayland-info、wl-paste。避免直接向真实桌面发送按键或读写剪贴板。
 
 ## 阶段 4 桌面适配与 MCP 审计
 
-2026-12-31 UTC，以 `58f5404` 为基线。[SPEC §5.2](SPEC.md#52-桌面适配与-mcp)登记 MAC、LIN、MCP，三块均待负责人决策。只改文档，未安装组件、修改工作流、申请系统权限或启动平台测试。P4 仍在进行中，P5 和 P6 未启动。
+2026-12-31 UTC，以 `58f5404` 为基线。[SPEC §5.2](SPEC.md#52-桌面适配与-mcp)登记 MAC、LIN、MCP，以下保留当时的决策背景，当前 Linux 进度以上方交接为准。审计时只改文档，未安装组件、修改工作流、申请系统权限或启动平台测试。P4 仍在进行中，P5 和 P6 未启动。
 
-建议先 **Linux → macOS → MCP**。Linux 已有实窗证据，可先用小样本查清哪些操作可用。两端共用的粘贴与过滤逻辑有相同的限制，Mac 可复用验收用例。MCP 会把原本只在桌面显示的内容交给外部程序，应先确定允许交出的数据和动作。若优先让 AI 客户端接入，可独立选择 Windows 上的手选文本试点，仍需单独确认下列边界。
+审计时建议先 **Linux → macOS → MCP**。Linux 已有实窗证据，可先用小样本查清哪些操作可用。两端共用的粘贴与过滤逻辑有相同的限制，Mac 可复用验收用例。MCP 会把原本只在桌面显示的内容交给外部程序，应先确定允许交出的数据和动作。若优先让 AI 客户端接入，可独立选择 Windows 上的手选文本试点，仍需单独确认下列边界。
 
 | 分块 | 接手时先看 | 负责人待定 |
 |---|---|---|
