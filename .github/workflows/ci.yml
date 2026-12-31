@@ -4,7 +4,6 @@ on:
     branches: [qa/notes-022-ohk9gq6x]
 permissions:
   contents: read
-  actions: read
 env:
   PYTHONUTF8: '1'
 jobs:
@@ -12,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [clean, portable, installer]
+        mode: [clean, portable, installer, updater]
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -22,13 +21,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v8
-        with:
-          github-token: ${{ github.token }}
-          run-id: '52894006284'
-          name: release-windows-x64
-          path: ${{ runner.temp }}/candidate
-      - name: Verify the previous public version and the pinned Windows candidate
+      - name: Verify both public releases including SHA256SUMS before starting the app
         run: python -Bu native/tests/public_assets.py
       - uses: dtolnay/rust-toolchain@stable
       - name: Build the native input fixture

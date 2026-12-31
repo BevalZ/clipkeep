@@ -21,9 +21,11 @@ from focus_regression import Probe
 from public_assets import runner_temp, public_exe, check, digest, INSTALLED
 
 mode, fixture = sys.argv[1:]
-assert mode in ('installer', 'portable', 'clean')
-portable = mode != 'installer'
+assert mode in ('installer', 'portable', 'clean', 'updater')
+portable = mode in ('portable', 'clean')
 root = runner_temp() / 'notes-check'
+downloads = root / 'downloads'
+downloads.mkdir(parents=True)
 dest = root / 'app'
 exe = dest / 'clipkeep.exe'
 data = dest / 'data' if portable else Path(os.environ['APPDATA']) / 'com.clipkeep.clipboard'
@@ -138,19 +140,23 @@ def notes():
     print('PASS v0.22.0 modal displayed, headline, controls and focus')
 
 
-def replay():
+def settings(action):
     click('设置')
-    wait('settings loaded', lambda: find('更新说明'))
+    wait('settings loaded', lambda: find(action))
     left, top, right, bottom = win32gui.GetWindowRect(user32.GetForegroundWindow())
     assert user32.SetCursorPos((left+right)//2, (top+bottom)//2)
     for _ in range(8):
         assert active()
         user32.mouse_event(0x800, 0, 0, -1200, 0)
         time.sleep(.15)
-        button = find('更新说明')
+        button = find(action)
         if button and not button.CurrentIsOffscreen:
             break
     time.sleep(.3)
+
+
+def replay():
+    settings('更新说明')
     screenshot('settings')
     click('更新说明')
     notes()
@@ -172,10 +178,11 @@ def process():
 
 
 @contextmanager
-def launch(version, install=True):
+def launch(version, install=True, restarted=False):
     global app
-    log.unlink(missing_ok=True)
-    auto = False
+    if not restarted:
+        log.unlink(missing_ok=True)
+    auto = restarted
     if install:
         if portable:
             shutil.copyfile(public_exe(version, 'portable'), exe)
@@ -191,7 +198,8 @@ def launch(version, install=True):
     info = win32api.GetFileVersionInfo(str(exe), chr(92))
     ms, ls = info['ProductVersionMS'], info['ProductVersionLS']
     assert f'{ms >> 16}.{ms & 65535}.{ls >> 16}' == version
-    manual = None if auto else subprocess.Popen([str(exe), '--minimized'])
+    manual = None if auto else subprocess.Popen(
+        [str(exe), '--minimized'], env=dict(os.environ, TEMP=str(downloads), TMP=str(downloads)))
     app = wait('verified application ready', process, 60)
     print('Started', mode, version, app.pid, 'NSIS automatic restart' if auto else 'minimized')
     try:
@@ -200,7 +208,7 @@ def launch(version, install=True):
             assert not active()
         if not active():
             show()
-        yield
+        yield manual
     except Exception:
         if active():
             screenshot('failure')
@@ -218,6 +226,29 @@ def launch(version, install=True):
         time.sleep(2)
 
 
+def update_from_settings(old_process):
+    settings('检查更新')
+    click('检查更新')
+    wait('new version available', lambda: find('下载安装包'), 45)
+    screenshot('update-available')
+    click('下载安装包')
+    wait('ready for confirmation', lambda: find('立即安装'), 90)
+    original = public_exe(new, 'setup')
+    downloaded, = downloads.glob('clipkeep-bevalz-update-*/*.exe')
+    assert downloaded.name == original.name and downloaded.read_bytes() == original.read_bytes()
+    screenshot('update-ready')
+    print('PASS in-app download equals the independently pinned public installer')
+    old_pid = app.pid
+    click('立即安装')
+    assert old_process.pid == old_pid and old_process.wait(timeout=50) == 0
+    print('PASS former process exited normally', old_pid)
+    def restarted():
+        result = process()
+        return result if result and result.pid != old_pid and digest(exe) == INSTALLED[new] else None
+    next_app = wait('new version started by installer', restarted, 90)
+    print('PASS verified new process in original folder', next_app.pid)
+
+
 def run():
     if mode == 'clean':
         with launch(new):
@@ -228,15 +259,18 @@ def run():
             search()
         print('PASS fresh install silent, manual replay and silent restart')
         return
-    with launch(old):
+    with launch(old) as old_process:
         search()
         keys.call('clipboard', text=marker)
         saved = wait('synthetic capture', history)
         assert len(saved)==1 and saved[0][1] == marker
-        submit('escape')
-        wait('original edit', lambda: target.call('status') == {'foreground': True, 'field': 0})
-        time.sleep(1)
-    with launch(new):
+        if mode == 'updater':
+            update_from_settings(old_process)
+        else:
+            submit('escape')
+            wait('original edit', lambda: target.call('status') == {'foreground': True, 'field': 0})
+            time.sleep(1)
+    with launch(new, install=mode != 'updater', restarted=mode == 'updater'):
         notes()
         screenshot('upgrade')
         before=target.call('text')

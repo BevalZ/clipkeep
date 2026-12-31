@@ -1,7 +1,6 @@
 """Verify the public v0.21.0 and v0.22.0 inputs before any Windows test."""
 import os
 import json
-import shutil
 from pathlib import Path
 import sys
 
@@ -22,6 +21,7 @@ FILES = {
 
 
 PINNED = json.loads(Path(__file__).with_name('notes_inputs.json').read_text(encoding='utf-8'))
+assert not PINNED['candidate']
 FILES['0.22.0'] = PINNED['assets']
 INSTALLED = PINNED['installed']
 
@@ -56,16 +56,8 @@ def verify_all(folder):
         dest.mkdir()
         for name, (size, _) in assets.items():
             url = f"https://github.com/BevalZ/clipkeep/releases/download/v{version}/{name}"
-            if version == '0.22.0' and PINNED['candidate']:
-                if name == 'SHA256SUMS':
-                    continue
-                shutil.copyfile(runner_temp() / 'candidate' / name, dest / name)
-            else:
-                fetch(url, dest / name, size + 1)
+            fetch(url, dest / name, size + 1)
             check(dest / name, version, name)
-        if version == '0.22.0' and PINNED['candidate']:
-            (dest / 'SHA256SUMS').write_bytes(manifest(dest, asset_names(version, True)))
-            check(dest / 'SHA256SUMS', version, 'SHA256SUMS')
         assert manifest(dest, asset_names(version, True)) == (dest / "SHA256SUMS").read_bytes()
         print("PASS pinned executables and exact SHA256SUMS", version)
 

@@ -1,21 +1,21 @@
 {
-  "candidate": true,
+  "candidate": false,
   "assets": {
     "SHA256SUMS": [
       211,
-      "32ea57be6d9ac7d5cbdaf7f3ade025c9a5adbd3fe8a82f76a861726e4ee13cc6"
+      "7139ee8fb10d3003a7ec69c981f1bf0143d35c7df29e820377709ac1215052f1"
     ],
     "clipkeep-0.22.0-windows-x64-portable.exe": [
       8634880,
-      "1186821dd063d9ae288c5b6b13179703bfb8266b7cc4e4377c8826c8313f8ba0"
+      "8d532cc777658d64b18f5183244c62fc219a2b9b9f2d43894aed33add7b5e27c"
     ],
     "clipkeep-0.22.0-windows-x64-setup.exe": [
-      3027490,
-      "1b8ff37619ed871a48d38b6cc8d9eefb867f1528e0c18a8e9c0eb8a8dc625231"
+      3027286,
+      "4314e59399bc713a837c154ca1aec4631a32572871c3eab0b04256f74b3d3de9"
     ]
   },
   "installed": {
     "0.21.0": "ca004962f7d02d146ec6c4ef5f0bd6d8c895f43346ace55b27e053c78fdcdef9",
-    "0.22.0": "ea58dd1e26553e92213f7ae07e5abac182c1029b5fd36acbfcaa37a6714bcdf4"
+    "0.22.0": "50ce7217d3986bb4b4f421a2f5f2160718a1dd1e75ceee167eca6e0bbaa1fa0f"
   }
 }
