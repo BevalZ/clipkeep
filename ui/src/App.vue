@@ -1211,6 +1211,7 @@ function requestDelete(c?: Clip, fromPreview = false, afterPaste = false) {
   deleteDialog.dontAskAgain = false;
   deleteDialog.busy = false;
   deleteDialog.open = true;
+  nextTick(() => document.querySelector<HTMLButtonElement>(".delete-confirm-modal .group-cancel")?.focus());
 }
 
 function cancelDeleteDialog() {
@@ -1262,6 +1263,24 @@ function canTriggerDeleteOnKey(e: KeyboardEvent): boolean {
     return false;
   }
   return true;
+}
+
+function trapDialogTab(event: KeyboardEvent, selector: string) {
+  if (event.key !== "Tab") return;
+  const dialog = document.querySelector<HTMLElement>(selector);
+  if (!dialog) return;
+  const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+  )).filter((control) => control.getClientRects().length);
+  if (!controls.length) {
+    event.preventDefault();
+    return;
+  }
+  const index = controls.indexOf(document.activeElement as HTMLElement);
+  if (event.shiftKey ? index <= 0 : index === controls.length - 1 || index < 0) {
+    event.preventDefault();
+    controls[event.shiftKey ? controls.length - 1 : 0].focus();
+  }
 }
 
 function flash(message: string) {
@@ -2142,7 +2161,9 @@ function onKey(e: KeyboardEvent) {
   }
   if (e.target === searchEl.value && !space) browsedId = null;
   if (details.value) {
-    if (e.key === "Escape") {
+    if (e.key === "Tab") {
+      trapDialogTab(e, ".details");
+    } else if (e.key === "Escape") {
       closeDetails();
       e.preventDefault();
       nextTick(() => searchEl.value?.focus());
@@ -2150,7 +2171,9 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   if (deleteDialog.open) {
-    if (e.key === "Escape") {
+    if (e.key === "Tab") {
+      trapDialogTab(e, ".delete-confirm-modal");
+    } else if (e.key === "Escape") {
       cancelDeleteDialog();
       e.preventDefault();
     } else if (e.key === "Enter") {
@@ -3322,7 +3345,7 @@ onUnmounted(() => {
     </dialog>
 
     <div v-if="deleteDialog.open && deleteDialog.clip" class="delete-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-title" @click.self="cancelDeleteDialog">
-      <div class="delete-modal menu-surface">
+      <div class="delete-modal delete-confirm-modal menu-surface">
         <div class="delete-modal-head">
           <ClipIcon name="trash" />
           <h2 id="delete-dialog-title">{{ deleteDialog.afterPaste ? '粘贴后永久删除这条记录？' : '确认删除这条记录？' }}</h2>
