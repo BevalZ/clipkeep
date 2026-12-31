@@ -22,8 +22,6 @@ class ReleaseAssetsTest(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.output = self.root / "build"
-        self.output.mkdir()
         self.repo = "example/project"
         self.version = "1.2.3"
         self.tag = "v" + self.version
@@ -38,9 +36,12 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.url = f"https://github.com/{self.repo}/releases/download/{self.tag}/"
         self.build(True)
 
-    def build(self, windows_only):
+    def build(self, windows_only, include_linux=False):
         self.windows_only = windows_only
-        self.names = release.asset_names(self.version, windows_only)
+        self.include_linux = include_linux
+        self.output = self.root / f"build-{windows_only}-{include_linux}"
+        self.output.mkdir()
+        self.names = release.asset_names(self.version, windows_only, include_linux)
         self.files = {name: name.encode() for name in self.names}
         for name, data in self.files.items():
             (self.output / name).write_bytes(data)
@@ -64,7 +65,8 @@ class ReleaseAssetsTest(unittest.TestCase):
         with (TemporaryDirectory(dir=self.root) as directory,
               patch.object(release, "fetch", self.fetch), redirect_stdout(StringIO())):
             dest = Path(directory) / "public"
-            release.verify_public(self.repo, self.version, self.windows_only, self.expected, dest)
+            release.verify_public(self.repo, self.version, self.windows_only, self.expected, dest,
+                                  include_linux=self.include_linux)
             self.assertEqual({p.name: p.read_bytes() for p in dest.iterdir()}, self.files)
 
     def test_windows_and_combined(self):
@@ -74,13 +76,56 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.assertEqual(len(self.names), 5)
         self.assertIn("android-signature.txt", self.names)
         self.verify()
+        self.build(True, include_linux=True)
+        self.assertEqual(len(self.names), 4)
+        self.assertIn("clipkeep-1.2.3-linux-x64.deb", self.names)
+        self.assertIn("clipkeep-1.2.3-linux-x64.AppImage", self.names)
+        self.verify()
+        self.build(False, include_linux=True)
+        self.assertEqual(len(self.names), 7)
+        self.assertIn("android-signature.txt", self.names)
+        self.assertIn("clipkeep-1.2.3-linux-x64.AppImage", self.names)
+        self.verify()
 
-    def publish(self):
+    def test_collect_linux_renames_tauri_packages(self):
+        target = "x86_64-unknown-linux-gnu"
+        build = self.root / "native/target" / target / "release/bundle"
+        (build / "deb").mkdir(parents=True)
+        (build / "appimage").mkdir(parents=True)
+        (build / "deb/拾贴 ClipFerry_1.2.3_amd64.deb").write_bytes(b"deb")
+        (build / "appimage/拾贴_ClipFerry-x86_64.AppImage").write_bytes(b"appimage")
+        assets = self.root / "release-assets"
+        with (patch.object(cli, "ROOT", self.root), patch.object(cli, "ASSETS", assets),
+              patch.object(cli, "version", return_value=self.version)):
+            with self.assertRaisesRegex(ValueError, "--include-linux"):
+                cli.collect(target, "linux-x64", windows_only=True)
+            cli.collect(target, "linux-x64", windows_only=True, include_linux=True)
+        self.assertEqual((assets / "clipkeep-1.2.3-linux-x64.deb").read_bytes(), b"deb")
+        self.assertEqual((assets / "clipkeep-1.2.3-linux-x64.AppImage").read_bytes(), b"appimage")
+
+    def publish(self, include_linux=False):
         with (patch.object(cli, "ASSETS", self.output),
               patch.object(cli, "ROOT", self.root),
               patch.object(cli, "version", return_value=self.version),
               patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}), redirect_stdout(StringIO())):
-            cli.publish(windows_only=True)
+            cli.publish(windows_only=True, include_linux=include_linux)
+
+    def test_linux_publish_and_verify_require_opt_in(self):
+        self.build(True, include_linux=True)
+        with patch("release.gh", side_effect=["", "[]", "", "", ""]) as gh:
+            with self.assertRaisesRegex(ValueError, "Unexpected or missing"):
+                self.publish()
+            gh.assert_not_called()
+            self.publish(include_linux=True)
+            self.assertEqual(gh.call_args_list[3].args[-5:],
+                             tuple(str(self.output / name) for name in sorted(self.files)))
+        with (patch.object(cli, "ASSETS", self.output),
+              patch.object(cli, "version", return_value=self.version),
+              patch.dict(os.environ, {"GITHUB_REPOSITORY": self.repo, "GH_TOKEN": ""}),
+              patch.object(release, "fetch", self.fetch), redirect_stdout(StringIO())):
+            with self.assertRaisesRegex(ValueError, "Unexpected or missing"):
+                cli.verify(windows_only=True)
+            cli.verify(windows_only=True, include_linux=True)
 
     def test_stale_notes_stop_before_creating_a_tag(self):
         with patch("release.gh") as gh:

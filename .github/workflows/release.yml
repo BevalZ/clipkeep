@@ -14,6 +14,10 @@ on:
         description: Also build, sign, and publish Android APK/AAB artifacts
         type: boolean
         default: true
+      include_linux:
+        description: Also build and publish Linux x64 deb and AppImage artifacts
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,6 +32,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       include_android: ${{ steps.version.outputs.include_android }}
+      include_linux: ${{ steps.version.outputs.include_linux }}
       should_publish: ${{ steps.version.outputs.should_publish }}
     steps:
       - uses: actions/checkout@v6
@@ -37,6 +42,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_PUBLISH: ${{ inputs.publish }}
           INPUT_INCLUDE_ANDROID: ${{ inputs.include_android }}
+          INPUT_INCLUDE_LINUX: ${{ inputs.include_linux }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import os, subprocess
@@ -51,9 +57,11 @@ jobs:
               assert ref == f"v{ver}", f"Tag {ref} does not match desktop version v{ver}"
               android_gradle = Path("android/app/build.gradle").read_text(encoding="utf-8")
               include_android = f"versionName '{ver}'" in android_gradle
+              include_linux = False
               should_publish = True
           else:
               include_android = os.environ.get("INPUT_INCLUDE_ANDROID") == "true"
+              include_linux = os.environ.get("INPUT_INCLUDE_LINUX") == "true"
               should_publish = os.environ.get("INPUT_PUBLISH") == "true"
               cmd = ["python3", "scripts/release.py", "version"]
               if not include_android:
@@ -62,6 +70,7 @@ jobs:
               ver = out.split("=", 1)[1]
           print(f"version={ver}")
           print(f"include_android={'true' if include_android else 'false'}")
+          print(f"include_linux={'true' if include_linux else 'false'}")
           print(f"should_publish={'true' if should_publish else 'false'}")
           PY
 
@@ -159,9 +168,67 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
 
+  linux:
+    if: ${{ needs.version.outputs.include_linux == 'true' }}
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libayatana-appindicator3-dev libwebkit2gtk-4.1-dev libssl-dev \
+            libxdo-dev librsvg2-dev patchelf desktop-file-utils
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: linux-x64
+      - run: npm --prefix ui ci
+      - name: Build and package Linux desktop
+        run: sh scripts/package-linux.sh --target x86_64-unknown-linux-gnu
+      - name: Collect Linux installers
+        run: python3 scripts/release.py collect --target x86_64-unknown-linux-gnu --platform linux-x64 --windows-only --include-linux
+      - name: Check Linux package metadata and launchers
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          base="$PWD/release-assets/clipkeep-$VERSION-linux-x64"
+          test "$(dpkg-deb -f "$base.deb" Package)" = clipkeep
+          test "$(dpkg-deb -f "$base.deb" Version)" = "$VERSION"
+          test "$(dpkg-deb -f "$base.deb" Architecture)" = amd64
+          cd "$(mktemp -d)"
+          dpkg-deb -x "$base.deb" deb
+          "$base.AppImage" --appimage-extract > /dev/null
+          for root in deb squashfs-root; do
+            test -x "$root/usr/bin/clipkeep"
+            test -s "$root/usr/share/icons/hicolor/128x128/apps/clipkeep.png"
+            desktop-file-validate "$root"/usr/share/applications/*.desktop
+            grep -qx 'Name=拾贴 ClipFerry' "$root"/usr/share/applications/*.desktop
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x64
+          path: release-assets/*
+          if-no-files-found: error
+
   publish:
-    if: ${{ always() && needs.version.result == 'success' && needs.version.outputs.should_publish == 'true' && needs.desktop.result == 'success' && (needs.version.outputs.include_android == 'true' && needs.android.result == 'success' || needs.version.outputs.include_android == 'false' && needs.android.result == 'skipped') }}
-    needs: [version, desktop, android]
+    if: >-
+      ${{ always() && needs.version.result == 'success' &&
+          needs.version.outputs.should_publish == 'true' && needs.desktop.result == 'success' &&
+          (needs.version.outputs.include_android == 'true' && needs.android.result == 'success' ||
+           needs.version.outputs.include_android == 'false' && needs.android.result == 'skipped') &&
+          (needs.version.outputs.include_linux == 'true' && needs.linux.result == 'success' ||
+           needs.version.outputs.include_linux == 'false' && needs.linux.result == 'skipped') }}
+    needs: [version, desktop, android, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -177,11 +244,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if [ "${{ needs.version.outputs.include_android }}" = "true" ]; then
-            python3 scripts/release.py publish
-          else
-            python3 scripts/release.py publish --windows-only
-          fi
+          args=()
+          if [ "${{ needs.version.outputs.include_android }}" != "true" ]; then args+=(--windows-only); fi
+          if [ "${{ needs.version.outputs.include_linux }}" = "true" ]; then args+=(--include-linux); fi
+          python3 scripts/release.py publish "${args[@]}"
 
   verify:
     # Retrying a failed download must never run the publishing step again.
@@ -202,8 +268,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ needs.version.outputs.include_android }}" = "true" ]; then
-            python3 scripts/release.py verify
-          else
-            python3 scripts/release.py verify --windows-only
-          fi
+          args=()
+          if [ "${{ needs.version.outputs.include_android }}" != "true" ]; then args+=(--windows-only); fi
+          if [ "${{ needs.version.outputs.include_linux }}" = "true" ]; then args+=(--include-linux); fi
+          python3 scripts/release.py verify "${args[@]}"

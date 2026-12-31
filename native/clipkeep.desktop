@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=拾贴 ClipFerry
+Comment={{comment}}
+Exec={{exec}}
+Icon={{icon}}
+StartupWMClass=clipkeep
+Terminal=false
+Categories=Utility;

@@ -52,26 +52,37 @@ def version(windows_only=False):
     return value
 
 
-def collect(target, platform, windows_only=False):
+def collect(target, platform, windows_only=False, include_linux=False):
     build = ROOT / "native/target" / target / "release"
     ASSETS.mkdir(exist_ok=True)
-    assert platform == "windows-x64", "Only Windows desktop releases are enabled"
-    matches = list((build / "bundle" / "nsis").glob("*.exe"))
-    assert len(matches) == 1, f"Expected one NSIS installer, found {matches}"
     value = version(windows_only=windows_only)
-    shutil.copy2(matches[0], ASSETS / f"clipkeep-{value}-windows-x64-setup.exe")
-    shutil.copy2(build / "clipkeep.exe", ASSETS / f"clipkeep-{value}-windows-x64-portable.exe")
+    if platform == "windows-x64":
+        matches = list((build / "bundle" / "nsis").glob("*.exe"))
+        assert len(matches) == 1, f"Expected one NSIS installer, found {matches}"
+        shutil.copy2(matches[0], ASSETS / f"clipkeep-{value}-windows-x64-setup.exe")
+        shutil.copy2(build / "clipkeep.exe", ASSETS / f"clipkeep-{value}-windows-x64-portable.exe")
+    elif platform == "linux-x64":
+        if not include_linux:
+            raise ValueError("Linux collection requires --include-linux")
+        deb = list((build / "bundle" / "deb").glob("*.deb"))
+        appimage = list((build / "bundle" / "appimage").glob("*.AppImage"))
+        assert len(deb) == 1, f"Expected one deb package, found {deb}"
+        assert len(appimage) == 1, f"Expected one AppImage package, found {appimage}"
+        shutil.copy2(deb[0], ASSETS / f"clipkeep-{value}-linux-x64.deb")
+        shutil.copy2(appimage[0], ASSETS / f"clipkeep-{value}-linux-x64.AppImage")
+    else:
+        raise ValueError(f"Unsupported desktop platform: {platform}")
 
 
 def gh(*args):
     return subprocess.check_output(["gh", *args], text=True).strip()
 
 
-def publish(windows_only=False):
+def publish(windows_only=False, include_linux=False):
     value = version(windows_only=windows_only)
     title, notes = release_notes(value)
     tag = f"v{value}"
-    checksums = manifest(ASSETS, asset_names(value, windows_only))
+    checksums = manifest(ASSETS, asset_names(value, windows_only, include_linux))
     # Refuse to replace an already published version or move an existing tag.
     releases = gh("api", "repos/{owner}/{repo}/releases", "--paginate", "--jq", ".[].tag_name")
     if tag in releases.splitlines():
@@ -92,15 +103,15 @@ def publish(windows_only=False):
     print(gh("release", "edit", tag, "--draft=false", "--latest"))
 
 
-def verify(windows_only=False):
+def verify(windows_only=False, include_linux=False):
     value = version(windows_only=windows_only)
-    checksums = manifest(ASSETS, asset_names(value, windows_only))
+    checksums = manifest(ASSETS, asset_names(value, windows_only, include_linux))
     repo = os.environ["GITHUB_REPOSITORY"]
     # Shared runners may exhaust GitHub's anonymous API quota. Only metadata needs gh.
     info = json.loads(gh("api", f"repos/{repo}/releases/tags/v{value}")) if os.getenv("GH_TOKEN") else None
     with tempfile.TemporaryDirectory(prefix="clipferry-verify-") as tmp:
         verify_public(repo, value, windows_only, hashlib.sha256(checksums).hexdigest(),
-                      Path(tmp) / "public", info=info)
+                      Path(tmp) / "public", info=info, include_linux=include_linux)
 
 
 if __name__ == "__main__":
@@ -109,14 +120,16 @@ if __name__ == "__main__":
     parser.add_argument("--target")
     parser.add_argument("--platform")
     parser.add_argument("--windows-only", action="store_true")
+    parser.add_argument("--include-linux", action="store_true")
     args = parser.parse_args()
     if args.command == "version":
         value = version(windows_only=args.windows_only)
         release_notes(value)
         print(f"version={value}")
     elif args.command == "collect":
-        collect(args.target, args.platform, windows_only=args.windows_only)
+        collect(args.target, args.platform, windows_only=args.windows_only,
+                include_linux=args.include_linux)
     elif args.command == "publish":
-        publish(windows_only=args.windows_only)
+        publish(windows_only=args.windows_only, include_linux=args.include_linux)
     else:
-        verify(windows_only=args.windows_only)
+        verify(windows_only=args.windows_only, include_linux=args.include_linux)
