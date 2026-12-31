@@ -92,6 +92,7 @@ const paletteOpen = computed(
     Boolean(searchState.value.pending) &&
     commandSuggestions.value.length > 0,
 );
+const suggestionsOpen = computed(() => tagsOpen.value || (windowShown.value && paletteOpen.value));
 const resultsPending = ref(false);
 const historyError = ref("");
 const resultCountLabel = computed(() => {
@@ -2330,7 +2331,7 @@ function onKey(e: KeyboardEvent) {
     }
     return;
   }
-  if ((tagsOpen.value || paletteOpen.value) && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+  if (suggestionsOpen.value && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     movePalette(e.key === "ArrowDown" ? 1 : -1);
     e.preventDefault();
     return;
@@ -2812,8 +2813,12 @@ onUnmounted(() => {
             v-model="query"
             placeholder="搜索内容或备注，输入 / 筛选…" title='空格组合关键词，-排除，双引号匹配短语，=精确匹配'
             spellcheck="false"
+            role="combobox"
+            aria-label="搜索内容或备注"
             aria-autocomplete="list"
-            :aria-expanded="paletteOpen || tagsOpen"
+            :aria-expanded="suggestionsOpen"
+            :aria-controls="suggestionsOpen ? 'search-suggestions' : undefined"
+            :aria-activedescendant="suggestionsOpen ? `search-option-${paletteIndex}` : undefined"
             @compositionstart="composingSearch = true"
             @compositionend="composingSearch = false"
             @pointerdown="browsedId = null"
@@ -2854,6 +2859,7 @@ onUnmounted(() => {
         <div
           v-if="tagsOpen"
           ref="paletteEl"
+          id="search-suggestions"
           class="menu-surface command-palette tag-palette"
           role="listbox"
           aria-label="标签建议"
@@ -2862,6 +2868,8 @@ onUnmounted(() => {
           <button
             v-for="(tag, idx) in tagSuggestions"
             :key="tag"
+            :id="`search-option-${idx}`"
+            tabindex="-1"
             :title="tag"
             type="button"
             class="menu-row palette-row"
@@ -2877,8 +2885,9 @@ onUnmounted(() => {
         </div>
 
         <div
-          v-if="windowShown && paletteOpen && !tagsOpen"
+          v-else-if="suggestionsOpen"
           ref="paletteEl"
+          id="search-suggestions"
           class="menu-surface command-palette"
           role="listbox"
           aria-label="搜索指令"
@@ -2890,6 +2899,8 @@ onUnmounted(() => {
           <button
             v-for="(item, idx) in commandSuggestions"
             :key="item.cmd"
+            :id="`search-option-${idx}`"
+            tabindex="-1"
             type="button"
             class="menu-row palette-row"
             :class="{ active: idx === paletteIndex }"

@@ -233,7 +233,7 @@ with sync_playwright() as p:
 
     page.route('**/src/main.ts*', intercept)
     page.goto('http://127.0.0.1:1420/')
-    search = page.locator('.search input')
+    search = page.get_by_role('combobox', name='搜索内容或备注')
     rows = page.locator('.item')
     press = page.keyboard.press
 
@@ -508,10 +508,13 @@ with sync_playwright() as p:
         search.fill('/fav /pin /14d /app:edge /large /note ' + suffix)
         suggestions = page.get_by_role('listbox', name=name)
         expect(suggestions).to_be_in_viewport(ratio=1)
+        expect(search).to_have_attribute('aria-expanded', 'true')
+        expect(search).to_have_attribute('aria-controls', suggestions.get_attribute('id'))
         options = suggestions.get_by_role('option')
         for key, target in [('ArrowUp', options.last), ('ArrowDown', options.first)]:
             press(key)
             expect(target).to_have_attribute('aria-selected', 'true')
+            expect(search).to_have_attribute('aria-activedescendant', target.get_attribute('id'))
             expect(target).to_be_in_viewport(ratio=1)
             expect(page.locator('.topbar')).to_be_in_viewport(ratio=1)
             expect(search).to_be_focused()
@@ -521,6 +524,9 @@ with sync_playwright() as p:
     expect(page.get_by_role('listbox', name='搜索指令')).to_be_visible()
     press('Tab')
     expect(search).to_have_value('/ocr ')
+    expect(search).to_have_attribute('aria-expanded', 'false')
+    assert search.get_attribute('aria-controls') is None
+    assert search.get_attribute('aria-activedescendant') is None
     expect(rows.first).to_be_visible()
     search.fill('#项')
     tags = page.get_by_role('listbox', name='标签建议')
