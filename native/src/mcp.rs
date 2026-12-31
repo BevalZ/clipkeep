@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 #[cfg(unix)]
-use std::io;
+use std::io::{self, BufRead, Read};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 #[cfg(unix)]
@@ -416,22 +416,93 @@ pub fn peer_is_current_user() -> bool {
     false
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RpcRequest {
-    pub jsonrpc: String,
-    pub id: Value,
-    pub method: String,
-    #[serde(default)]
-    pub params: Option<Value>,
+/// Limit the allocation before parsing, including while waiting for a newline.
+#[cfg(unix)]
+pub fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<bool> {
+    line.clear();
+    let size = reader
+        .take((MAX_MESSAGE_BYTES + 1) as u64)
+        .read_until(b'\n', line)?;
+    if size == 0 {
+        return Ok(false);
+    }
+    if !line.ends_with(b"\n") {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(true)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Eq, PartialEq)]
+pub enum RpcMethod {
+    Initialize,
+    ListTools,
+    ReadSelected(usize),
+}
+
+#[derive(Debug)]
+pub struct RpcRequest {
+    pub id: Value,
+    pub method: RpcMethod,
+}
+
+// Serde can also decode structs from positional arrays. MCP only accepts objects.
+fn object<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Object<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a JSON object")
+        }
+
+        fn visit_map<M: serde::de::MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
+            T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    deserializer.deserialize_map(Object(std::marker::PhantomData))
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ToolCallParams {
-    pub name: String,
-    #[serde(default)]
-    pub arguments: Option<Value>,
+struct WireRequest {
+    jsonrpc: String,
+    id: Value,
+    method: String,
+    #[serde(default, deserialize_with = "object")]
+    params: Params,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Params {
+    Empty {},
+    Call {
+        name: String,
+        #[serde(default, deserialize_with = "object")]
+        arguments: HistoryArgs,
+    },
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Self::Empty {}
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct HistoryArgs {
+    limit: usize,
+}
+
+impl Default for HistoryArgs {
+    fn default() -> Self {
+        Self { limit: MAX_PAGE }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -454,28 +525,25 @@ pub fn parse_rpc_request(line: &[u8]) -> Result<RpcRequest, &'static str> {
     if line.len() > MAX_MESSAGE_BYTES {
         return Err("message_too_large");
     }
-    let request: RpcRequest = serde_json::from_slice(line).map_err(|_| "invalid_request")?;
-    if request.jsonrpc != "2.0" || request.id.is_null() || request.method.is_empty() {
+    let mut decoder = serde_json::Deserializer::from_slice(line);
+    let request: WireRequest = object(&mut decoder).map_err(|_| "invalid_request")?;
+    decoder.end().map_err(|_| "invalid_request")?;
+    let id = request.id;
+    if request.jsonrpc != "2.0" || !(id.is_string() || id.is_i64() || id.is_u64()) {
         return Err("invalid_request");
     }
-    match request.method.as_str() {
-        "initialize" | "tools/list" => {
-            if request.params.is_some() && request.params != Some(Value::Object(Default::default()))
-            {
-                return Err("invalid_request");
-            }
+    let method = match (request.method.as_str(), request.params) {
+        ("initialize", Params::Empty {}) => RpcMethod::Initialize,
+        ("tools/list", Params::Empty {}) => RpcMethod::ListTools,
+        ("tools/call", Params::Call { name, arguments })
+            if name == "history_read_selected" && (1..=MAX_PAGE).contains(&arguments.limit) =>
+        {
+            RpcMethod::ReadSelected(arguments.limit)
         }
-        "tools/call" => {
-            let params = request.params.as_ref().ok_or("invalid_request")?;
-            let call = serde_json::from_value::<ToolCallParams>(params.clone())
-                .map_err(|_| "invalid_request")?;
-            if call.name != "history_read_selected" {
-                return Err("invalid_request");
-            }
-        }
+        ("" | "initialize" | "tools/list" | "tools/call", _) => return Err("invalid_request"),
         _ => return Err("method_not_found"),
-    }
-    Ok(request)
+    };
+    Ok(RpcRequest { id, method })
 }
 
 pub fn rpc_error(id: Value, code: i32, message: &'static str) -> RpcResponse {
@@ -628,12 +696,72 @@ mod tests {
     }
 
     #[test]
+    fn protocol_accepts_only_the_advertised_read_arguments() {
+        for (params, limit) in [
+            (r#"{"name":"history_read_selected"}"#, MAX_PAGE),
+            (
+                r#"{"name":"history_read_selected","arguments":{"limit":1}}"#,
+                1,
+            ),
+        ] {
+            let line =
+                format!(r#"{{"jsonrpc":"2.0","id":"r","method":"tools/call","params":{params}}}"#);
+            assert_eq!(
+                parse_rpc_request(line.as_bytes()).unwrap().method,
+                RpcMethod::ReadSelected(limit)
+            );
+        }
+        for args in [
+            r#"{"limit":0}"#,
+            r#"{"limit":11}"#,
+            r#"{"limit":null}"#,
+            r#"{"limit":1,"limit":2}"#,
+            r#"{"itemIds":[1]}"#,
+            r#"{"approved":true}"#,
+            "null",
+            "[]",
+        ] {
+            let line = format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"history_read_selected","arguments":{args}}}}}"#
+            );
+            assert!(parse_rpc_request(line.as_bytes()).is_err(), "{args}");
+        }
+        for name in [
+            "history_search",
+            "get_clip_text",
+            "copy_clip",
+            "clipboard_write_text",
+            "history_set_pinned",
+            "history_set_group",
+            "groups_list",
+        ] {
+            let line = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name}});
+            assert!(parse_rpc_request(&serde_json::to_vec(&line).unwrap()).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn frames_require_a_terminator_and_never_buffer_an_unbounded_line() {
+        let mut line = Vec::new();
+        let input = vec![b'a'; MAX_MESSAGE_BYTES * 2];
+        assert!(read_frame(&mut input.as_slice(), &mut line).is_err());
+        assert_eq!(line.len(), MAX_MESSAGE_BYTES + 1);
+        assert!(read_frame(&mut &b"partial"[..], &mut line).is_err());
+        assert!(!read_frame(&mut &b""[..], &mut line).unwrap());
+    }
+
+    #[test]
     fn protocol_rejects_oversize_and_malformed_messages() {
         assert_eq!(
             parse_rpc_request(&vec![b' '; MAX_MESSAGE_BYTES + 1]).unwrap_err(),
             "message_too_large"
         );
         for line in [
+            r#"["2.0",1,"tools/list",{}]"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":[]}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"} {}"#,
+            r#"{"jsonrpc":"2.0","id":true,"method":"tools/list"}"#,
             r#"{"jsonrpc":"1.0","id":1,"method":"tools/list"}"#,
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#,
         ] {

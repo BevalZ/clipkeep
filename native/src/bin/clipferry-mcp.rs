@@ -2,10 +2,10 @@
 
 #[cfg(unix)]
 fn main() {
-    use clipkeep_lib::mcp::{MAX_MESSAGE_BYTES, parse_rpc_request};
+    use clipkeep_lib::mcp::{parse_rpc_request, peer_is_current_user, read_frame};
     use serde::Deserialize;
     use std::env;
-    use std::io::{self, BufRead, BufReader, Write};
+    use std::io::{self, BufReader, Write};
     use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
 
@@ -46,10 +46,14 @@ fn main() {
         eprintln!("clipferry-mcp: ClipFerry MCP is unavailable");
         std::process::exit(3);
     });
-    let mut writer = stream.try_clone().expect("local stream clone failed");
-    let mut reader = BufReader::new(stream);
+    if !peer_is_current_user(&stream) {
+        eprintln!("clipferry-mcp: ClipFerry MCP is unavailable");
+        std::process::exit(3);
+    }
+    let mut writer = &stream;
+    let mut reader = BufReader::new(&stream);
     let mut line = Vec::new();
-    if reader.read_until(b'\n', &mut line).is_err() || line.len() > MAX_MESSAGE_BYTES {
+    if !matches!(read_frame(&mut reader, &mut line), Ok(true)) {
         eprintln!("clipferry-mcp: invalid local handshake");
         std::process::exit(3);
     }
@@ -71,8 +75,7 @@ fn main() {
         eprintln!("clipferry-mcp: authentication failed");
         std::process::exit(3);
     });
-    line.clear();
-    if reader.read_until(b'\n', &mut line).is_err() {
+    if !matches!(read_frame(&mut reader, &mut line), Ok(true)) {
         eprintln!("clipferry-mcp: authentication failed");
         std::process::exit(3);
     }
@@ -85,31 +88,30 @@ fn main() {
         std::process::exit(3);
     }
 
-    let stdin = io::stdin();
-    for input in stdin.lock().lines() {
-        let input = match input {
-            Ok(input) if input.len() <= MAX_MESSAGE_BYTES => input,
+    let mut stdin = io::stdin().lock();
+    let mut stdout = io::stdout().lock();
+    loop {
+        match read_frame(&mut stdin, &mut line) {
+            Ok(false) => break,
+            Ok(true) if parse_rpc_request(&line[..line.len() - 1]).is_ok() => {}
             _ => {
                 eprintln!("clipferry-mcp: invalid message");
                 std::process::exit(2);
             }
-        };
-        if parse_rpc_request(input.as_bytes()).is_err() {
-            eprintln!("clipferry-mcp: invalid message");
-            std::process::exit(2);
         }
-        writer.write_all(input.as_bytes()).unwrap_or_else(|_| {
+        if writer.write_all(&line).is_err()
+            || !matches!(read_frame(&mut reader, &mut line), Ok(true))
+        {
             eprintln!("clipferry-mcp: local service disconnected");
             std::process::exit(3);
-        });
-        writer.write_all(b"\n").unwrap();
-        line.clear();
-        if reader.read_until(b'\n', &mut line).is_err() || line.len() > MAX_MESSAGE_BYTES {
-            eprintln!("clipferry-mcp: invalid local response");
+        }
+        if stdout
+            .write_all(&line)
+            .and_then(|_| stdout.flush())
+            .is_err()
+        {
             std::process::exit(3);
         }
-        io::stdout().write_all(&line).unwrap();
-        io::stdout().flush().unwrap();
     }
 }
 

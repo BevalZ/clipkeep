@@ -47,8 +47,6 @@ use rusqlite::Connection;
 use serde::Serialize;
 use settings::{Settings, SettingsFile, SettingsPatch};
 use std::collections::HashMap;
-#[cfg(unix)]
-use std::io::BufRead;
 use std::io::{self, BufWriter, Seek, Write};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -522,19 +520,14 @@ struct McpConfirmationEvent {
 }
 
 #[cfg(unix)]
-#[derive(serde::Deserialize, Default)]
-#[serde(deny_unknown_fields)]
-struct McpHistoryArgs {
-    #[serde(default)]
-    limit: Option<usize>,
-}
-
-#[cfg(unix)]
 fn write_mcp_line<T: serde::Serialize>(
     stream: &mut std::os::unix::net::UnixStream,
     value: &T,
 ) -> io::Result<()> {
     let mut bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
+    if bytes.len() > mcp::MAX_MESSAGE_BYTES {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     bytes.push(b'\n');
     stream.write_all(&bytes)
 }
@@ -568,7 +561,7 @@ fn handle_mcp_connection(app: AppHandle, mut stream: std::os::unix::net::UnixStr
     };
     let mut reader = io::BufReader::new(reader_stream);
     let mut line = Vec::new();
-    if reader.read_until(b'\n', &mut line).is_err() || line.len() > mcp::MAX_MESSAGE_BYTES {
+    if !matches!(mcp::read_frame(&mut reader, &mut line), Ok(true)) {
         return;
     }
     let auth: Result<McpAuthFrame, _> = serde_json::from_slice(&line);
@@ -610,17 +603,10 @@ fn handle_mcp_connection(app: AppHandle, mut stream: std::os::unix::net::UnixStr
     {
         return;
     }
-    loop {
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(size) if size > mcp::MAX_MESSAGE_BYTES => break,
-            Ok(_) => {
-                let response = handle_mcp_rpc(&app, &session_id, &line);
-                if write_mcp_line(&mut stream, &response).is_err() {
-                    break;
-                }
-            }
+    while let Ok(true) = mcp::read_frame(&mut reader, &mut line) {
+        let response = handle_mcp_rpc(&app, &session_id, &line[..line.len() - 1]);
+        if write_mcp_line(&mut stream, &response).is_err() {
+            break;
         }
     }
     if let Ok(mut broker) = app.state::<Core>().mcp.lock() {
@@ -634,9 +620,9 @@ fn handle_mcp_rpc(app: &AppHandle, session_id: &str, line: &[u8]) -> mcp::RpcRes
         Ok(request) => request,
         Err(error) => return mcp::rpc_error(serde_json::Value::Null, -32600, error),
     };
-    let id = request.id.clone();
-    match request.method.as_str() {
-        "initialize" => mcp::rpc_result(
+    let id = request.id;
+    match request.method {
+        mcp::RpcMethod::Initialize => mcp::rpc_result(
             id,
             serde_json::json!({
                 "protocolVersion": mcp::PROTOCOL_VERSION,
@@ -644,7 +630,7 @@ fn handle_mcp_rpc(app: &AppHandle, session_id: &str, line: &[u8]) -> mcp::RpcRes
                 "serverInfo": { "name": "clipferry-mcp", "version": env!("CARGO_PKG_VERSION") }
             }),
         ),
-        "tools/list" => {
+        mcp::RpcMethod::ListTools => {
             let enabled = app
                 .state::<Core>()
                 .mcp
@@ -655,8 +641,7 @@ fn handle_mcp_rpc(app: &AppHandle, session_id: &str, line: &[u8]) -> mcp::RpcRes
             }
             mcp::rpc_result(id, mcp::advertised_tools())
         }
-        "tools/call" => handle_mcp_tool_call(app, session_id, id, request.params),
-        _ => mcp::rpc_error(id, -32601, "method_not_found"),
+        mcp::RpcMethod::ReadSelected(limit) => handle_mcp_tool_call(app, session_id, id, limit),
     }
 }
 
@@ -665,22 +650,8 @@ fn handle_mcp_tool_call(
     app: &AppHandle,
     session_id: &str,
     id: serde_json::Value,
-    params: Option<serde_json::Value>,
+    limit: usize,
 ) -> mcp::RpcResponse {
-    let Some(params) = params else {
-        return mcp::rpc_error(id, -32602, "invalid_request");
-    };
-    let Ok(call) = serde_json::from_value::<mcp::ToolCallParams>(params) else {
-        return mcp::rpc_error(id, -32602, "invalid_request");
-    };
-    if call.name != "history_read_selected" {
-        return mcp::rpc_error(id, -32602, "invalid_request");
-    }
-    let args = call.arguments.unwrap_or_else(|| serde_json::json!({}));
-    let Ok(args) = serde_json::from_value::<McpHistoryArgs>(args) else {
-        return mcp::rpc_error(id, -32602, "invalid_request");
-    };
-    let limit = args.limit.unwrap_or(mcp::MAX_PAGE);
     let confirmation = {
         let core = app.state::<Core>();
         let Ok(mut broker) = core.mcp.lock() else {
