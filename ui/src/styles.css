@@ -150,6 +150,7 @@ kbd {
 .icon-btn:focus-visible,
 .switch:focus-visible,
 .settings :is(input, select):focus-visible,
+.empty [role="status"] p:focus-visible,
 .preview-panel [role="alert"]:focus-visible,
 .preview-content:focus-visible,
 .preview-editor:focus-visible,

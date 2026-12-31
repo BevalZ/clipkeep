@@ -2390,6 +2390,9 @@ function onKey(e: KeyboardEvent) {
     }
     return;
   }
+  // Let the browser scroll history errors and tab between recovery actions.
+  if (["Tab", "PageUp", "PageDown", "ArrowUp", "ArrowDown"].includes(e.key) &&
+      e.target instanceof HTMLElement && e.target.closest(".list .empty")) return;
   // A held key may outlive the popup and reach freshly loaded rows.
   if (e.repeat && (e.key === "Enter" || e.key === "Escape")) {
     e.preventDefault();

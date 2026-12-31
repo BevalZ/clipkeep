@@ -57,7 +57,7 @@ const message = computed(() => {
     </span>
     <div :role="failed ? 'status' : undefined">
       <strong>{{ message.title }}</strong>
-      <p v-if="message.hint">{{ message.hint }}</p>
+      <p v-if="message.hint" :tabindex="failed ? 0 : undefined">{{ message.hint }}</p>
     </div>
     <div v-if="!loading && !choosing" class="empty-actions">
       <button v-if="error" type="button" @click="$emit('retry')">重试读取</button>
