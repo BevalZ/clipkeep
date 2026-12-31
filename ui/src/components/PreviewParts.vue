@@ -3,7 +3,7 @@ import { onMounted, ref } from "vue";
 import { splitPreview, type PreviewPart } from "../previewParts";
 import ClipIcon from "./ClipIcon.vue";
 
-const props = defineProps<{ text: string; busy: boolean; message: string; error: string }>();
+const props = defineProps<{ copyOnly?: boolean; text: string; busy: boolean; message: string; error: string }>();
 const emit = defineEmits<{ transfer: [part: PreviewPart, paste: boolean] }>();
 // The picker lives for one read-only snapshot and is discarded on return.
 const { parts, limited } = splitPreview(props.text);
@@ -28,7 +28,7 @@ function select(index: number) {
 onMounted(() => select(0));
 
 function transfer(index: number, paste: boolean) {
-  if (!props.busy && parts[index]) emit("transfer", parts[index], paste);
+  if (!props.busy && parts[index]) emit("transfer", parts[index], paste && !props.copyOnly);
 }
 
 function onKey(event: KeyboardEvent) {
@@ -56,10 +56,10 @@ defineExpose({ onKey });
 </script>
 
 <template>
-  <ol v-if="parts.length" class="parts" ref="list" aria-label="可粘贴的片段" :aria-busy="busy">
+  <ol v-if="parts.length" class="parts" ref="list" aria-label="可选片段" :aria-busy="busy">
     <li v-for="(part, i) in parts" :key="i" :class="{ active: active === i }" @focusin="active = i">
       <button class="pick" :tabindex="active === i ? 0 : -1" :aria-disabled="busy"
-              :title="i < 9 ? '粘贴 (' + (i + 1) + ')' : '粘贴 (Enter)'" @click="transfer(i, true)">
+              :title="copyOnly ? '复制' : i < 9 ? '粘贴 (' + (i + 1) + ')' : '粘贴 (Enter)'" @click="transfer(i, true)">
         <kbd v-if="i < 9">{{ i + 1 }}</kbd>
         <span v-else class="ordinal">{{ i + 1 }}</span>
         <span class="label">{{ part.label }}</span>
@@ -77,6 +77,7 @@ defineExpose({ onKey });
   <footer class="parts-foot">
     <span v-if="error" role="alert">{{ error }}</span>
     <span v-else-if="message || busy" role="status">{{ busy ? '正在准备内容…' : message }}</span>
+    <span v-else-if="parts.length && copyOnly">点击或按 1–9 复制 · ↑↓ 选择 · Enter 复制</span>
     <span v-else-if="parts.length">点击或按 1–9 粘贴 · ↑↓ 选择 · Enter 粘贴 · Ctrl+C 复制</span>
     <span v-if="limited">仅显示前 {{ parts.length }} 项</span>
   </footer>

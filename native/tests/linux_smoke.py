@@ -42,7 +42,7 @@ def main(binary, mode):
         os.environ.update(LIBGL_ALWAYS_SOFTWARE="1", WEBKIT_DISABLE_DMABUF_RENDERER="1")
     data = root / "data/com.clipkeep.clipboard"
     data.mkdir(parents=True)
-    (data / "settings.json").write_text(json.dumps({"checkUpdateOnStart": False}))
+    (data / "settings.json").write_text(json.dumps({"checkUpdateOnStart": False, "linuxLocalCapture": True}))
     wm = subprocess.Popen(["xfwm4", "--compositor=off"])
     try:
         until(lambda: b"window id" in subprocess.check_output(
@@ -72,17 +72,26 @@ def main(binary, mode):
             time.sleep(.25)
             subprocess.run(["xclip", "-selection", "clipboard", "-in"], input=b"external-x11", check=True)
             with sqlite3.connect(data / "clipkeep.db") as db:
-                time.sleep(1)
-                print("probe CLIPBOARD captures", db.execute(
-                    "SELECT COUNT(*) FROM clips WHERE content='external-x11'").fetchone()[0])
+                until(lambda: db.execute(
+                    "SELECT COUNT(*) FROM clips WHERE content='external-x11'").fetchone()[0] == 1,
+                      "CLIPBOARD monitor")
             xdo("key", "ctrl+shift+v")
             until(visible, "reopen by global shortcut")
             assert app.poll() is None
             time.sleep(.3)
-            xdo("key", "Escape")
-            until(lambda: not visible(), "hide again")
+            xdo("key", "Return")
+            until(lambda: not visible(), "copy and hide")
+            until(lambda: subprocess.run(["xclip", "-selection", "clipboard", "-out"],
+                                         timeout=2, capture_output=True).stdout == b"external-x11",
+                  "copy from history")
+            time.sleep(.25)
+            with sqlite3.connect(data / "clipkeep.db") as db:
+                assert db.execute("SELECT use_count FROM clips WHERE content='external-x11'").fetchall() == [(2,)]
+            print("PASS text round trip without duplicate or deletion")
             if mode == "software":
                 tray.read_menu()
+                from linux_selection import check_selection
+                check_selection(data, tray, xdo, visible, until)
                 tray.click("打开拾贴")
                 until(visible, "show via D-Bus menu")
                 tray.click("退出拾贴")

@@ -68,6 +68,8 @@ pub struct Settings {
     pub hotkey_enabled: bool,
     pub hotkey: String,
     pub capture_images: bool,
+    #[cfg(target_os = "linux")]
+    pub linux_local_capture: bool,
     pub remember_position: bool,
     /// Keep the window open when it loses focus (the pin button).
     pub keep_on_blur: bool,
@@ -96,6 +98,8 @@ pub struct SettingsPatch {
     hotkey_enabled: Option<bool>,
     hotkey: Option<String>,
     capture_images: Option<bool>,
+    #[cfg(target_os = "linux")]
+    linux_local_capture: Option<bool>,
     remember_position: Option<bool>,
     keep_on_blur: Option<bool>,
     max_storage_mb: Option<u64>,
@@ -119,6 +123,10 @@ impl SettingsPatch {
             hotkey_enabled: self.hotkey_enabled.unwrap_or(current.hotkey_enabled),
             hotkey: self.hotkey.unwrap_or_else(|| current.hotkey.clone()),
             capture_images: self.capture_images.unwrap_or(current.capture_images),
+            #[cfg(target_os = "linux")]
+            linux_local_capture: self
+                .linux_local_capture
+                .unwrap_or(current.linux_local_capture),
             remember_position: self.remember_position.unwrap_or(current.remember_position),
             keep_on_blur: self.keep_on_blur.unwrap_or(current.keep_on_blur),
             max_storage_mb: self.max_storage_mb.unwrap_or(current.max_storage_mb),
@@ -158,6 +166,8 @@ impl Default for Settings {
             }
             .into(),
             capture_images: true,
+            #[cfg(target_os = "linux")]
+            linux_local_capture: false,
             remember_position: false,
             keep_on_blur: false,
             window_x: None,
@@ -180,6 +190,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    #[cfg(target_os = "linux")]
+    pub fn allow_unknown_capture(&self) -> bool {
+        self.linux_local_capture && self.ignored_apps.is_empty()
+    }
+
     pub fn ignores_app(&self, name: &str) -> bool {
         self.ignored_apps
             .iter()
@@ -467,4 +482,16 @@ mod tests {
                 .is_err()
         );
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn unknown_x11_sources_require_opt_in_and_no_exclusions() {
+    let mut settings = Settings::default();
+    assert!(!settings.allow_unknown_capture());
+    let patch: SettingsPatch = serde_json::from_str(r#"{"linuxLocalCapture":true}"#).unwrap();
+    settings = patch.apply(&settings);
+    assert!(settings.allow_unknown_capture());
+    settings.ignored_apps.push("editor".into());
+    assert!(!settings.allow_unknown_capture());
 }

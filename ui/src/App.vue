@@ -174,6 +174,7 @@ const { paused, showPause, refreshPause } = useCapturePause();
 const batchMenu = reactive({ open: false, confirming: false, x: 0, y: 0 });
 const pauseMenu = reactive({ open: false, x: 0, y: 0 });
 const smartMenu = ref(false);
+const linux = ref(false);
 const windows = navigator.userAgent.includes("Windows");
 // A new DOM input on each hide also drops the previous selection and undo stack.
 const searchGeneration = ref(0);
@@ -896,8 +897,11 @@ function transfer(c: Clip | undefined, paste: boolean, transform?: (text: string
       if (result.length * 3 > MAX_TEXT_BYTES && new Blob([result]).size > MAX_TEXT_BYTES) {
         return flash("处理结果超过 2 MiB");
       }
-      await api.pasteClip(c.id, result);
-    } else if (paste) await api.pasteClip(c.id);
+      if (linux.value) {
+        await api.writeClipboardText(result);
+        flash("已复制，请手动粘贴");
+      } else await api.pasteClip(c.id, result);
+    } else if (paste && !linux.value) await api.pasteClip(c.id);
     else await api.copyClip(c.id);
   });
 }
@@ -1995,7 +1999,7 @@ function pasteNumbered(index: number) {
     if (generation !== transferGeneration || seq !== loadSeq || menu !== menuGeneration ||
         !windowShown.value || page.value !== "list" || picked.value.length || previewClip.value ||
         deleteDialog.open || details.value || preserveExplorerRename.value) return;
-    if (clip) await api.pasteClip(clip.id);
+    if (clip) await (linux.value ? api.copyClip(clip.id) : api.pasteClip(clip.id));
   });
 }
 
@@ -2504,7 +2508,7 @@ function itemHint(c: Clip, index: number) {
     c.note ?? "",
     c.appName ? `来源应用 ${c.appName}` : "",
     c.source ? `来自 ${c.source}` : "",
-    !historyOffset.value && index < 9 ? `Ctrl+${index + 1} 快速粘贴` : "",
+    !historyOffset.value && index < 9 ? `Ctrl+${index + 1} 快速${linux.value ? "复制" : "粘贴"}` : "",
     c.kind === "text" ? "Space 预览 · F4 拆分 · F2 编辑" : "Space 预览",
     "Ctrl+点击多选 · Shift+点击连选",
   ].filter(Boolean).join(" · ");
@@ -2656,6 +2660,7 @@ async function syncSettings() {
   });
   if (!view || read !== settingsRead) return;
   const { settings, hotkeys } = view;
+  linux.value = settings.linuxLocalCapture !== undefined;
   hotkey.value = settings.hotkeyEnabled ? hotkeys.find((h) => h.id === settings.hotkey)?.label ?? "" : "";
   const nextDensity = settings.density ?? "standard";
   if (page.value === "settings" && density.value !== nextDensity) {
@@ -3005,20 +3010,20 @@ onUnmounted(() => {
 
     <div v-if="clipMenu.open && menuClip" class="menu menu-surface clip-menu" :style="{ left: clipMenu.x + 'px', top: clipMenu.y + 'px' }" @click.stop>
       <template v-if="smartMenu">
-        <button class="menu-row" @click="switchSmartMenu(false)"><ClipIcon name="back" />智能粘贴</button>
+        <button class="menu-row" @click="switchSmartMenu(false)"><ClipIcon name="back" />{{ linux ? "智能复制" : "智能粘贴" }}</button>
         <div class="menu-divider"></div>
         <button v-for="(transform, label) in textActions" :key="label" class="menu-row" @click="smartPaste(transform)">{{ label }}</button>
       </template>
       <template v-else>
         <button class="menu-row" @click="menuAction('copy')"><ClipIcon name="copy" /><span class="menu-text">仅复制</span><span class="menu-shortcut">Shift+Enter</span></button>
         <button class="menu-row" @click="locateClip(menuClip)"><ClipIcon name="locate" /><span class="menu-text">定位到历史记录</span><span class="menu-shortcut">Ctrl+J</span></button>
-        <button class="menu-row" @click="requestDelete(menuClip, false, true); closeMenus()"><ClipIcon name="clipboard" />粘贴并删除</button>
+        <button v-if="!linux" class="menu-row" @click="requestDelete(menuClip, false, true); closeMenus()"><ClipIcon name="clipboard" />粘贴并删除</button>
         <button class="menu-row" @click="editDetails(menuClip)"><ClipIcon name="edit" />{{ menuClip.kind === 'text' ? '备注与模板' : '编辑备注' }}</button>
         <button v-if="windows && menuClip.kind === 'text'" class="menu-row" @click="pasteTextFile(menuClip)"><ClipIcon name="file-text" />粘贴为 TXT 文件</button>
         <button v-if="windows && menuClip.appName" class="menu-row" :title="menuClip.appName" @click="ignoreSource(menuClip.appName)"><ClipIcon name="pause" /><span class="menu-text">忽略来自 {{ menuClip.appName }} 的复制</span></button>
         <button v-if="windows && menuClip.kind === 'image'" class="menu-row" @click="ocrAndPasteImage(menuClip)"><ClipIcon name="file-text" />识别并粘贴为文字</button>
         <button v-if="menuClip.kind === 'image'" class="menu-row" @click="saveSelection(menuClip)"><ClipIcon name="download" />另存为 PNG</button>
-        <button v-if="menuClip.kind === 'text'" class="menu-row" @click="switchSmartMenu(true)"><ClipIcon name="clipboard" />智能粘贴<ClipIcon name="chevron" class="menu-chevron" /></button>
+        <button v-if="menuClip.kind === 'text'" class="menu-row" @click="switchSmartMenu(true)"><ClipIcon name="clipboard" />{{ linux ? "智能复制" : "智能粘贴" }}<ClipIcon name="chevron" class="menu-chevron" /></button>
         <button v-if="!searchState.clean" class="menu-row" @click="menuAction('select')"><ClipIcon name="check" />多选<span class="menu-shortcut">Ctrl+点击</span></button>
         <button class="menu-row" @click="menuAction('preview')"><ClipIcon name="eye" /><span class="menu-text">{{ menuClip.kind === 'image' ? '查看大图' : '查看 / 编辑' }}</span><span class="menu-shortcut">Space</span></button>
         <button v-if="menuClipUrl" class="menu-row" :title="menuClipUrl" @click="menuAction('open-url')"><ClipIcon name="external-link" /><span class="menu-text">打开链接</span><span class="menu-shortcut">Ctrl+O</span></button>
@@ -3110,7 +3115,7 @@ onUnmounted(() => {
       </header>
       <div v-if="previewError" class="preview-error">{{ previewError }}</div>
       <div v-if="ocrError || (!splitting && ocrValidation)" class="preview-error" role="alert">{{ ocrError || ocrValidation }}</div>
-      <PreviewParts v-if="splitting && !previewBusy" ref="partsPanel" :text="ocrDraft?.text ?? fullText"
+      <PreviewParts :copy-only="linux" v-if="splitting && !previewBusy" ref="partsPanel" :text="ocrDraft?.text ?? fullText"
                     :busy="transferBusy" :error="partError" :message="partMessage" @transfer="transferPart" />
       <template v-if="previewClip.kind === 'image'">
         <!-- Retain native undo, caret and scroll position while picking from a draft. -->
@@ -3144,13 +3149,13 @@ onUnmounted(() => {
             <img class="preview-image" :src="previewImageSrc" :alt="previewClip.source || '剪贴板图片'" draggable="false" />
           </div>
           <footer class="preview-foot">
-            <span title="Enter 粘贴 · Shift+Enter 仅复制 · Space / Esc 关闭">Esc 关闭</span>
+            <span :title="linux ? 'Enter 复制 · Space / Esc 关闭' : 'Enter 粘贴 · Shift+Enter 仅复制 · Space / Esc 关闭'">Esc 关闭</span>
             <div class="preview-actions">
               <button v-if="windows" class="preview-action secondary" :disabled="previewBusy || (!!previewError && !previewClip.hasOcr && !ocrDraft) || ocrBusy || transferBusy" @click="openImageText">
                 <ClipIcon name="file-text" class="tiny" />{{ ocrBusy ? (previewClip.hasOcr ? '读取中…' : '识别中…') : ocrDraft ? '继续编辑' : previewClip.hasOcr ? '查看文字' : '识别文字' }}
               </button>
               <button class="preview-action secondary" title="仅复制图片 (Shift+Enter)" :disabled="previewBusy || !!previewError || ocrBusy || transferBusy" @click="transferFromPreview(false)">仅复制</button>
-              <button class="preview-action" title="粘贴图片 (Enter)" :disabled="previewBusy || !!previewError || ocrBusy || transferBusy" @click="transferFromPreview(true)">粘贴</button>
+              <button v-if="!linux" class="preview-action" title="粘贴图片 (Enter)" :disabled="previewBusy || !!previewError || ocrBusy || transferBusy" @click="transferFromPreview(true)">粘贴</button>
             </div>
           </footer>
         </template>

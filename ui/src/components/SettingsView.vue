@@ -40,7 +40,7 @@ const peerCode = ref("");
 const lanBusy = ref(false);
 const error = ref("");
 const notice = ref("");
-const linux = navigator.userAgent.includes("Linux") && !navigator.userAgent.includes("Android");
+const linux = computed(() => s.value?.linuxLocalCapture !== undefined);
 const windows = navigator.userAgent.includes("Windows");
 const appDraft = ref("");
 const daysDraft = ref(0);
@@ -575,6 +575,14 @@ onBeforeUnmount(() => {
 
       <h3><ClipIcon name="eye" />隐私</h3>
       <div class="card">
+        <label v-if="linux" class="row">
+          <div class="label">
+            <div class="name">在本机记录 X11 剪贴板</div>
+            <div class="desc">无法可靠识别来源应用。开启后仅保存在本机，不自动发送。设置了忽略应用时停止记录。</div>
+          </div>
+          <input class="switch" type="checkbox" :checked="s.linuxLocalCapture && !s.ignoredApps.length"
+                 :disabled="!!s.ignoredApps.length" @change="save({ linuxLocalCapture: !s.linuxLocalCapture })" />
+        </label>
         <label class="row">
           <div class="label"><div class="name">遮罩敏感内容</div><div class="desc">按列表预览的前 400 个字符识别验证码、手机号、卡号和密钥。预览可查看原文，数据库和备份仍保存原文。</div></div>
           <input class="switch" type="checkbox" :checked="s.maskSensitive" @change="save({ maskSensitive: !s.maskSensitive })" />

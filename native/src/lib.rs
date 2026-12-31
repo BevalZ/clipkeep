@@ -344,9 +344,14 @@ fn on_local_copy(app: &AppHandle, captured: clipboard::Capture) {
     let Ok(settings) = core.settings.read() else {
         return;
     };
+    #[cfg(target_os = "linux")]
+    if !settings.allow_unknown_capture() {
+        return;
+    }
     if app_name.is_some_and(|name| settings.ignores_app(name)) {
         return;
     }
+    let sync_allowed = !cfg!(target_os = "linux") || app_name.is_some();
     let ignore_sensitive = settings.ignore_sensitive;
     let block_sync = settings.block_sensitive_sync;
     drop(settings);
@@ -357,7 +362,7 @@ fn on_local_copy(app: &AppHandle, captured: clipboard::Capture) {
                 return;
             }
             core.save_text(&text, None, app_name).map(|()| {
-                if !(sensitive && block_sync) {
+                if sync_allowed && !(sensitive && block_sync) {
                     core.lan.queue_local(app, db::text_hash(&text));
                 }
             })
@@ -374,7 +379,11 @@ fn on_local_copy(app: &AppHandle, captured: clipboard::Capture) {
             core.images
                 .write(&img, &hash)
                 .and_then(|saved| core.save_image(&saved, None, app_name))
-                .map(|()| core.lan.queue_local(app, hash))
+                .map(|()| {
+                    if sync_allowed {
+                        core.lan.queue_local(app, hash);
+                    }
+                })
         }
         #[cfg(windows)]
         Captured::ImageFiles(paths) => {
@@ -1084,6 +1093,11 @@ async fn transfer_clip(
     replacement: Option<String>,
     remove: bool,
 ) -> CmdResult<()> {
+    // Never replace the clipboard or remove history on a stale paste request.
+    #[cfg(target_os = "linux")]
+    if paste || remove {
+        return Err("Linux 仅支持复制，请切回目标窗口手动粘贴".into());
+    }
     hide_main(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
@@ -3409,9 +3423,13 @@ pub fn run() {
             app.manage(captures.clone());
             let filter_handle = handle.clone();
             let capture_handle = handle.clone();
-            clipboard::start_monitor(move |name| {
+            #[cfg(target_os = "linux")]
+            let blocked = move || filter_handle.state::<Core>().settings.read().map_or(true, |s| !s.allow_unknown_capture());
+            #[cfg(not(target_os = "linux"))]
+            let blocked = move |name: &str| {
                 filter_handle.state::<Core>().settings.read().map_or(true, |s| s.ignores_app(name))
-            }, move |captured| {
+            };
+            clipboard::start_monitor(blocked, move |captured| {
                 if let Some(captured) = captured {
                     if captures.send(Some(captured)).is_err() { eprintln!("capture worker stopped"); }
                 } else {

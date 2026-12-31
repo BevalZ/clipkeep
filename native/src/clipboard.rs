@@ -1,5 +1,10 @@
-use crate::images::{MAX_PIXELS, Rgba};
+#[cfg(not(target_os = "linux"))]
+use crate::images::MAX_PIXELS;
+use crate::images::Rgba;
+#[cfg(target_os = "linux")]
+mod x11;
 use arboard::ImageData;
+#[cfg(not(target_os = "linux"))]
 use clipboard_master::{CallbackResult, ClipboardHandler, Master};
 use std::borrow::Cow;
 #[cfg(windows)]
@@ -203,6 +208,7 @@ pub struct Capture {
     pub app_name: Option<String>,
 }
 
+#[cfg(not(target_os = "linux"))]
 struct Handler<'a, F> {
     on_change: F,
     ignored: &'a dyn Fn(&str) -> bool,
@@ -216,6 +222,7 @@ fn consume_skip() -> bool {
         .is_ok()
 }
 
+#[cfg(not(target_os = "linux"))]
 impl<F> Handler<'_, F> {
     fn read_allowed(&self) -> Option<Capture> {
         if capture_paused() || is_excluded() {
@@ -255,6 +262,7 @@ impl<F> Handler<'_, F> {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 impl<F: FnMut(Option<Capture>)> ClipboardHandler for Handler<'_, F> {
     fn on_clipboard_change(&mut self) -> CallbackResult {
         #[cfg(windows)]
@@ -281,8 +289,41 @@ impl<F: FnMut(Option<Capture>)> ClipboardHandler for Handler<'_, F> {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub fn start_monitor(
+    blocked: impl Fn() -> bool + Send + 'static,
+    mut on_change: impl FnMut(Option<Capture>) + Send + 'static,
+) {
+    thread::spawn(move || {
+        let mut delay = 1;
+        loop {
+            let allowed = || !capture_paused() && !blocked();
+            let result = x11::listen(allowed, |content| {
+                if !allowed() || writeback_guard().should_skip(&content.content_hash()) {
+                    return;
+                }
+                if consume_skip() {
+                    on_change(None);
+                } else {
+                    // Selection owners (often clipboard managers) do not prove the source.
+                    on_change(Some(Capture {
+                        content,
+                        app_name: None,
+                    }));
+                }
+            });
+            if result.is_err() {
+                eprintln!("X11 剪贴板监听中断，将重试");
+            }
+            thread::sleep(Duration::from_secs(delay));
+            delay = (delay * 2).min(30);
+        }
+    });
+}
+
 /// Runs for the life of the app; if the listener ever fails it is restarted rather than leaving
 /// the app silently not recording.
+#[cfg(not(target_os = "linux"))]
 pub fn start_monitor(
     ignored: impl Fn(&str) -> bool + Send + 'static,
     on_change: impl FnMut(Option<Capture>) + Send + 'static,
@@ -310,6 +351,7 @@ pub fn start_monitor(
     });
 }
 
+#[cfg(not(target_os = "linux"))]
 impl<F: FnMut(Option<Capture>)> ClipboardHandler for &mut Handler<'_, F> {
     fn on_clipboard_change(&mut self) -> CallbackResult {
         (**self).on_clipboard_change()
@@ -578,6 +620,7 @@ fn format_names() -> String {
 
 /// Retry delays for clipboard read operations (exponential backoff).
 /// Other clipboard listeners can briefly hold the clipboard open; we retry with increasing delays.
+#[cfg(not(target_os = "linux"))]
 const CLIPBOARD_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_millis(15),
     Duration::from_millis(35),
@@ -586,6 +629,7 @@ const CLIPBOARD_RETRY_DELAYS: [Duration; 3] = [
 
 /// A large bitmap may be rendered only when asked for (screenshot tools, OLE data objects), and
 /// can keep the clipboard busy longer than text does: allow about a second.
+#[cfg(not(target_os = "linux"))]
 const IMAGE_RETRY_DELAYS: [Duration; 5] = [
     Duration::from_millis(30),
     Duration::from_millis(60),
@@ -594,6 +638,12 @@ const IMAGE_RETRY_DELAYS: [Duration; 5] = [
     Duration::from_millis(500),
 ];
 
+#[cfg(target_os = "linux")]
+pub fn template_text(_: impl Fn(&str) -> bool) -> Result<String, String> {
+    Err("Linux 暂不支持读取剪贴板模板变量".into())
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn template_text(ignored: impl Fn(&str) -> bool) -> Result<String, String> {
     #[cfg(windows)]
     let sequence = unsafe { GetClipboardSequenceNumber() };
@@ -620,11 +670,13 @@ pub fn template_text(ignored: impl Fn(&str) -> bool) -> Result<String, String> {
 }
 
 /// Text wins when both exist (e.g. spreadsheet cells also carry a bitmap).
+#[cfg(not(target_os = "linux"))]
 fn read() -> Option<Captured> {
     read_with_retry(&CLIPBOARD_RETRY_DELAYS)
 }
 
 /// Retry clipboard read with exponential backoff to handle concurrent access.
+#[cfg(not(target_os = "linux"))]
 fn read_with_retry(retry_delays: &[Duration]) -> Option<Captured> {
     // The source app may still hold the clipboard open right after the change notification.
     let max_attempts = retry_delays.len() + 1;
@@ -705,6 +757,7 @@ fn read_with_retry(retry_delays: &[Duration]) -> Option<Captured> {
 
 /// Reads the clipboard picture. Whatever arboard can't deliver (a bitmap it fails to decode, a
 /// clipboard that stays busy, a bitmap it doesn't look for) goes to our own DIB decoder.
+#[cfg(not(target_os = "linux"))]
 fn read_image() -> Option<Captured> {
     let mut last_error = String::new();
     for attempt in 0..=IMAGE_RETRY_DELAYS.len() {
@@ -821,17 +874,17 @@ pub fn write_image(img: &Rgba) -> Result<(), arboard::Error> {
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn is_excluded() -> bool {
     false
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn too_large() -> bool {
     false
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn has_bitmap() -> bool {
     false
 }

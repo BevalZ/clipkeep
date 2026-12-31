@@ -52,6 +52,7 @@ export interface Settings {
   hotkeyEnabled: boolean;
   hotkey: string;
   captureImages: boolean;
+  linuxLocalCapture?: boolean;
   rememberPosition: boolean;
   keepOnBlur: boolean;
   windowX: number | null;
