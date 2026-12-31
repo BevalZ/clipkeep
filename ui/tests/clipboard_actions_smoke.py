@@ -365,7 +365,19 @@ with sync_playwright() as playwright:
     # A long file name must not push either retry action outside the storage card.
     page.evaluate("qa.diskError = 'x'.repeat(110) + '.db'")
     page.get_by_title('设置', exact=True).click()
-    page.get_by_text('30', exact=True).click()
+    presets = page.get_by_role('group', name='保留天数预设')
+    days = page.get_by_role('spinbutton', name='保留天数')
+    expect(presets.get_by_role('button', name='不限天数', pressed=True)).to_be_visible()
+    assert presets.evaluate('''el => {
+        const field = el.parentElement.querySelector('input').getBoundingClientRect();
+        const group = el.getBoundingClientRect();
+        return group.top < field.bottom && group.right <= el.parentElement.getBoundingClientRect().right;
+    }''')
+    days.fill('14')
+    expect(presets.get_by_role('button', pressed=True)).to_have_count(0)
+    presets.get_by_role('button', name='30 天').click()
+    expect(days).to_have_value('30')
+    expect(presets.get_by_role('button', name='30 天')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('.storage-unavailable')).to_have_count(2)
     page.evaluate('qa.diskError = null')
     for message, action in [('读取存储用量失败', '重试读取存储用量'), ('估算失败', '重试估算清理范围')]:
@@ -384,7 +396,6 @@ with sync_playwright() as playwright:
     expect(capacity).to_have_value('500')
     expect(capacity).to_have_accessible_description(re.compile(r'^MB .*不限制'))
     page.keyboard.press('Tab')
-    days = page.get_by_role('spinbutton', name='保留天数')
     expect(days).to_be_focused()
     expect(days).to_have_css('outline-style', 'solid')
     expect(days).to_have_css('outline-width', '2px')

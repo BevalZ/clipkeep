@@ -709,7 +709,11 @@ onBeforeUnmount(() => {
           <div class="label"><div class="name">普通历史保留天数</div><div class="desc">按最近更新时间清理。0 表示不限天数，收藏、置顶和分组受保护。</div></div>
           <div class="num">
             <input v-model.number="daysDraft" type="number" aria-label="保留天数" min="0" max="3650" step="1" /> 天
-            <button v-for="n in [0, 7, 30, 90]" :key="n" class="btn" @click="daysDraft = n">{{ n || '不限' }}</button>
+            <div class="segmented" role="group" aria-label="保留天数预设">
+              <button v-for="n in [0, 7, 30, 90]" :key="n" type="button"
+                :class="{ active: daysDraft === n }" :aria-pressed="daysDraft === n"
+                :aria-label="n ? `${n} 天` : '不限天数'" @click="daysDraft = n">{{ n || '不限' }}</button>
+            </div>
           </div>
           <template v-if="daysDraft !== (s.retentionDays ?? 0)">
             <span v-if="!validDays" class="desc">请输入 0 到 3650 之间的整数。</span>
