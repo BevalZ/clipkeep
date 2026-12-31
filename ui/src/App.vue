@@ -3230,7 +3230,7 @@ onUnmounted(() => {
         </span>
         <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" :aria-label="editing ? '取消编辑' : '关闭'" :disabled="(showOcr || splitting) && (transferBusy || ocrBusy)" @click="showOcr || splitting ? exitPreview() : closePreview()"><ClipIcon name="close" /></button>
       </header>
-      <div v-if="previewError" class="preview-error">{{ previewError }}</div>
+      <div v-if="previewError" class="preview-error" role="alert">{{ previewError }}</div>
       <div v-if="ocrError || (!splitting && ocrValidation)" class="preview-error" role="alert">{{ ocrError || ocrValidation }}</div>
       <PreviewParts :copy-only="copyMode" v-if="splitting && !previewBusy" ref="partsPanel" :text="ocrDraft?.text ?? fullText"
                     :busy="transferBusy" :error="partError" :message="partMessage" @transfer="transferPart" />
@@ -4262,6 +4262,11 @@ onUnmounted(() => {
   margin: 10px 10px 0;
   color: var(--danger);
   font-size: var(--fs-sm);
+}
+.preview-error {
+  max-height: 25%;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 .preview-loading { color: var(--muted); }
 

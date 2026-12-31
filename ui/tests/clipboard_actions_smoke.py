@@ -57,7 +57,7 @@ mockIPC(async (cmd, args = {}) => {
   if (cmd === 'get_capture_paused') return 0;
   if (cmd === 'set_capture_pause') return emit('capture-paused-changed', args.minutes > 0 ? Date.now()+500 : args.minutes);
   if (cmd === 'get_clip_text') {
-    if (qa.readError) throw '读取全文失败';
+    if (qa.readError) throw qa.readError;
     return qa.text;
   }
   if (cmd === 'update_clip_text') {
@@ -231,9 +231,13 @@ with sync_playwright() as playwright:
     expect(editor).to_be_focused()
     editor.press('Escape')
     page.keyboard.press('Escape')
-    page.evaluate('qa.readError=true')
+    page.evaluate("qa.readError = '读取全文失败 ' + 'x'.repeat(512) + '.txt'")
     page.keyboard.press('Space')
-    expect(panel).to_contain_text('读取全文失败')
+    failure = panel.get_by_role('alert')
+    expect(failure).to_contain_text('读取全文失败')
+    expect(failure).to_contain_text('.txt')
+    assert failure.evaluate('el=>el.scrollWidth<=el.clientWidth && el.scrollHeight>el.clientHeight')
+    expect(panel.get_by_text('编辑', exact=True)).to_be_in_viewport(ratio=1)
     content.dblclick()
     expect(editor).to_have_count(0)
     page.keyboard.press('Escape')
