@@ -10,6 +10,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 pub const AUDIT_CAPACITY: usize = 100;
 pub const MAX_SELECTION: usize = 20;
 pub const MAX_PAGE: usize = 10;

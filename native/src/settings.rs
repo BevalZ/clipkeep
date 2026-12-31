@@ -167,7 +167,7 @@ impl SettingsPatch {
                 .paste_image_as_file
                 .unwrap_or(current.paste_image_as_file),
             confirm_delete: self.confirm_delete.unwrap_or(current.confirm_delete),
-            mcp_enabled: self.mcp_enabled.unwrap_or(current.mcp_enabled),
+            mcp_enabled: crate::mcp::SUPPORTED && self.mcp_enabled.unwrap_or(current.mcp_enabled),
             ..current.clone()
         }
     }
@@ -273,10 +273,11 @@ impl SettingsFile {
         let Ok(text) = std::fs::read_to_string(&self.path) else {
             return Settings::default();
         };
-        let (settings, clean) = match serde_json::from_str::<Value>(&text) {
+        let (mut settings, clean) = match serde_json::from_str::<Value>(&text) {
             Ok(raw) => Settings::merge_tolerant(&raw),
             Err(_) => (Settings::default(), false),
         };
+        settings.mcp_enabled &= crate::mcp::SUPPORTED;
         if !clean {
             // Keep the damaged file for inspection before it gets rewritten.
             let _ = std::fs::copy(&self.path, self.path.with_extension("json.bad"));
@@ -296,6 +297,24 @@ impl SettingsFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_is_opt_in_and_requires_platform_support() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = SettingsFile::new(dir.path());
+        assert!(!file.load().mcp_enabled);
+        let enabled: SettingsPatch = serde_json::from_str(r#"{"mcpEnabled":true}"#).unwrap();
+        assert_eq!(
+            enabled.apply(&Settings::default()).mcp_enabled,
+            crate::mcp::SUPPORTED
+        );
+        file.save(&Settings {
+            mcp_enabled: true,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert_eq!(file.load().mcp_enabled, crate::mcp::SUPPORTED);
+    }
 
     #[test]
     fn legacy_settings_and_privacy_rules() {

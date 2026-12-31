@@ -178,7 +178,37 @@ const copyMode = ref(false);
 const mac = ref(false);
 const captureHint = ref("");
 const mcpEnabled = ref(false);
-const mcpConfirmation = ref<{ requestId: string; count: number } | null>(null);
+type McpConfirmation = { requestId: string; count: number };
+const mcpConfirmation = ref<McpConfirmation | null>(null);
+
+watch(mcpEnabled, async (enabled, _, onCleanup) => {
+  if (!enabled) return;
+  let active = true;
+  let off: UnlistenFn | undefined;
+  onCleanup(() => {
+    active = false;
+    off?.();
+    mcpConfirmation.value = null;
+  });
+  try {
+    off = await listen<McpConfirmation>("mcp-confirmation-request", ({ payload }) => {
+      if (!active || !listening || !mcpEnabled.value) return;
+      if (!windowShown.value || mcpConfirmation.value) {
+        void api.mcpRespondConfirmation(payload.requestId, false).catch(() => {});
+        return;
+      }
+      cancelAlt();
+      mcpConfirmation.value = payload;
+      void nextTick(() => document.querySelector<HTMLButtonElement>(".mcp-confirm-modal .group-cancel")?.focus());
+    });
+    if (!active) off();
+  } catch {
+    if (active) {
+      mcpEnabled.value = false;
+      flash("无法接收本机 MCP 请求，请关闭后重试");
+    }
+  }
+});
 const windows = navigator.userAgent.includes("Windows");
 // A new DOM input on each hide also drops the previous selection and undo stack.
 const searchGeneration = ref(0);
@@ -2059,6 +2089,13 @@ function onKey(e: KeyboardEvent) {
       (e.repeat || ctrl || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229)) {
     e.preventDefault();
   }
+  if (mcpConfirmation.value) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      void respondMcpConfirmation(false);
+    }
+    return;
+  }
   if (!windowShown.value) {
     // WebView2 can focus the page just before the prepared input. Redirect
     // focus during keydown so the browser itself inserts the character once.
@@ -2670,10 +2707,6 @@ onMounted(async () => {
       subscribe<string>("focus-error", (e) => reportFocusError(e.payload)),
       subscribe("open-about", () => openSettings(true)),
       subscribe("settings-changed", syncSettings),
-      subscribe<{ requestId: string; count: number }>("mcp-confirmation-request", (e) => {
-        if (mcpConfirmation.value) return;
-        mcpConfirmation.value = e.payload;
-      }),
       subscribe<string>("lan-sync-error", (e) => { if (windowShown.value) flash(`自动发送失败：${e.payload}`); }),
       subscribe<number>("capture-paused-changed", (e) => { if (windowShown.value) showPause(e.payload); }),
       subscribe("sequence-next", () => pasteNext()),
@@ -2722,7 +2755,7 @@ async function syncSettings() {
   }
   pinnedWindow.value = settings.keepOnBlur;
   confirmDelete.value = settings.confirmDelete ?? true;
-  mcpEnabled.value = settings.mcpEnabled ?? false;
+  mcpEnabled.value = view.mcpSupported && settings.mcpEnabled;
 }
 
 onUnmounted(() => {
@@ -3266,7 +3299,7 @@ onUnmounted(() => {
           <ClipIcon name="key" />
           <h2 id="mcp-confirm-title">确认本次 MCP 读取？</h2>
         </div>
-        <p class="delete-modal-preview">本机客户端申请读取你手选的 {{ mcpConfirmation.count }} 条文本。内容会交给该客户端及其后续处理，ClipFerry 不提供剪贴板写入、自动粘贴、置顶或分组操作。</p>
+        <p class="delete-modal-preview">本机客户端申请读取你手选的 {{ mcpConfirmation.count }} 条文本。仅在确认该客户端离线处理、不会上传内容时允许。拾贴只能核对本机用户，无法验证客户端后续如何使用文本。</p>
         <div class="delete-modal-actions">
           <button type="button" class="group-cancel" @click="respondMcpConfirmation(false)">拒绝</button>
           <button type="button" class="group-submit" @click="respondMcpConfirmation(true)">仅允许这一次</button>

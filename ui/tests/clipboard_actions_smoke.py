@@ -42,7 +42,7 @@ mockIPC(async (cmd, args = {}) => {
   }
   if (cmd === 'preview_expiry') return {count:3,imageCount:1,totalBytes:4096};
   if (cmd === 'save_selection') return true;
-  if (cmd === 'get_settings') return {settings:structuredClone(qa.settings),
+  if (cmd === 'get_settings') return {mcpSupported:qa.mcpSupported, settings:structuredClone(qa.settings),
     hotkeys:[{id:'v',label:'Win+V'}]};
   if (cmd === 'update_settings') {
     Object.assign(qa.settings, args.patch);
@@ -430,6 +430,39 @@ with sync_playwright() as playwright:
     expect(page.locator('.settings .banner.error')).to_contain_text('无法读取备份')
     expect(import_dialog).to_have_count(0)
     assert calls('confirm_import') == [{}, {}]
+    # A copied preference cannot expose MCP on an unsupported desktop.
+    page.reload()
+    expect(rows.first).to_be_visible()
+    page.evaluate("qa.settings.mcpEnabled = true; qa.mcpSupported = false; qa.emit('settings-changed')")
+    rows.first.click(modifiers=['Control'])
+    share = page.get_by_text('提供给本机 MCP', exact=True)
+    expect(share).to_have_count(0)
+    page.get_by_title('设置', exact=True).click()
+    expect(page.locator('.settings .scroll')).to_be_visible()
+    expect(page.get_by_text('本机 AI 接入（MCP）')).to_have_count(0)
+    page.keyboard.press('Escape')
+    expect(rows.first).to_be_visible()
+    page.evaluate("qa.mcpSupported = true; qa.emit('settings-changed')")
+    rows.first.click(modifiers=['Control'])
+    expect(share).to_be_enabled()
+    share.click()
+    assert calls('mcp_set_selection') == [{'itemIds': [1]}]
+    def request(n):
+        page.evaluate("n => qa.emit('mcp-confirmation-request', {requestId:'request-'+n, count:1})", n)
+    request(1)
+    dialog = page.get_by_role('dialog', name='确认本次 MCP 读取？')
+    expect(dialog.get_by_text('拒绝')).to_be_focused()
+    page.keyboard.press('Escape')
+    request(2)
+    dialog.get_by_text('仅允许这一次').click()
+    assert calls('mcp_respond_confirmation') == [
+        {'requestId': 'request-1', 'approved': False}, {'requestId': 'request-2', 'approved': True}]
+    page.evaluate("qa.settings.mcpEnabled = false; qa.emit('settings-changed')")
+    expect(share).to_have_count(0)
+    request(3)
+    expect(dialog).to_have_count(0)
+    assert len(calls('mcp_respond_confirmation')) == 2
+    assert not calls('paste_clip') and not calls('copy_clip')
     assert not errors, errors
     browser.close()
     print('PASS: clipboard actions, privacy, retention, export, batch management and send retry')
