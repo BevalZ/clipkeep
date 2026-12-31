@@ -18,7 +18,7 @@ defineEmits<{ retry: []; all: []; clear: [] }>();
 
 const message = computed(() => {
   if (props.choosing) return { icon: "search", title: "选择筛选指令" } as const;
-  if (props.loading) return { icon: "search", title: "正在查找…" } as const;
+  if (props.loading) return { icon: "search", title: props.searching ? "正在查找…" : "正在读取历史…" } as const;
   if (props.error) return { icon: "refresh", title: "读取历史失败", hint: props.error } as const;
   if (props.cleaning) return {
     icon: "trash", title: "没有需要清理的记录", hint: "按 Esc 返回筛选结果。收藏、置顶和分组记录受保护。",
