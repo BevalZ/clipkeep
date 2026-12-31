@@ -3577,7 +3577,7 @@ onUnmounted(() => {
 .clean-confirm {
   border-color: var(--danger);
   background: var(--danger);
-  color: #fff;
+  color: var(--surface);
 }
 .clean-confirm:hover:not(:disabled) {
   filter: brightness(0.93);
