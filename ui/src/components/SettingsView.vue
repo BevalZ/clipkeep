@@ -1265,9 +1265,9 @@ select:disabled {
   background: var(--danger-soft);
 }
 .btn.danger.solid {
-  background: var(--danger);
-  color: #fff;
-  border-color: var(--danger);
+  background: var(--danger-fill);
+  color: var(--surface);
+  border-color: var(--danger-fill);
 }
 .check {
   gap: 9px;

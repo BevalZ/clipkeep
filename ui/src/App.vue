@@ -3673,8 +3673,8 @@ onUnmounted(() => {
   color: var(--text);
 }
 .clean-confirm {
-  border-color: var(--danger);
-  background: var(--danger);
+  border-color: var(--danger-fill);
+  background: var(--danger-fill);
   color: var(--surface);
 }
 .clean-confirm:hover:not(:disabled) {
