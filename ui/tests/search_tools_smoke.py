@@ -239,6 +239,8 @@ with sync_playwright() as p:
     expect(page.get_by_role('button', name='暂停记录')).to_have_attribute('aria-haspopup', 'menu')
     expect(page.get_by_role('button', name='固定窗口')).to_have_attribute('aria-pressed', 'false')
     expect(page.get_by_role('button', name='隐藏窗口')).to_be_visible()
+    expect(page.locator('nav.tabs button[aria-label="剪贴板"]')).to_have_attribute('aria-current', 'page')
+    expect(page.locator('nav.tabs button[aria-label="收藏"]')).not_to_have_attribute('aria-current', 'page')
     rows.first.hover()
     expect(rows.first.get_by_role('button', name='查看全文 / 编辑 (Space)')).to_be_visible()
 
@@ -295,9 +297,11 @@ with sync_playwright() as p:
     for base in (1000, 2000, 3000):
         if base == 2000:
             page.locator('nav.tabs button[aria-label="收藏"]').click()
+            expect(page.locator('nav.tabs button[aria-label="收藏"]')).to_have_attribute('aria-current', 'page')
         elif base == 3000:
             page.locator('nav.tabs button[aria-label="选择分组"]').click()
             page.get_by_role('button', name='打开分组 工作', exact=True).click()
+            expect(page.locator('nav.tabs button[aria-label="选择分组"]')).to_have_attribute('aria-current', 'page')
         deep(base)
         page.evaluate('qa.calls=[]')
         press('Control+3')

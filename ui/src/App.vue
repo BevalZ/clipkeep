@@ -2785,10 +2785,10 @@ onUnmounted(() => {
     <template v-else>
       <header v-if="windowShown" class="topbar" @mousedown.self.left="startWindowDrag">
         <nav class="tabs" aria-label="剪贴板视图">
-          <button class="tab primary-tab" :class="{ active: scope === 'all' }" aria-label="剪贴板" title="拾贴 ClipFerry · 剪贴板" @click="selectScope('all')"><img src="/brand/clipferry.svg" alt="" draggable="false" /><span>剪贴板</span></button>
-          <button class="tab primary-tab" :class="{ active: scope === 'fav' }" aria-label="收藏" title="收藏" @click="selectScope('fav')"><ClipIcon name="star" /><span>收藏</span></button>
+          <button class="tab primary-tab" :class="{ active: scope === 'all' }" aria-label="剪贴板" title="拾贴 ClipFerry · 剪贴板" :aria-current="scope === 'all' ? 'page' : undefined" @click="selectScope('all')"><img src="/brand/clipferry.svg" alt="" draggable="false" /><span>剪贴板</span></button>
+          <button class="tab primary-tab" :class="{ active: scope === 'fav' }" aria-label="收藏" title="收藏" :aria-current="scope === 'fav' ? 'page' : undefined" @click="selectScope('fav')"><ClipIcon name="star" /><span>收藏</span></button>
           <span class="tab-sep"></span>
-          <button class="tab group-trigger" :class="{ active: scope === 'group', open: groupPicker.open }" :title="scope === 'group' ? groupName(activeGroup) ?? '分组' : `查看分组（${groups.length}）`" aria-label="选择分组" :aria-expanded="groupPicker.open" @click="openGroupPicker">
+          <button class="tab group-trigger" :class="{ active: scope === 'group', open: groupPicker.open }" :title="scope === 'group' ? groupName(activeGroup) ?? '分组' : `查看分组（${groups.length}）`" aria-label="选择分组" :aria-current="scope === 'group' ? 'page' : undefined" :aria-expanded="groupPicker.open" @click="openGroupPicker">
             <ClipIcon name="folder" /><span class="group-trigger-name">{{ scope === 'group' ? groupName(activeGroup) ?? '分组' : '分组' }}</span><ClipIcon name="chevron-down" class="group-trigger-chevron" />
           </button>
         </nav>
