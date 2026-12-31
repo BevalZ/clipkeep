@@ -178,6 +178,7 @@ const copyMode = ref(false);
 const mac = ref(false);
 const captureHint = ref("");
 const mcpEnabled = ref(false);
+const mcpConfirmation = ref<{ requestId: string; count: number } | null>(null);
 const windows = navigator.userAgent.includes("Windows");
 // A new DOM input on each hide also drops the previous selection and undo stack.
 const searchGeneration = ref(0);
@@ -2434,7 +2435,24 @@ function backToTop() {
   nextTick(() => searchEl.value?.focus());
 }
 
+async function respondMcpConfirmation(approved: boolean) {
+  const pending = mcpConfirmation.value;
+  if (!pending) return;
+  mcpConfirmation.value = null;
+  try {
+    await api.mcpRespondConfirmation(pending.requestId, approved);
+    if (approved) flash("已允许本次 MCP 读取");
+  } catch (error) {
+    flash(`MCP 确认未完成：${String(error)}`);
+  }
+}
+
 function onHidden() {
+  if (mcpConfirmation.value) {
+    const pending = mcpConfirmation.value;
+    mcpConfirmation.value = null;
+    void api.mcpRespondConfirmation(pending.requestId, false).catch(() => {});
+  }
   notesOpen.value = false;
   reviewingDuplicates.value = false;
   historyError.value = "";
@@ -2652,6 +2670,10 @@ onMounted(async () => {
       subscribe<string>("focus-error", (e) => reportFocusError(e.payload)),
       subscribe("open-about", () => openSettings(true)),
       subscribe("settings-changed", syncSettings),
+      subscribe<{ requestId: string; count: number }>("mcp-confirmation-request", (e) => {
+        if (mcpConfirmation.value) return;
+        mcpConfirmation.value = e.payload;
+      }),
       subscribe<string>("lan-sync-error", (e) => { if (windowShown.value) flash(`自动发送失败：${e.payload}`); }),
       subscribe<number>("capture-paused-changed", (e) => { if (windowShown.value) showPause(e.payload); }),
       subscribe("sequence-next", () => pasteNext()),
@@ -3236,6 +3258,20 @@ onUnmounted(() => {
           <button class="group-submit" type="submit" :disabled="detailsBusy">保存</button>
         </div>
       </form>
+    </div>
+
+    <div v-if="mcpConfirmation" class="delete-backdrop" role="dialog" aria-modal="true" aria-labelledby="mcp-confirm-title">
+      <div class="delete-modal menu-surface mcp-confirm-modal">
+        <div class="delete-modal-head">
+          <ClipIcon name="key" />
+          <h2 id="mcp-confirm-title">确认本次 MCP 读取？</h2>
+        </div>
+        <p class="delete-modal-preview">本机客户端申请读取你手选的 {{ mcpConfirmation.count }} 条文本。内容会交给该客户端及其后续处理，ClipFerry 不提供剪贴板写入、自动粘贴、置顶或分组操作。</p>
+        <div class="delete-modal-actions">
+          <button type="button" class="group-cancel" @click="respondMcpConfirmation(false)">拒绝</button>
+          <button type="button" class="group-submit" @click="respondMcpConfirmation(true)">仅允许这一次</button>
+        </div>
+      </div>
     </div>
 
     <div v-if="deleteDialog.open && deleteDialog.clip" class="delete-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-title" @click.self="cancelDeleteDialog">

@@ -211,6 +211,7 @@ export const api = {
   updateClipText: (id: number, text: string) => invoke<void>("update_clip_text", { id, text }),
   getCapturePaused: () => invoke<number>("get_capture_paused"),
   mcpSetSelection: (itemIds: number[]) => invoke<void>("mcp_set_selection", { itemIds }),
+  mcpRespondConfirmation: (requestId: string, approved: boolean) => invoke<void>("mcp_respond_confirmation", { requestId, approved }),
   setCapturePause: (minutes: number) => invoke<void>("set_capture_pause", { minutes }),
   getLanState: () => invoke<LanState>("get_lan_state"),
   setLanAutoSend: (address: string | null) => invoke<LanState>("set_lan_auto_send", { address }),

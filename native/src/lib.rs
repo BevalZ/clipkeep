@@ -46,7 +46,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use settings::{Settings, SettingsFile, SettingsPatch};
 use std::collections::HashMap;
-use std::io::{self, BufWriter, Seek, Write};
+use std::io::{self, BufRead, BufWriter, Seek, Write};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -94,12 +94,18 @@ static TRAY_MENU_VISIBLE: AtomicBool = AtomicBool::new(false);
 static TRAY_MENU_EPOCH: AtomicU64 = AtomicU64::new(0);
 static TRAY_MENU_BLUR_GRACE_UNTIL: AtomicI64 = AtomicI64::new(0);
 
+struct McpWorker {
+    stop: std::sync::Arc<AtomicBool>,
+    join: std::thread::JoinHandle<()>,
+}
+
 struct Core {
     db: Mutex<Connection>,
     history: Option<history::HistoryReader>,
     images: ImageStore,
     lan: lan::LanService,
     mcp: Mutex<mcp::Broker>,
+    mcp_listener: Mutex<Option<McpWorker>>,
     settings: RwLock<Settings>,
     settings_file: SettingsFile,
     position_dirty: AtomicBool,
@@ -436,6 +442,286 @@ fn on_local_copy(app: &AppHandle, captured: clipboard::Capture) {
     }
 }
 
+#[cfg(unix)]
+fn start_mcp_listener(app: &AppHandle) -> CmdResult<()> {
+    let core = app.state::<Core>();
+    let mut worker = core.mcp_listener.lock().map_err(to_err)?;
+    if worker.is_some() {
+        return Ok(());
+    }
+    let listener = mcp::bind_local_listener(&core.data_dir).map_err(to_err)?;
+    listener.set_nonblocking(true).map_err(to_err)?;
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let stop_thread = stop.clone();
+    let handle = app.clone();
+    let join = std::thread::spawn(move || {
+        while !stop_thread.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let app = handle.clone();
+                    std::thread::spawn(move || handle_mcp_connection(app, stream));
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    *worker = Some(McpWorker { stop, join });
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn start_mcp_listener(_app: &AppHandle) -> CmdResult<()> {
+    Err("本机 MCP 当前仅支持 Unix 本地套接字".into())
+}
+
+fn stop_mcp_listener(core: &Core) {
+    if let Ok(mut worker) = core.mcp_listener.lock() {
+        if let Some(worker) = worker.take() {
+            worker.stop.store(true, Ordering::Relaxed);
+            #[cfg(unix)]
+            let _ = std::fs::remove_file(core.data_dir.join("mcp").join("clipferry.sock"));
+            drop(worker.join);
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct McpAuthFrame {
+    kind: String,
+    challenge: String,
+}
+
+#[derive(serde::Serialize)]
+struct McpChallengeFrame<'a> {
+    kind: &'static str,
+    challenge: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct McpReadyFrame {
+    kind: &'static str,
+    ok: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpConfirmationEvent {
+    request_id: String,
+    count: usize,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct McpHistoryArgs {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[cfg(unix)]
+fn write_mcp_line<T: serde::Serialize>(
+    stream: &mut std::os::unix::net::UnixStream,
+    value: &T,
+) -> io::Result<()> {
+    let mut bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
+    bytes.push(b'\n');
+    stream.write_all(&bytes)
+}
+
+#[cfg(unix)]
+fn handle_mcp_connection(app: AppHandle, mut stream: std::os::unix::net::UnixStream) {
+    let verified = mcp::peer_is_current_user(&stream);
+    let (session_id, challenge) = {
+        let core = app.state::<Core>();
+        let Ok(mut broker) = core.mcp.lock() else {
+            return;
+        };
+        let Ok(result) = broker.open_session(verified) else {
+            return;
+        };
+        result
+    };
+    if write_mcp_line(
+        &mut stream,
+        &McpChallengeFrame {
+            kind: "challenge",
+            challenge: &challenge,
+        },
+    )
+    .is_err()
+    {
+        return;
+    }
+    let Ok(reader_stream) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = io::BufReader::new(reader_stream);
+    let mut line = Vec::new();
+    if reader.read_until(b'\n', &mut line).is_err() || line.len() > mcp::MAX_MESSAGE_BYTES {
+        return;
+    }
+    let auth: Result<McpAuthFrame, _> = serde_json::from_slice(&line);
+    let authenticated = auth.is_ok_and(|auth| auth.kind == "auth" && auth.challenge == challenge);
+    if !authenticated {
+        let _ = write_mcp_line(
+            &mut stream,
+            &McpReadyFrame {
+                kind: "ready",
+                ok: false,
+            },
+        );
+        return;
+    }
+    {
+        let core = app.state::<Core>();
+        let Ok(mut broker) = core.mcp.lock() else {
+            return;
+        };
+        if broker.authenticate(&session_id, &challenge).is_err() {
+            let _ = write_mcp_line(
+                &mut stream,
+                &McpReadyFrame {
+                    kind: "ready",
+                    ok: false,
+                },
+            );
+            return;
+        }
+    }
+    if write_mcp_line(
+        &mut stream,
+        &McpReadyFrame {
+            kind: "ready",
+            ok: true,
+        },
+    )
+    .is_err()
+    {
+        return;
+    }
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(size) if size > mcp::MAX_MESSAGE_BYTES => break,
+            Ok(_) => {
+                let response = handle_mcp_rpc(&app, &session_id, &line);
+                if write_mcp_line(&mut stream, &response).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    app.state::<Core>()
+        .mcp
+        .lock()
+        .ok()
+        .map(|mut broker| broker.revoke_session(&session_id, db::now_ms()));
+}
+
+#[cfg(unix)]
+fn handle_mcp_rpc(app: &AppHandle, session_id: &str, line: &[u8]) -> mcp::RpcResponse {
+    let request = match mcp::parse_rpc_request(line) {
+        Ok(request) => request,
+        Err(error) => return mcp::rpc_error(serde_json::Value::Null, -32600, error),
+    };
+    let id = request.id.clone();
+    match request.method.as_str() {
+        "initialize" => mcp::rpc_result(
+            id,
+            serde_json::json!({
+                "protocolVersion": mcp::PROTOCOL_VERSION,
+                "capabilities": { "tools": { "listChanged": false } },
+                "serverInfo": { "name": "clipferry-mcp", "version": env!("CARGO_PKG_VERSION") }
+            }),
+        ),
+        "tools/list" => {
+            let enabled = app
+                .state::<Core>()
+                .mcp
+                .lock()
+                .is_ok_and(|broker| broker.enabled());
+            if !enabled {
+                return mcp::rpc_error(id, -32000, "mcp_disabled");
+            }
+            mcp::rpc_result(id, mcp::advertised_tools())
+        }
+        "tools/call" => handle_mcp_tool_call(app, session_id, id, request.params),
+        _ => mcp::rpc_error(id, -32601, "method_not_found"),
+    }
+}
+
+#[cfg(unix)]
+fn handle_mcp_tool_call(
+    app: &AppHandle,
+    session_id: &str,
+    id: serde_json::Value,
+    params: Option<serde_json::Value>,
+) -> mcp::RpcResponse {
+    let Some(params) = params else {
+        return mcp::rpc_error(id, -32602, "invalid_request");
+    };
+    let Ok(call) = serde_json::from_value::<mcp::ToolCallParams>(params) else {
+        return mcp::rpc_error(id, -32602, "invalid_request");
+    };
+    if call.name != "history_read_selected" {
+        return mcp::rpc_error(id, -32602, "invalid_request");
+    }
+    let args = call.arguments.unwrap_or_else(|| serde_json::json!({}));
+    let Ok(args) = serde_json::from_value::<McpHistoryArgs>(args) else {
+        return mcp::rpc_error(id, -32602, "invalid_request");
+    };
+    let limit = args.limit.unwrap_or(mcp::MAX_PAGE);
+    let confirmation = {
+        let core = app.state::<Core>();
+        let Ok(mut broker) = core.mcp.lock() else {
+            return mcp::rpc_error(id, -32000, "mcp_unavailable");
+        };
+        match broker.request_history_list(session_id, limit, db::now_ms()) {
+            Ok(confirmation) => confirmation,
+            Err(error) => return mcp::rpc_error(id, -32000, error.public_code()),
+        }
+    };
+    let _ = app.emit(
+        "mcp-confirmation-request",
+        McpConfirmationEvent {
+            request_id: confirmation.request_id.clone(),
+            count: confirmation.item_ids.len(),
+        },
+    );
+    let approved = loop {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let core = app.state::<Core>();
+        let Ok(mut broker) = core.mcp.lock() else {
+            return mcp::rpc_error(id, -32000, "mcp_unavailable");
+        };
+        if let Some(result) = broker.take_resolution(&confirmation.request_id) {
+            break result;
+        }
+        if !broker.enabled() {
+            return mcp::rpc_error(id, -32000, "mcp_unavailable");
+        }
+    };
+    let Ok(confirmation) = approved else {
+        return mcp::rpc_error(id, -32000, "mcp_unavailable");
+    };
+    let core = app.state::<Core>();
+    let mut items = Vec::new();
+    for item_id in confirmation.item_ids {
+        let Ok(Some((kind, text))) = core.read_history(None, |conn| db::get(conn, item_id)) else {
+            return mcp::rpc_error(id, -32000, "selection_unavailable");
+        };
+        if kind != db::KIND_TEXT || text.len() > mcp::MAX_TEXT_BYTES || search::sensitive(&text) {
+            return mcp::rpc_error(id, -32000, "selection_unavailable");
+        }
+        items.push(serde_json::json!({ "itemRef": mcp::item_ref(), "text": text }));
+    }
+    mcp::rpc_result(id, serde_json::json!({ "items": items }))
+}
+
 fn scope_of(scope: &str, group_id: Option<i64>) -> Scope {
     match scope {
         "fav" => Scope::Favorites,
@@ -672,6 +958,26 @@ fn mcp_set_selection(core: State<Core>, item_ids: Vec<i64>) -> CmdResult<()> {
         .map_err(to_err)?
         .set_desktop_selection(item_ids, db::now_ms() as u64)
         .map_err(|error| error.public_code().into())
+}
+
+#[tauri::command]
+fn mcp_respond_confirmation(
+    core: State<Core>,
+    request_id: String,
+    approved: bool,
+) -> CmdResult<()> {
+    if request_id.len() > 64 || !request_id.starts_with("request-") {
+        return Err("mcp_unavailable".into());
+    }
+    let mut broker = core.mcp.lock().map_err(to_err)?;
+    if approved {
+        broker
+            .approve(&request_id, db::now_ms())
+            .map(|_| ())
+            .map_err(|error| error.public_code().into())
+    } else {
+        broker.reject(&request_id, db::now_ms())
+    }
 }
 
 #[tauri::command]
@@ -2343,6 +2649,11 @@ fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> 
             .lock()
             .map_err(to_err)?
             .set_enabled(new.mcp_enabled, db::now_ms());
+        if new.mcp_enabled {
+            start_mcp_listener(app)?;
+        } else {
+            stop_mcp_listener(&core);
+        }
         let _ = app.emit("mcp-state-changed", new.mcp_enabled);
     }
     if new.retention_days != old.retention_days {
@@ -3578,6 +3889,7 @@ pub fn run() {
                 images,
                 lan: lan::LanService::new(&lan_dir),
                 mcp: Mutex::new(mcp::Broker::default()),
+                mcp_listener: Mutex::new(None),
                 portable_data,
                 next_expiry_check: AtomicI64::new(0),
                 settings: RwLock::new(settings.clone()),
@@ -3596,6 +3908,7 @@ pub fn run() {
                 Err(error) => eprintln!("清理过期记录失败：{error}"),
             }
             app.manage(core);
+            if settings.mcp_enabled { let _ = start_mcp_listener(&handle); }
             if let Some(archive) = recovered {
                 handle.dialog().message(format!(
                     "历史数据库损坏，已创建新的历史。旧数据库和原图均已保留在：\n{}\n请保留此目录以便恢复数据。", archive.display()
@@ -3731,6 +4044,7 @@ pub fn run() {
             update_clip_text,
             get_capture_paused,
             mcp_set_selection,
+            mcp_respond_confirmation,
             set_capture_pause,
             get_lan_state,
             set_lan_receive,

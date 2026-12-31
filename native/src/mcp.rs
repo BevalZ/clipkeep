@@ -480,6 +480,10 @@ pub fn rpc_result(id: Value, result: Value) -> RpcResponse {
     }
 }
 
+pub fn item_ref() -> String {
+    nonce("item")
+}
+
 pub fn advertised_tools() -> Value {
     serde_json::json!({
         "tools": [{
