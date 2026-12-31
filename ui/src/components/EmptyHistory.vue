@@ -16,6 +16,7 @@ const props = defineProps<{
 }>();
 defineEmits<{ retry: []; all: []; clear: [] }>();
 
+const failed = computed(() => !!props.error && !props.loading && !props.choosing);
 const message = computed(() => {
   if (props.choosing) return { icon: "search", title: "选择筛选指令" } as const;
   if (props.loading) return { icon: "search", title: props.searching ? "正在查找…" : "正在读取历史…" } as const;
@@ -50,11 +51,11 @@ const message = computed(() => {
 </script>
 
 <template>
-  <li class="empty" :aria-busy="loading">
-    <span class="empty-icon" :class="{ danger: error && !loading && !choosing, loading: loading && !choosing }">
+  <li class="empty" :class="{ failed }" :aria-busy="loading">
+    <span class="empty-icon" :class="{ loading: loading && !choosing }">
       <ClipIcon :name="message.icon" />
     </span>
-    <div :role="error ? 'status' : undefined">
+    <div :role="failed ? 'status' : undefined">
       <strong>{{ message.title }}</strong>
       <p v-if="message.hint">{{ message.hint }}</p>
     </div>
@@ -90,10 +91,32 @@ const message = computed(() => {
   background: var(--accent-soft);
   border-radius: var(--r-lg);
 }
-.empty-icon.danger {
+.failed { max-height: 100%; gap: 9px; padding-top: clamp(12px, 4vh, 32px); }
+.failed .empty-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
   color: var(--danger);
   background: var(--danger-soft);
 }
+.failed [role="status"] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-width: 100%;
+}
+.failed p {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px 9px;
+  text-align: left;
+  user-select: text;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.failed .empty-actions { flex: none; }
 .empty-icon.loading svg { animation: empty-spin 0.9s linear infinite; }
 @keyframes empty-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {

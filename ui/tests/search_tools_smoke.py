@@ -42,7 +42,7 @@ mockIPC(async (cmd,args={}) => {
     const {scope,groupId,query,offset,limit}=args;
     if(limit===1 && qa.hold) return new Promise(resolve=>qa.resolve=()=>resolve([row(77)]));
     if(query==='等一下') return new Promise(resolve=>qa.resume=()=>resolve([]));
-    if(query==='暂时失败' && !qa.fixed) throw '磁盘暂不可用';
+    if(query.endsWith('暂时失败') && !qa.fixed) throw qa.readError || '磁盘暂不可用';
     if(qa.empty || query==='零命中' || (scope!=='all' && query!=='长列表')) return [];
     const base = query==='长列表' ? (scope==='group' && groupId===9 ? 3000 : scope==='fav' ? 2000 : 1000) : 0;
     const count = base ? 1210 : 9;
@@ -376,9 +376,17 @@ with sync_playwright() as p:
     expect(empty).to_contain_text('磁盘暂不可用')
     expect(page.locator('.search-count')).to_have_count(0)
     expect(button('清空搜索')).to_have_count(0)
+    page.evaluate('qa.readError="读取失败 "+"x".repeat(1200)+".db"')
+    failed_query = '/fav /pin /14d /app:edge /large /note 暂时失败'
+    search.fill(failed_query)
+    error = empty.get_by_role('status').locator('p')
+    expect(error).to_contain_text('.db')
+    assert error.evaluate('el=>el.scrollHeight>el.clientHeight && el.clientHeight>40 && el.scrollWidth===el.clientWidth')
+    expect(button('重试读取')).to_be_in_viewport(ratio=1)
+    assert history.evaluate('el=>el.scrollHeight===el.clientHeight')
     page.evaluate('qa.fixed=true')
     button('重试读取').click()
-    expect(search).to_have_value('暂时失败')
+    expect(search).to_have_value(failed_query)
     expect(rows.first).to_be_visible()
     expect(search).to_be_focused()
     page.evaluate('qa.empty=true')
