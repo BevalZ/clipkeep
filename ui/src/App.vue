@@ -180,6 +180,14 @@ const captureHint = ref("");
 const mcpEnabled = ref(false);
 type McpConfirmation = { requestId: string; count: number };
 const mcpConfirmation = ref<McpConfirmation | null>(null);
+const mcpDialog = ref<HTMLDialogElement>();
+const mcpReject = ref<HTMLButtonElement>();
+const mcpAllow = ref<HTMLButtonElement>();
+
+watch(mcpConfirmation, (pending) => {
+  if (!pending) mcpDialog.value?.close();
+  else void nextTick(() => mcpDialog.value?.showModal());
+});
 
 watch(mcpEnabled, async (enabled, _, onCleanup) => {
   if (!enabled) return;
@@ -199,7 +207,6 @@ watch(mcpEnabled, async (enabled, _, onCleanup) => {
       }
       cancelAlt();
       mcpConfirmation.value = payload;
-      void nextTick(() => document.querySelector<HTMLButtonElement>(".mcp-confirm-modal .group-cancel")?.focus());
     });
     if (!active) off();
   } catch {
@@ -3293,22 +3300,24 @@ onUnmounted(() => {
       </form>
     </div>
 
-    <div v-if="mcpConfirmation" class="delete-backdrop" role="dialog" aria-modal="true" aria-labelledby="mcp-confirm-title" aria-describedby="mcp-confirm-description">
-      <div class="delete-modal menu-surface mcp-confirm-modal">
-        <div class="delete-modal-head">
-          <ClipIcon name="key" />
-          <h2 id="mcp-confirm-title">确认本次 MCP 读取？</h2>
-        </div>
-        <div id="mcp-confirm-description" class="mcp-confirm-description">
-          <p>本机客户端申请读取你手选的 <strong>{{ mcpConfirmation.count }} 条文本</strong>。</p>
-          <p>拾贴只能核对本机用户。请确认客户端离线处理、不会上传内容，再允许读取。</p>
-        </div>
-        <div class="delete-modal-actions">
-          <button type="button" class="group-cancel" @click="respondMcpConfirmation(false)">拒绝</button>
-          <button type="button" class="group-submit" @click="respondMcpConfirmation(true)">仅允许这一次</button>
-        </div>
+    <dialog v-if="mcpConfirmation" ref="mcpDialog" class="delete-modal menu-surface mcp-confirm-modal"
+            aria-labelledby="mcp-confirm-title" aria-describedby="mcp-confirm-description"
+            @cancel.prevent="respondMcpConfirmation(false)">
+      <div class="delete-modal-head">
+        <ClipIcon name="key" />
+        <h2 id="mcp-confirm-title">确认本次 MCP 读取？</h2>
       </div>
-    </div>
+      <div id="mcp-confirm-description" class="mcp-confirm-description">
+        <p>本机客户端申请读取你手选的 <strong>{{ mcpConfirmation.count }} 条文本</strong>。</p>
+        <p>拾贴只能核对本机用户。请确认客户端离线处理、不会上传内容，再允许读取。</p>
+      </div>
+      <div class="delete-modal-actions">
+        <button ref="mcpReject" type="button" class="group-cancel" autofocus
+                @keydown.shift.tab.exact.prevent="mcpAllow?.focus()" @click="respondMcpConfirmation(false)">拒绝</button>
+        <button ref="mcpAllow" type="button" class="group-submit"
+                @keydown.tab.exact.prevent="mcpReject?.focus()" @click="respondMcpConfirmation(true)">仅允许这一次</button>
+      </div>
+    </dialog>
 
     <div v-if="deleteDialog.open && deleteDialog.clip" class="delete-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-title" @click.self="cancelDeleteDialog">
       <div class="delete-modal menu-surface">
@@ -3724,6 +3733,15 @@ onUnmounted(() => {
   overflow: hidden;
   word-break: break-word;
 }
+.mcp-confirm-modal {
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  margin: auto;
+  color: var(--text);
+  overflow: auto;
+}
+.mcp-confirm-modal:not([open]) { display: none; }
+.mcp-confirm-modal::backdrop { background: rgb(0 0 0 / 36%); }
 .mcp-confirm-modal .delete-modal-head { color: var(--accent); }
 .mcp-confirm-description p { margin: 0; line-height: 1.55; }
 .mcp-confirm-description p + p { margin-top: 6px; color: var(--text-2); font-size: var(--fs-sm); }

@@ -454,7 +454,12 @@ with sync_playwright() as playwright:
     expect(dialog.get_by_text('拒绝')).to_be_focused()
     expect(dialog).to_have_accessible_description('本机客户端申请读取你手选的 1 条文本。 拾贴只能核对本机用户。请确认客户端离线处理、不会上传内容，再允许读取。')
     expect(dialog.get_by_text('仅允许这一次')).to_be_in_viewport(ratio=1)
+    page.keyboard.press('Shift+Tab')
+    expect(dialog.get_by_text('仅允许这一次')).to_be_focused()
+    page.keyboard.press('Tab')
+    expect(dialog.get_by_text('拒绝')).to_be_focused()
     page.keyboard.press('Escape')
+    expect(share).to_be_focused()
     request(2)
     dialog.get_by_text('仅允许这一次').click()
     assert calls('mcp_respond_confirmation') == [
