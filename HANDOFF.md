@@ -1,6 +1,42 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-31（UTC）。Windows x64 [v0.21.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.21.0) 已正式发布，公开下载与同次构建产物核验通过。[Windows 便携版实窗及两种发行包的升级与回退](#v0210-公开版-windows-实窗与回退)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[按 Alt 拆分文字](README.md#windows-v0210--按-alt-拆分文字) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+更新于 2026-12-31（UTC）。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+
+## v0.22.0 正式发布核验
+
+2026-12-31 03:41:34 UTC，[Release 52895090349](https://github.com/BevalZ/clipkeep/actions/runs/52895090349) 从主分支 [`907d998`](https://github.com/BevalZ/clipkeep/commit/907d9982b02a72a469ee2764c5567be24f378b31) 发布 Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0)，包含 [P2 图片翻页调整](#p2-搜索与图片翻页尾延迟)和升级说明。工作流使用 `publish=true`、`include_android=false`，`version`、`desktop`、`publish` 和 [verify](https://github.com/BevalZ/clipkeep/actions/runs/52895090349/job/163758225141) 成功，Android 跳过。[主分支 CI 52893964786](https://github.com/BevalZ/clipkeep/actions/runs/52893964786) 四项通过，[Windows 测试](https://github.com/BevalZ/clipkeep/actions/runs/52893964786/job/163752536542) 172 项通过、默认忽略 1 项。
+
+**版本与标签**　GitHub `releases/latest` 与 `releases/tags/v0.22.0` 均为正式版 `504869847`，公开最新版链接跳转到该标签。标题和正文与发布提交的 [RELEASE_NOTES.md 首段](https://github.com/BevalZ/clipkeep/blob/v0.22.0/RELEASE_NOTES.md) 一致。`git ls-remote --tags --refs origin` 与发布前快照相比只增加了指向 `907d998` 的 `v0.22.0`，原有 26 个标签指向未变。
+
+**公开下载**　在 Manjaro Linux x86_64 用 [verify_public](scripts/release_assets.py) 匿名下载。逐一核对 GitHub 的 `size`、`digest` 和本地 `artifacts/v0.22.0/` 三份文件，均一致。在该目录运行 `sha256sum --strict --check SHA256SUMS`，两项均为 `OK`。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| [clipkeep-0.22.0-windows-x64-setup.exe](https://github.com/BevalZ/clipkeep/releases/download/v0.22.0/clipkeep-0.22.0-windows-x64-setup.exe) | 3,027,286 | `4314e59399bc713a837c154ca1aec4631a32572871c3eab0b04256f74b3d3de9` |
+| [clipkeep-0.22.0-windows-x64-portable.exe](https://github.com/BevalZ/clipkeep/releases/download/v0.22.0/clipkeep-0.22.0-windows-x64-portable.exe) | 8,634,880 | `8d532cc777658d64b18f5183244c62fc219a2b9b9f2d43894aed33add7b5e27c` |
+| [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.22.0/SHA256SUMS) | 211 | `7139ee8fb10d3003a7ec69c981f1bf0143d35c7df29e820377709ac1215052f1` |
+
+**同次构建**　[release-windows-x64.zip](https://github.com/BevalZ/clipkeep/actions/runs/52895090349/artifacts/18301750399) 共 6,823,726 字节，SHA-256 为 `9a0cd8aec7082a8c4a5e9a2e45aca8cac8d37f3541dfe70e9f7b9fb7e089cfe3`，两项均匹配 Actions 记录。ZIP 完整性检查通过，包内仅有两份 EXE。用 `cmp` 核对两个程序并重算清单，三份都与公开下载逐字节一致。
+
+**程序与更新**　用 `7z t` 测试安装包并提取 `clipkeep.exe`，其 SHA-256 为 `50ce7217d3986bb4b4f421a2f5f2160718a1dd1e75ceee167eca6e0bbaa1fa0f`。安装后的程序和便携版仅 Tauri 打包类型标记不同，均为 x64 GUI，版本 0.22.0、产品名拾贴 ClipFerry、公司 BevalZ，未做 Authenticode 签名。将匿名获取的最新版元数据交给 [v0.21.0 的版本比较和解析函数](https://github.com/BevalZ/clipkeep/blob/v0.21.0/native/src/update.rs)，识别出 0.22.0，安装版 URL、字节数与 SHA-256 全部匹配。同版本不重复提示更新。`git diff --exit-code ac3b786 907d998 -- native/src android LAN_PROTOCOL.md` 退出码为 0。
+
+**Windows 实窗**　两次 QA 都使用 GitHub 托管的独立 Windows Server 2025 x64 桌面（10.0.26100）、WebView2、UI Automation 和合成剪贴板内容，只编译输入夹具。用 `gh run view <run> --log` 核对 7 个作业。用 `gh api repos/BevalZ/clipkeep/actions/artifacts/<id>/zip` 下载全部 7 个截图包，大小、SHA-256 与 Actions 一致，ZIP 完整性和 28 张 400×600 PNG 解码均通过。自动弹出与手动回看的说明正文区域一致。截图包预计于 2027-03-31 UTC 到期。
+
+- **发布前**　[QA 52894812906](https://github.com/BevalZ/clipkeep/actions/runs/52894812906)（[`bde6884`](https://github.com/BevalZ/clipkeep/commit/bde6884e7120f0ba4036f2e216f871fa3326cb4d)）用公开 v0.21.0 和[预构建候选包](https://github.com/BevalZ/clipkeep/actions/runs/52894006284/artifacts/18301630402) 测试。[新配置](https://github.com/BevalZ/clipkeep/actions/runs/52894812906/artifacts/18300503457)、[便携版](https://github.com/BevalZ/clipkeep/actions/runs/52894812906/artifacts/18300876483)、[安装版](https://github.com/BevalZ/clipkeep/actions/runs/52894812906/artifacts/18301860626)三组通过，共 11 张截图。候选包与正式包的摘要不同。
+- **发布后**　[QA 52895854966](https://github.com/BevalZ/clipkeep/actions/runs/52895854966)（[`f7ba1a3`](https://github.com/BevalZ/clipkeep/commit/f7ba1a3c4cf65eb2aa3aaba32e4ea03525f28560)）四组均成功。每组先用 [public_assets.py](https://github.com/BevalZ/clipkeep/blob/f7ba1a3c4cf65eb2aa3aaba32e4ea03525f28560/native/tests/public_assets.py) 匿名下载两版各两份 EXE 和清单，校验固定大小、SHA-256 和重算清单，再执行 [notes_qa.py](https://github.com/BevalZ/clipkeep/blob/f7ba1a3c4cf65eb2aa3aaba32e4ea03525f28560/native/tests/notes_qa.py)。下表为正式包结果，共 17 张截图。
+
+| 作业 | 公开包操作与结果 | 截图 |
+| --- | --- | --- |
+| [clean](https://github.com/BevalZ/clipkeep/actions/runs/52895854966/job/163758729796) | v0.22.0 便携版使用全新配置，首次打开和重启均不自动弹出，设置中可回看。 | [3 张](https://github.com/BevalZ/clipkeep/actions/runs/52895854966/artifacts/18300727702) |
+| [portable](https://github.com/BevalZ/clipkeep/actions/runs/52895854966/job/163758729681) | 结束 v0.21.0 后只替换 EXE，沿用 `portable.flag` 和 `data`。首次唤起显示一次，重开和重启均不重复。 | [4 张](https://github.com/BevalZ/clipkeep/actions/runs/52895854966/artifacts/18300757801) |
+| [installer](https://github.com/BevalZ/clipkeep/actions/runs/52895854966/job/163758729724) | 结束旧进程再用 NSIS `/P /R` 原目录覆盖，自动启动 0.22.0，显示一次，重开和重启均不重复。 | [4 张](https://github.com/BevalZ/clipkeep/actions/runs/52895854966/artifacts/18300574118) |
+| [updater](https://github.com/BevalZ/clipkeep/actions/runs/52895854966/job/163758729405) | 在公开 v0.21.0 设置页依次点「检查更新」「下载安装包」「立即安装」。下载文件名、内容与独立校验的公开安装包逐字节一致。PID 4864 正常退出，原目录自动启动 5664，版本和程序摘要匹配。首次显示一次，重启为 6164，未再弹出。 | [6 张，含可下载与待安装状态](https://github.com/BevalZ/clipkeep/actions/runs/52895854966/artifacts/18301837270) |
+
+三条升级路径均验证了标题、按钮和默认焦点。小窗打开时 `Ctrl+1` 未向目标输入框粘贴，`Esc` 关闭后焦点回到搜索框。手动回看并点「知道了」后焦点回到设置中的「更新说明」。每组一条合成文本的 ID、正文、创建与更新时间均保留，schema 为 6，`PRAGMA integrity_check` 返回 `ok`。
+
+**Linux 实窗与浏览器**　在独立 D-Bus、Xvfb、xfwm4 和临时便携目录中，用同一个 Linux 调试宿主的 WebKitGTK 依次加载两版前端。核对首次显示、Ctrl+1、Delete 与 F4 隔离、Esc 关闭、输入及清空搜索、`clipferry.lastRelease` 写入和重启不再显示。按 CRLF 换行重建前端，12 个 JS/CSS 文件与公开包内嵌资源逐字节一致。用解出的资源在 Chromium 161 模拟 IPC，`ui/tests/*_smoke.py` 六组通过，覆盖剪贴板、焦点、翻页、OCR、搜索和升级交互。另在生产构建上检查 400×600（1 倍）与 340×380（1.5 倍）、浅深色和三种材质，共 12 种布局。Linux 本地核心测试 124 项、桌面测试 160 项及单跑的 v0.15.0 Android 双向回环通过。
+
+**范围**　`clean` 用全新便携配置，未单测 NSIS 全新安装。Linux 调试宿主与模拟 IPC 均不执行 Windows 安装器。上述实窗只覆盖正常升级与文本历史，未验收运行中直接覆盖、卸载项唯一性、携带图片及已保存文字回退、取消和校验失败，另列入 [P3](SPEC.md#51-发布后改进清单2026-12-31)。本次收尾仅记录已完成的发布。
 
 ## P2 搜索与图片翻页尾延迟
 
@@ -9,7 +45,7 @@
 - **commit**　以 `b1f72f2` 为基线。[仅调整普通卡片阴影的 `fcebb1f`](https://github.com/BevalZ/clipkeep/commit/fcebb1f4443a27bbb4fcb8842636fd7cf584dd71) 将模糊半径从 2 px 调为 0。[探针和回归 `390737c`](https://github.com/BevalZ/clipkeep/commit/390737cc99ddd40005dc20115b19740849ae5bc9) 保存逐轮 CSV、原生计时和同库对照。已核对两份实测程序的内嵌 CSS 和 ID 检查代码。
 - **环境**　2026-12-31 UTC，Manjaro Linux x86_64，双路 Xeon Platinum 8173M，Rust 1.101.0、GCC 16.2.1、Node 22.23.5、Python 3.14.10。桌面使用独立 D-Bus、Xvfb、xfwm4 和 WebKitGTK 2.54.5 软件渲染。浏览器回归使用 Playwright 1.66.1 与 Chromium 161。
 - **报告**　[独立库](ui/tests/startup/results/p2/timings.csv)的深页收益集中在 IPC 扣除原生读取后的等待和返回至可见帧。[同库复测](ui/tests/startup/results/p2/shared/timings.csv)另做正反序各 21 对，深页 p95 下降 45.39% / 37.41%，普通搜索变化 −0.74% / +2.05%。[两版共用同一文件和切换 CPU 的对照](PERFORMANCE.md#同库交叉核对)显示读库耗时受内存位置影响，未复现稳定的普通搜索变化。
-- **范围**　产品只改 [App.vue](ui/src/App.vue#L3627)。[按表扫描的试验](ui/tests/startup/results/p2/scan.csv)让常见词首页显著变慢，保留 G-C1 路径、分页、取消和防抖。未改 schema 6、协议或版本，未发布。性能数字限于本次 Linux 桌面，未测 Windows WebView2。
+- **范围**　产品只改 [App.vue](ui/src/App.vue#L3627)。[按表扫描的试验](ui/tests/startup/results/p2/scan.csv)让常见词首页显著变慢，保留 G-C1 路径、分页、取消和防抖。P2 开发时未改 schema 6、协议或版本，未单独发布。阴影调整已随 [v0.22.0](#v0220-正式发布核验) 发布。性能数字限于本次 Linux 桌面，未测 Windows WebView2。
 
 **命令**　按 [P2 采样与复算](PERFORMANCE.md#p2-采样与复算)从导出副本采集，再运行 `python3 -B ui/tests/startup/report.py "$d/results"`。已有 CSV 可直接在仓根复算。浏览器回归前另开终端运行 `npm --prefix ui run dev -- --host 127.0.0.1`。
 
