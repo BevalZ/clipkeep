@@ -571,7 +571,7 @@ onBeforeUnmount(() => {
           </div>
           <input type="checkbox" class="switch" :checked="s.captureImages" @change="save({ captureImages: !s.captureImages })" />
         </label>
-        <label v-if="windows" class="row">
+        <label v-if="!linux && s.macSimulatedPaste === undefined" class="row">
           <div class="label"><div class="name">图片粘贴时附带文件名</div><div class="desc">Windows 下同时提供 PNG 文件，便于上传网站识别图片名称</div></div>
           <input type="checkbox" class="switch" :checked="s.pasteImageAsFile" @change="save({ pasteImageAsFile: !s.pasteImageAsFile })" />
         </label>
