@@ -14,6 +14,8 @@ mod lan;
 mod lan_address;
 mod lan_wire;
 #[cfg(target_os = "linux")]
+mod linux_desktop;
+#[cfg(target_os = "linux")]
 pub mod linux_rendering;
 mod ocr;
 #[cfg(any(windows, test))]
@@ -1098,6 +1100,7 @@ async fn transfer_clip(
     if paste || remove {
         return Err("Linux 仅支持复制，请切回目标窗口手动粘贴".into());
     }
+    #[cfg(not(target_os = "linux"))]
     hide_main(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
@@ -1109,6 +1112,8 @@ async fn transfer_clip(
         } else {
             clipboard::write_text(&transfer.content).map_err(to_err)?;
         }
+        #[cfg(target_os = "linux")]
+        hide_main(&app);
         db::touch(&*core.conn()?, id, !core.settings().keep_on_blur).map_err(to_err)?;
         if paste {
             win::paste_to_previous_window(transfer.moves)?;
@@ -2063,6 +2068,12 @@ struct HotkeyOption {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsView {
+    #[cfg(target_os = "linux")]
+    linux_backend: linux_desktop::Backend,
+    #[cfg(target_os = "linux")]
+    linux_shortcuts: bool,
+    #[cfg(target_os = "linux")]
+    linux_monitor: bool,
     settings: Settings,
     hotkeys: Vec<HotkeyOption>,
     data_dir: String,
@@ -2080,6 +2091,12 @@ struct StorageUsageView {
 #[tauri::command]
 fn get_settings(core: State<Core>) -> SettingsView {
     SettingsView {
+        #[cfg(target_os = "linux")]
+        linux_backend: linux_desktop::backend(),
+        #[cfg(target_os = "linux")]
+        linux_shortcuts: linux_desktop::shortcuts(),
+        #[cfg(target_os = "linux")]
+        linux_monitor: clipboard::monitor_online(),
         settings: core.settings(),
         hotkeys: win::HOTKEYS
             .iter()
@@ -3296,7 +3313,7 @@ pub fn run() {
     #[cfg(windows)]
     let autostart = autostart.app_name("clipkeep");
     let builder = tauri::Builder::default();
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
     // The setup closure is installed before build() gives us the AppHandle.
     // Pass it the prepared paths and recovery handle once, before run().
@@ -3323,6 +3340,8 @@ pub fn run() {
             win::start_hotkey_diagnostics(&data_dir);
             #[cfg(not(windows))]
             win::initialize(&handle);
+            #[cfg(target_os = "linux")]
+            linux_desktop::initialize(&handle);
             let mut settings = settings_file.load();
             if !win::set_hotkey(settings.hotkey_enabled, &settings.hotkey) {
                 settings.hotkey = Settings::default().hotkey;

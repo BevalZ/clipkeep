@@ -37,8 +37,8 @@ def main(binary, mode):
     assert os.environ["XDG_RUNTIME_DIR"] == str(root / "run")
     assert os.environ["XDG_DATA_HOME"] == str(root / "data")
     assert os.environ["GDK_BACKEND"] == "x11" and not os.getenv("WAYLAND_DISPLAY")
-    assert mode in ("default", "software")
-    if mode == "software":
+    assert mode in ("default", "software", "wayland")
+    if mode != "default":
         os.environ.update(LIBGL_ALWAYS_SOFTWARE="1", WEBKIT_DISABLE_DMABUF_RENDERER="1")
     data = root / "data/com.clipkeep.clipboard"
     data.mkdir(parents=True)
@@ -75,6 +75,11 @@ def main(binary, mode):
                 until(lambda: db.execute(
                     "SELECT COUNT(*) FROM clips WHERE content='external-x11'").fetchone()[0] == 1,
                       "CLIPBOARD monitor")
+            if mode == "wayland":
+                stop(app)
+                from linux_wayland import check_wayland
+                check_wayland(binary, data, xdo, until, stop)
+                return
             xdo("key", "ctrl+shift+v")
             until(visible, "reopen by global shortcut")
             assert app.poll() is None
@@ -86,7 +91,8 @@ def main(binary, mode):
                   "copy from history")
             time.sleep(.25)
             with sqlite3.connect(data / "clipkeep.db") as db:
-                assert db.execute("SELECT use_count FROM clips WHERE content='external-x11'").fetchall() == [(2,)]
+                until(lambda: db.execute("SELECT use_count FROM clips WHERE content='external-x11'").fetchall() == [(2,)],
+                      "one use and no text echo")
             print("PASS text round trip without duplicate or deletion")
             if mode == "software":
                 tray.read_menu()

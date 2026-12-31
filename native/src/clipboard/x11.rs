@@ -67,6 +67,7 @@ pub(super) fn listen(allowed: impl Fn() -> bool, mut deliver: impl FnMut(Capture
         atoms: a,
         window,
     };
+    super::MONITOR_ONLINE.store(true, Ordering::Release);
     let mut pending = None;
     loop {
         let event = match pending.take() {

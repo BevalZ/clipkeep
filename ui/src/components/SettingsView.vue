@@ -40,7 +40,7 @@ const peerCode = ref("");
 const lanBusy = ref(false);
 const error = ref("");
 const notice = ref("");
-const linux = computed(() => s.value?.linuxLocalCapture !== undefined);
+const linux = computed(() => view.value?.linuxBackend);
 const windows = navigator.userAgent.includes("Windows");
 const appDraft = ref("");
 const daysDraft = ref(0);
@@ -575,7 +575,14 @@ onBeforeUnmount(() => {
 
       <h3><ClipIcon name="eye" />隐私</h3>
       <div class="card">
-        <label v-if="linux" class="row">
+        <div v-if="linux" class="row">
+          <div class="label">
+            <div class="name">{{ linux === "x11" ? "X11" : linux === "wayland" ? "Wayland" : linux === "xwayland" ? "XWayland" : "未知桌面" }} · 仅复制</div>
+            <div v-if="linux === 'x11'" class="desc">{{ view.linuxMonitor ? "监听已连接" : "监听暂不可用" }}。请切回目标窗口手动粘贴。</div>
+            <div v-else class="desc">后台记录、全局快捷键和模拟粘贴不可用。可查看历史，从启动器重开。</div>
+          </div>
+        </div>
+        <label v-if="linux === 'x11'" class="row">
           <div class="label">
             <div class="name">在本机记录 X11 剪贴板</div>
             <div class="desc">无法可靠识别来源应用。开启后仅保存在本机，不自动发送。设置了忽略应用时停止记录。</div>
@@ -736,16 +743,18 @@ onBeforeUnmount(() => {
             <div class="name">全局快捷键{{ s.hotkeyEnabled ? `（${hotkeyLabel}）` : "" }}</div>
             <div class="desc">Windows 默认 Win+V，可能与系统面板冲突；macOS / Linux 默认 Ctrl+Shift+V。遇到冲突可更换快捷键，关闭后可从托盘打开。</div>
           </div>
-          <input type="checkbox" class="switch" :checked="s.hotkeyEnabled" @change="save({ hotkeyEnabled: !s.hotkeyEnabled })" />
+          <input type="checkbox" class="switch" :disabled="view.linuxShortcuts === false" :checked="s.hotkeyEnabled" @change="save({ hotkeyEnabled: !s.hotkeyEnabled })" />
         </label>
         <div class="row">
           <div class="label"><div class="name">组合键</div></div>
-          <select :value="s.hotkey" :disabled="!s.hotkeyEnabled" @change="save({ hotkey: ($event.target as HTMLSelectElement).value })">
+          <select :value="s.hotkey" :disabled="!s.hotkeyEnabled || view.linuxShortcuts === false" @change="save({ hotkey: ($event.target as HTMLSelectElement).value })">
             <option v-for="h in view.hotkeys" :key="h.id" :value="h.id">{{ h.label }}</option>
           </select>
         </div>
         <p class="hint">
-          <kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 粘贴 · <kbd>Shift+Enter</kbd> 仅复制 · <kbd>Ctrl+1–9</kbd> 快速粘贴 ·
+          <kbd>↑</kbd><kbd>↓</kbd> 选择 ·
+          <template v-if="linux"><kbd>Enter</kbd> 复制 · <kbd>Ctrl+1–9</kbd> 快速复制 · </template>
+          <template v-else><kbd>Enter</kbd> 粘贴 · <kbd>Shift+Enter</kbd> 仅复制 · <kbd>Ctrl+1–9</kbd> 快速粘贴 · </template>
           <kbd>Ctrl+点击</kbd> 多选 · <kbd>Shift+点击</kbd> 连选 · <kbd>Ctrl+E</kbd> 发送到上次设备 ·
           <kbd>Ctrl+P</kbd> 置顶 · <kbd>Ctrl+S</kbd> 收藏 · <kbd>Ctrl+D</kbd> 删除 · <kbd>Tab</kbd> 切分组 · <kbd>Esc</kbd> 关闭
         </p>

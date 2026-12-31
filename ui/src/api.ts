@@ -117,6 +117,9 @@ export type Theme = "system" | "light" | "dark";
 export type Material = "classic" | "mist" | "pure";
 
 export interface SettingsView {
+  linuxBackend?: "x11" | "wayland" | "xwayland" | "unknown";
+  linuxShortcuts?: boolean;
+  linuxMonitor?: boolean;
   settings: Settings;
   hotkeys: { id: string; label: string }[];
   dataDir: string;

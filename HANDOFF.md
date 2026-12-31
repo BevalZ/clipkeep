@@ -10,6 +10,20 @@
 
 仓内已记录的长测命令仅供追溯。P4 阶段 1 的五场景百轮长测已按负责人指令提前终止，保留已采集数据，不续跑或补齐。文本、图片、已保存图片文字、设置各有两组完整对照，托盘仅有一组。托盘第二组基线只记录到第 10 轮，候选未测。
 
+## Linux 接续点 · 2026-12-31 UTC
+
+负责人确定顺序为 Linux → macOS → MCP。本次只做 Linux，版本仍为 0.22.0。只推 main、核 CI，不发版、不改版本或标签。单 Agent，小步修改后立即短验，终端一行报告步名、数字和剩余步数。约 75 轮先写交接。下一会话从 **LIN-6 内部打包** 接续，先查 Git、CI 和已有产物。不要重跑 P4 长测。Linux 汇报完等负责人确认。
+
+| 步骤 | 本次已实现与短验 | 仍需区分的边界 |
+|---|---|---|
+| LIN-1 · `3197909` | Manjaro x86_64，未插桩的自定义协议构建，私有 HOME、D-Bus、Xvfb、xfwm4。首次显示之前允许聚焦，搜索、隐藏、快捷键重开通过。默认与显式软件渲染各一次 | 两次 GL 都是 llvmpipe，未验证硬件 GPU。初版监听曾漏记，LIN-3 改为数据库强断言 |
+| LIN-2 · `3197909` | Linux AppIndicator 导出 5 项原生菜单，测试宿主经 StatusNotifier 与 D-Bus Menu 实际打开、暂停、恢复及退出。无宿主时第二实例能重开。设置内有退出，快捷键关闭或不可用时登录启动显示面板 | 测试宿主并非完整桌面。GNOME 无扩展、KDE、真实快捷键冲突、面板内退出点击和登录会话仍需单验 |
+| LIN-3 · `0b863a9` | XFixes 只监听 CLIPBOARD。先验 TARGETS、保护标记、所有权与大小，文本限制 2 MiB，PNG 输入限制 32 MiB，解码复用像素与分配上限。来源未知默认不采集，设置中可选择仅存本机。有忽略项时拒绝，禁止自动发送。只提供手动复制，拒绝模拟粘贴与粘贴后删除，剪贴板模板变量不可用 | 文本 Enter、图片 Ctrl+1 回读及使用次数、两个 GTK 编辑器无误贴、PRIMARY、带保护提示的正文零请求、暂停通过。托盘重开后仅按 Enter 复制图片未通过，需查可见选中行。INCR 超限、快速换主和管理器重放尚缺独立实窗证据 |
+| LIN-4 / LIN-5 · 本次第三组 | 按 GDK 实际连接与会话辨别 X11、XWayland、原生 Wayland 及未知，分类测试 5 例。只在 X11 启动 XFixes 和全局热键。Wayland / XWayland 仅前台 GTK 提供文本和 PNG，禁后台、发键及粘贴删除。设置显示后端和监听状态 | Weston 15.0.1 嵌套在私有 Xvfb。应用移除 DISPLAY 和 XAUTHORITY，wl_data_device_manager v3，无 data-control。最小化参数启动、Ctrl+1 后 wl-paste 文本回读、外部 GTK 复制未入库通过。日志有 GTK scale-factor 断言警告。原生 PNG、XWayland 实窗、GNOME/KDE 未测。未申请门户或后台权限，不承诺后台监听 |
+| LIN-6 · 未启动 | 现有 `native/tauri.linux.conf.json` 指定 deb、AppImage。仅在忽略的 `artifacts/lin/tools` 中按本机包库摘要核对并解包 dpkg、Weston 和 Wayland 工具，未修改系统安装 | 先修正 Linux 更新资产匹配，禁止错用 Windows 资产和纯标签。再按 deb → AppImage 生成内部包，在隔离目录验证桌面文件、图标、依赖、启动、自启、覆盖和回退、卸载残留及 SHA256。禁止上传或改版本。尚无可交付安装包 |
+
+**复现入口**　当前机器的 `artifacts/lin/env.sh`、`step.sh`、`progress.log`、`clipkeep-lin1` 均为本地辅助产物，不提交。先审阅脚本和工具路径。在仓根用 `npm --prefix ui run build` 和 `cargo build --locked --manifest-path native/Cargo.toml --features tauri/custom-protocol`。只用 `native/tests/linux-smoke.sh native/target/debug/clipkeep software`（含原生菜单、保护和图片）、`default`（无宿主）或 `wayland`（X11 写入合成历史后切换 Weston）运行需要的单项。脚本要求 Xvfb、xfwm4、xdotool、xclip、glxinfo、D-Bus、Python GI GTK 3。Wayland 另需 Weston、wayland-info、wl-paste。避免直接向真实桌面发送按键或读写剪贴板。
+
 ## 阶段 4 桌面适配与 MCP 审计
 
 2026-12-31 UTC，以 `58f5404` 为基线。[SPEC §5.2](SPEC.md#52-桌面适配与-mcp)登记 MAC、LIN、MCP，三块均待负责人决策。只改文档，未安装组件、修改工作流、申请系统权限或启动平台测试。P4 仍在进行中，P5 和 P6 未启动。

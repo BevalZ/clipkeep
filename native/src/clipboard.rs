@@ -290,10 +290,21 @@ impl<F: FnMut(Option<Capture>)> ClipboardHandler for Handler<'_, F> {
 }
 
 #[cfg(target_os = "linux")]
+static MONITOR_ONLINE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "linux")]
+pub fn monitor_online() -> bool {
+    MONITOR_ONLINE.load(Ordering::Acquire)
+}
+
+#[cfg(target_os = "linux")]
 pub fn start_monitor(
     blocked: impl Fn() -> bool + Send + 'static,
     mut on_change: impl FnMut(Option<Capture>) + Send + 'static,
 ) {
+    if crate::linux_desktop::backend() != crate::linux_desktop::Backend::X11 {
+        return;
+    }
     thread::spawn(move || {
         let mut delay = 1;
         loop {
@@ -312,6 +323,7 @@ pub fn start_monitor(
                     }));
                 }
             });
+            MONITOR_ONLINE.store(false, Ordering::Release);
             if result.is_err() {
                 eprintln!("X11 剪贴板监听中断，将重试");
             }
@@ -858,12 +870,24 @@ fn with_writer(
 
 #[cfg(not(windows))]
 pub fn write_text(text: &str) -> Result<(), arboard::Error> {
+    #[cfg(target_os = "linux")]
+    if crate::linux_desktop::backend() != crate::linux_desktop::Backend::X11 {
+        return crate::linux_desktop::copy(crate::linux_desktop::Offer::Text(text.to_owned()));
+    }
     suppress_writeback(crate::db::text_hash(text));
     with_writer(|writer| writer.set_text(text.to_owned()))
 }
 
 #[cfg(not(windows))]
 pub fn write_image(img: &Rgba) -> Result<(), arboard::Error> {
+    #[cfg(target_os = "linux")]
+    if crate::linux_desktop::backend() != crate::linux_desktop::Backend::X11 {
+        return crate::linux_desktop::copy(crate::linux_desktop::Offer::Image(Rgba {
+            width: img.width,
+            height: img.height,
+            pixels: img.pixels.clone(),
+        }));
+    }
     suppress_writeback(crate::images::hash(img));
     with_writer(|writer| {
         writer.set_image(ImageData {

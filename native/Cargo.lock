@@ -623,6 +623,7 @@ dependencies = [
  "clipboard-master",
  "enigo",
  "getrandom 0.4.3",
+ "gtk",
  "image",
  "local-ip-address",
  "reqwest",

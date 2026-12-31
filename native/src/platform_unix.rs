@@ -19,6 +19,10 @@ pub fn hotkey_label(id: &str) -> Option<&'static str> {
     HOTKEYS.iter().find(|h| h.0 == id).map(|h| h.3)
 }
 pub fn set_hotkey(enabled: bool, id: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    if !crate::linux_desktop::shortcuts() {
+        return !enabled;
+    }
     if hotkey_label(id).is_none() {
         return false;
     }

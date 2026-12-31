@@ -74,7 +74,7 @@ def check_selection(data, tray, xdo, visible, until):
         pump(.35)
         # Keep servicing the external GTK owner while the app changes selection.
         assert b"ClipFerry" in xdo("getwindowfocus", "getwindowname"), "tray focus"
-        xdo("key", "Home", "ctrl+1")
+        xdo("key", "ctrl+1")
         pump(.5)
         until(lambda: not visible(), "copy image")
         editors[1].present()
