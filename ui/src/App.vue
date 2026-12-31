@@ -252,7 +252,7 @@ const templatePreviewBusy = ref(false);
 const noteInput = ref<HTMLInputElement | null>(null);
 const noteCancel = ref<HTMLButtonElement | null>(null);
 const detailsError = ref("");
-const detailsBusy = ref(false);
+const detailsState = ref<"loading" | "ready" | "saving" | "unavailable">("loading");
 const pinDrag = ref<number | null>(null);
 const canSortPins = computed(() => fullHistory.value && !historyOffset.value && !picked.value.length);
 const variables = ["{{date}}", "{{time}}", "{{datetime}}", "{{clipboard}}", "{{cursor}}"];
@@ -1951,35 +1951,39 @@ async function editDetails({ id, kind, template }: Clip) {
   templatePreviewBusy.value = false;
   noteDraft.value = "";
   detailsError.value = "";
-  detailsBusy.value = true;
+  detailsState.value = "loading";
   nextTick(() => {
-    if (details.value === dialog && detailsBusy.value) noteCancel.value?.focus();
+    if (details.value === dialog && detailsState.value !== "ready") noteCancel.value?.focus();
   });
   try {
     const note = await api.getNote(id);
     if (details.value !== dialog) return;
     noteDraft.value = note ?? "";
     noteLimit.value = Math.max(120, noteDraft.value.length);
-    detailsBusy.value = false;
+    detailsState.value = "ready";
     nextTick(() => noteInput.value?.focus());
   } catch (error) {
-    if (details.value === dialog) detailsError.value = String(error);
+    if (details.value !== dialog) return;
+    detailsState.value = "unavailable";
+    detailsError.value = String(error);
   }
 }
 
 async function saveDetails() {
   const c = details.value;
-  if (!c || detailsBusy.value) return;
-  detailsBusy.value = true;
+  if (!c || detailsState.value !== "ready") return;
+  detailsState.value = "saving";
+  detailsError.value = "";
+  noteInput.value?.focus();
   try {
     await api.setDetails(c.id, noteDraft.value, templateDraft.value);
     if (details.value !== c) return;
     closeDetails();
     flash("已保存");
   } catch (error) {
-    if (details.value === c) detailsError.value = String(error);
-  } finally {
-    if (details.value === c) detailsBusy.value = false;
+    if (details.value !== c) return;
+    detailsState.value = "ready";
+    detailsError.value = String(error);
   }
 }
 
@@ -3327,10 +3331,12 @@ onUnmounted(() => {
     <div v-if="details" class="delete-backdrop" role="dialog" aria-modal="true" aria-label="记录备注" @click.self="closeDetails">
       <form class="delete-modal menu-surface details" @submit.prevent="saveDetails">
         <label for="note-input">备注或别名</label>
-        <input id="note-input" ref="noteInput" class="group-editor-input" v-model="noteDraft" :maxlength="noteLimit" :disabled="detailsBusy" placeholder="例如 客户回复 #售后 #退款" />
+        <input id="note-input" ref="noteInput" class="group-editor-input" v-model="noteDraft" :maxlength="noteLimit" placeholder="例如 客户回复 #售后 #退款"
+               :disabled="detailsState === 'loading' || detailsState === 'unavailable'" :readonly="detailsState === 'saving'"
+               :aria-describedby="detailsError ? 'details-error' : undefined" @input="detailsError = ''" />
         <p class="help">用空格分隔 #标签。直接搜关键词，或用 /note 只搜备注。留空保存可清除备注。</p>
         <template v-if="details.kind === 'text'">
-          <label class="delete-modal-opt"><input type="checkbox" v-model="templateDraft" :disabled="detailsBusy" />作为文本模板</label>
+          <label class="delete-modal-opt"><input type="checkbox" v-model="templateDraft" :disabled="detailsState !== 'ready'" @change="detailsError = ''" />作为文本模板</label>
           <p class="help">启用时自动收藏。用「查看 / 编辑」修改正文，粘贴时展开变量，输入 /template 查找。</p>
           <p v-if="templateDraft" class="help">{{ variables.join(' · ') }}<br />依次为日期、时间、日期时间、剪贴板文本和光标位置。</p>
           <button v-if="details.template && templateDraft" type="button" class="btn" :disabled="templatePreviewBusy" @click="previewSavedTemplate">{{ templatePreviewBusy ? '正在展开…' : '预览展开结果' }}</button>
@@ -3340,10 +3346,10 @@ onUnmounted(() => {
             <pre>{{ templatePreviewResult.text }}</pre>
           </div>
         </template>
-        <p v-if="detailsError" role="alert" class="group-editor-error">{{ detailsError }}</p>
+        <p v-if="detailsError" id="details-error" role="alert" class="group-editor-error">{{ detailsError }}</p>
         <div class="delete-modal-actions">
           <button ref="noteCancel" class="group-cancel" type="button" @click="closeDetails">取消</button>
-          <button class="group-submit" type="submit" :disabled="detailsBusy">保存</button>
+          <button class="group-submit" type="submit" :disabled="detailsState !== 'ready'">{{ detailsState === 'saving' ? '保存中…' : '保存' }}</button>
         </div>
       </form>
     </div>

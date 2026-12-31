@@ -51,6 +51,7 @@ mockIPC(async (cmd, args = {}) => {
   if (cmd === 'get_note' && qa.noteError) throw qa.noteError;
   if (cmd === 'get_note') return qa.details?.[args.id]?.note ?? null;
   if (cmd === 'set_details') {
+    if (qa.noteSaveError) throw qa.noteSaveError;
     qa.details ??= {};
     qa.details[args.id] = args;
     return emit('clips-changed');
@@ -470,8 +471,22 @@ with sync_playwright() as playwright:
     search.fill('')
     rows.nth(3).click(button='right')
     page.get_by_text('编辑备注', exact=True).click()
-    page.get_by_label('备注或别名').fill('发票 #报销')
-    page.get_by_role('dialog').get_by_text('保存', exact=True).click()
+    note.fill('发票')
+    page.evaluate("qa.noteSaveError = '保存备注失败'; qa.delayCommand = 'set_details'")
+    details.get_by_text('保存', exact=True).click()
+    expect(details.get_by_text('保存中…', exact=True)).to_be_disabled()
+    expect(note).not_to_be_editable()
+    expect(note).to_be_focused()
+    page.evaluate('qa.resumeCommand()')
+    expect(note).to_have_accessible_description('保存备注失败')
+    expect(note).to_be_focused()
+    expect(note).to_be_editable()
+    expect(note).to_have_value('发票')
+    page.evaluate('qa.noteSaveError = null')
+    note.fill('发票 #报销')
+    expect(error).to_have_count(0)
+    note.press('Enter')
+    expect(search).to_be_focused()
     expect(rows.nth(3)).to_contain_text('发票')
     assert calls('set_details')[-1] == {'id': 4, 'note': '发票 #报销', 'template': False}
     rows.first.click(button='right')
