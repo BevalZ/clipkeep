@@ -85,6 +85,7 @@ pub struct Broker {
     generation: u64,
     sessions: HashMap<String, Session>,
     selections: HashMap<String, Selection>,
+    desktop_selection: Option<Selection>,
     pending: HashMap<String, PendingConfirmation>,
     audit: AuditLog,
 }
@@ -134,6 +135,7 @@ impl Broker {
         self.generation = self.generation.wrapping_add(1);
         self.sessions.clear();
         self.selections.clear();
+        self.desktop_selection = None;
         self.pending.clear();
         if !enabled {
             self.audit.push(AuditRecord {
@@ -199,6 +201,26 @@ impl Broker {
         }
     }
 
+    /// Replaces the only desktop-approved selection. The UI calls this after the user
+    /// explicitly selects rows. No client receives access until its own request is confirmed.
+    pub fn set_desktop_selection(
+        &mut self,
+        item_ids: Vec<i64>,
+        revision: u64,
+    ) -> Result<(), BrokerError> {
+        if !self.enabled {
+            return Err(BrokerError::Disabled);
+        }
+        if item_ids.is_empty() {
+            return Err(BrokerError::EmptySelection);
+        }
+        if item_ids.len() > MAX_SELECTION || item_ids.iter().any(|id| *id <= 0) {
+            return Err(BrokerError::TooManyItems);
+        }
+        self.desktop_selection = Some(Selection { item_ids, revision });
+        Ok(())
+    }
+
     pub fn set_selection(
         &mut self,
         session_id: &str,
@@ -229,9 +251,8 @@ impl Broker {
             return Err(BrokerError::InvalidRequest);
         }
         let selection = self
-            .selections
-            .get(session_id)
-            .cloned()
+            .desktop_selection
+            .clone()
             .ok_or(BrokerError::SelectionMissing)?;
         let confirmation = Confirmation {
             request_id: nonce("request"),

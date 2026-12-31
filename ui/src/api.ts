@@ -210,6 +210,7 @@ export const api = {
   writeClipboardText: (text: string) => invoke<void>("write_clipboard_text", { text }),
   updateClipText: (id: number, text: string) => invoke<void>("update_clip_text", { id, text }),
   getCapturePaused: () => invoke<number>("get_capture_paused"),
+  mcpSetSelection: (itemIds: number[]) => invoke<void>("mcp_set_selection", { itemIds }),
   setCapturePause: (minutes: number) => invoke<void>("set_capture_pause", { minutes }),
   getLanState: () => invoke<LanState>("get_lan_state"),
   setLanAutoSend: (address: string | null) => invoke<LanState>("set_lan_auto_send", { address }),

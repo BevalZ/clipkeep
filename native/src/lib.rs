@@ -666,6 +666,15 @@ fn update_clip_text(app: AppHandle, core: State<Core>, id: i64, text: String) ->
 }
 
 #[tauri::command]
+fn mcp_set_selection(core: State<Core>, item_ids: Vec<i64>) -> CmdResult<()> {
+    core.mcp
+        .lock()
+        .map_err(to_err)?
+        .set_desktop_selection(item_ids, db::now_ms() as u64)
+        .map_err(|error| error.public_code().into())
+}
+
+#[tauri::command]
 fn get_capture_paused() -> i64 {
     clipboard::pause_until()
 }
@@ -3721,6 +3730,7 @@ pub fn run() {
             transfer_ocr_text,
             update_clip_text,
             get_capture_paused,
+            mcp_set_selection,
             set_capture_pause,
             get_lan_state,
             set_lan_receive,

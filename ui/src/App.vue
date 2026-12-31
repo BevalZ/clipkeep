@@ -177,6 +177,7 @@ const smartMenu = ref(false);
 const copyMode = ref(false);
 const mac = ref(false);
 const captureHint = ref("");
+const mcpEnabled = ref(false);
 const windows = navigator.userAgent.includes("Windows");
 // A new DOM input on each hide also drops the previous selection and undo stack.
 const searchGeneration = ref(0);
@@ -966,6 +967,20 @@ function openBatchMenu(e: MouseEvent) {
   batchMenu.open = true;
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
   placeMenu(batchMenu, r.right - 188, r.bottom + 4, ".batch-menu");
+}
+
+const mcpSelectionReady = computed(() =>
+  mcpEnabled.value && picked.value.length > 0 && picked.value.every((id) => clips.value.find((clip) => clip.id === id)?.kind === "text"),
+);
+
+async function publishMcpSelection() {
+  if (!mcpSelectionReady.value) return;
+  try {
+    await api.mcpSetSelection(picked.value.slice(0, 20));
+    flash(`已提供 ${Math.min(picked.value.length, 20)} 条文本给本机 MCP，读取前仍需逐次确认`);
+  } catch (error) {
+    flash(`无法提供给本机 MCP：${String(error)}`);
+  }
 }
 
 function selectLoaded(invert = false) {
@@ -2685,6 +2700,7 @@ async function syncSettings() {
   }
   pinnedWindow.value = settings.keepOnBlur;
   confirmDelete.value = settings.confirmDelete ?? true;
+  mcpEnabled.value = settings.mcpEnabled ?? false;
 }
 
 onUnmounted(() => {
@@ -2857,6 +2873,7 @@ onUnmounted(() => {
           <button :disabled="transferBusy || sendBusy" :aria-expanded="batchMenu.open" @click.stop="openBatchMenu">批量操作</button>
           <button :disabled="picked.length < 2 || transferBusy || sendBusy" title="反转选择顺序" @click="picked = picked.slice().reverse()">反序</button>
           <button v-if="windows" :disabled="picked.length < 2 || transferBusy || sendBusy" @click="pasteNext(true)">顺序粘贴</button>
+          <button v-if="mcpEnabled" :disabled="!mcpSelectionReady || transferBusy || sendBusy" title="只提供手选文本引用，客户端读取前仍需确认" @click="publishMcpSelection">提供给本机 MCP</button>
         </template>
         <button class="icon-btn sm" title="取消多选 (Esc)" @click="clearSelection"><ClipIcon name="close" /></button>
         <div v-if="!sequencing && canMerge" class="merge">
