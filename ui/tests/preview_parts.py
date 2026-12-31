@@ -126,6 +126,8 @@ def check_preview_parts(page, calls):
     press('Escape')
     press('F2')
     expect(editor).to_be_focused()
+    expect(editor).to_have_css('outline-style', 'solid')
+    expect(editor).to_have_css('outline-width', '2px')
     press('Escape')
     press('Escape')
     assert not calls('update_clip_text') and not calls('open_external_url')

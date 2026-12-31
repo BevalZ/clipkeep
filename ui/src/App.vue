@@ -4200,7 +4200,7 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
   user-select: text;
 }
-.preview-editor { resize: none; outline: none; }
+.preview-editor { resize: none; }
 .preview-editor:focus { border-color: var(--accent); }
 .preview-foot {
   display: flex;
