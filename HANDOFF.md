@@ -12,7 +12,7 @@
 
 ## MCP 只读试点 · 2026-12-31 UTC
 
-**内部验证已收口。** [SPEC §5.2](SPEC.md#52-桌面适配与-mcp) · [六项授权](MCP_SERVER.md#六项授权) · [协议及验收](MCP_SERVER.md#试点验收)。后文各阶段的「MCP 未启动」和待决策描述均为当时状态。本轮只推 main，保留 0.22.0，未发版、未改标签或客户端配置。仅使用合成内容、临时数据库和本机 Unix 套接字。
+**全 A 只读试点已收口，等待负责人下一步。** [SPEC §5.2](SPEC.md#52-桌面适配与-mcp) · [六项授权](MCP_SERVER.md#六项授权) · [协议及验收](MCP_SERVER.md#试点验收)。后文各阶段的「MCP 未启动」和待决策描述均为当时状态。本轮只推 main，保留 0.22.0，未发版、未改标签或客户端配置。仅使用合成内容、临时数据库和本机 Unix 套接字。
 
 **权限边界**　初装关闭，零权限。仅 Linux 与 macOS 显示开关。用户显式启用后在历史列表多选文本，点击「提供给本机 MCP」。只有 `history_read_selected` 可以申请正文。每次都要在可见面板确认，60 秒超时，内存审计仅留最近 100 条，退出清空。关闭开关清除会话、选集和待确认请求。无当前剪贴板读取、剪贴板写入、置顶分组、联网或桌面命令转发。遇到扩大权限、写入或联网需求先停下汇报。
 
@@ -27,7 +27,7 @@
 | [`28d825a`](https://github.com/BevalZ/clipkeep/actions/runs/52968298222) | 桌面端临时套接字联验目录 0700、套接字 0600、同用户、逐次确认及撤权。另用单测推进待确认时间，验证过期拒绝 |
 | [`944edfc`](https://github.com/BevalZ/clipkeep/actions/runs/52968587855) | 显式开启后重启同步监听和 broker，独立只读连接或绑定不可用时保持关闭。Rust 14/14，fmt、Clippy 通过，重建桥后 stdio 7/7 |
 
-**复核方法**　仓根运行以下定向命令。Linux 本机缺少 `cc`，本次使用临时连接脚本调用 Rust 随附的 LLD 和已有依赖，未更改仓库工具链。前端短验用模拟 IPC，未接入真实客户端。
+**复核方法**　仓根运行以下定向命令。Linux 本机缺少 `cc`，本次使用临时链接脚本调用 Rust 随附的 LLD 和已有依赖，未更改仓库工具链。前端短验用模拟 IPC，未接入真实客户端。
 
 ```sh
 cargo test --locked --offline --manifest-path native/Cargo.toml --lib mcp
@@ -35,7 +35,19 @@ cargo build --locked --offline --manifest-path native/Cargo.toml --bin clipferry
 python3 -B native/tests/mcp_stdio_smoke.py native/target/debug/clipferry-mcp
 ```
 
-**CI 与未验项目**　以 [main 的 push CI](https://github.com/BevalZ/clipkeep/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush) 对照最新 SHA，逐项看作业状态。写入交接时 `ff35753`、`8fadafe`、`954b397` 的浏览器、Windows、存储、Android 已通过，macOS 排队。后续提交及本交接的运行结果须按 SHA 核对，未启动或运行中均不计通过。当前只验证了 Linux 的本地传输和合成客户端，未验 macOS 实机、真实客户端安装及卸载、完整版本协商、锁屏撤权或客户端断网。对端用户相同不能证明客户端身份或其处理策略。确认接收端始终离线之前不要交出真实正文。
+**短验汇总**　Linux Rust 定向测试 14/14，真实 stdio 桥与临时合成服务 7/7，Chromium 焦点回归 14/14，配置格式 2/2。前端构建、模拟 IPC 的开关与确认场景、Rust 格式和 Clippy 均通过。只读试点未触发 Release。
+
+**CI 截止记录**　2026-12-31 13:08 UTC 核对 [`0fd27cb` 的 main push CI](https://github.com/BevalZ/clipkeep/actions/runs/52968990320)，Windows、浏览器、存储、Android 共 4/5 通过。[macOS 作业](https://github.com/BevalZ/clipkeep/actions/runs/52968990320/job/164000076524) 因托管容量仍排队，执行 0 步，未返回结果。13:09 UTC 按负责人指令停止本地 watch，未取消或重派远端作业。4/5 仅对应上述提交，本次收口文档推送后不继续跟看。
+
+| 未覆盖项 | 证据边界 |
+|---|---|
+| macOS | CI 排队未返回，未做 macOS 实机验证 |
+| Windows | named pipe 未注册，Windows CI 通过仅证明现有检查通过，MCP 入口保持隐藏 |
+| VS Code 与 Claude Desktop | 两份示例仅检查配置格式。未安装、调用或卸载真实客户端，未验证完整版本协商 |
+| 桌面确认弹层 | 浏览器模拟 IPC 验证了默认聚焦拒绝、Esc 拒绝和单次允许。实机确认弹层及锁屏撤权待验 |
+| 离线边界 | 本机同用户核验无法证明客户端身份或后续网络行为，未验证客户端断网。未经核实不要交出真实正文 |
+
+**停止点**　保留当前六项授权及版本、标签。等待负责人指令，不自行继续开发、重试 CI 或发版。
 
 ## UI 小步接续点 · 2026-12-31 UTC
 

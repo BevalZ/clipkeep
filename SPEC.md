@@ -131,7 +131,9 @@ P3 和 P5 使用隔离的 Windows 桌面，以 [QA 分支的 `9e87600`](https://
 | LIN | [Linux 适配](DESKTOP_PLATFORMS.md#linux-建议拆分与验收)。X11 支持原生托盘、启动器重开、受限本地采集与手动复制。Wayland 和 XWayland 仅提供前台复制。Linux x64 内部包为 deb 与 AppImage | [LIN-1 至 LIN-6 实测与边界](HANDOFF.md#linux-接续点--2026-12-31-utc)。两包在隔离 X11 下实窗各 5/5，同版往返保留历史。Weston 原生前台文本已回读。未验 GNOME/KDE、硬件 GPU、目标发行版完整安装及跨版本回退 | 不发布，Linux 构建默认关闭 | 本轮完成 |
 | MCP | [Linux 与 macOS 本机只读试点](MCP_SERVER.md)。初装关闭、零权限，仅允许逐次确认的手选历史文本 | [MCP-1 至 MCP-6](MCP_SERVER.md#试点验收)。只读快照、全文过滤、一次性确认、撤权和最近 100 条内存审计。无剪贴板写入、置顶分组、联网或桌面命令转发 | 不发布 | 内部实现和短验已完成，真实客户端互通未验 |
 
-**MCP 收口**　Linux 隔离资料下 Rust 定向测试 14/14，真实 stdio 桥与合成服务 7/7，浏览器使用模拟 IPC 验证入口和确认。只核验本机同用户，无法保证接收程序后续不联网。客户端离线策略、系统锁屏撤权和完整协议互通尚未验证。最新 push CI 按 [main 对应提交](https://github.com/BevalZ/clipkeep/actions/workflows/ci.yml?query=branch%3Amain) 单独核对，排队不计通过。
+**MCP 全 A 试点收口**　Linux 隔离资料下 Rust 定向测试 14/14，真实 stdio 桥与合成服务 7/7，Chromium 焦点回归 14/14，前端构建、模拟 IPC 确认场景、fmt 和 Clippy 通过。[`0fd27cb` 的 push CI](https://github.com/BevalZ/clipkeep/actions/runs/52968990320) 已通过 4/5（Windows、浏览器、存储、Android）。[macOS 作业](https://github.com/BevalZ/clipkeep/actions/runs/52968990320/job/164000076524) 因托管容量排队，执行 0 步，结果未返回。按负责人指令停止跟看，保留远端作业。
+
+**未覆盖范围**　Windows named pipe 未注册。VS Code 与 Claude Desktop 的配置示例只通过格式检查 2/2，未验证真实客户端互通。确认弹层只做了浏览器模拟 IPC 短验，实机待验。本机同用户核验无法证明接收程序后续不联网。客户端离线策略、锁屏撤权和完整版本协商未验。[交接已完成](HANDOFF.md#mcp-只读试点--2026-12-31-utc)，停在本阶段等待负责人下一步。
 
 **MAC 收口**　[上一轮 CI](https://github.com/BevalZ/clipkeep/actions/runs/52947802232) 5/5。[本轮 CI](https://github.com/BevalZ/clipkeep/actions/runs/52949229730) 其余四项通过，macOS 因托管容量不足取消，执行 0 步。单项重试排队超过约 5 分钟仍未启动，依指令停止跟看。以上为 MAC 阶段记录。负责人随后已确认进入 MCP。
 
