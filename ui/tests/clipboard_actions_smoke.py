@@ -1,5 +1,6 @@
 """Exercise desktop clipboard actions against mock Tauri IPC in a minimum-size panel."""
 import os
+import re
 from playwright.sync_api import expect, sync_playwright
 from preview_parts import check_preview_parts
 
@@ -10,7 +11,7 @@ mockWindows('main');
 window.qa = {calls: [], emit, text: '甲\r\n乙\r\n甲', peers: [
   {address:'a', name:'手机'}, {address:'b', name:'电脑'}
 ]};
-qa.settings = {theme:'light', hotkeyEnabled:true, hotkey:'v', ignoredApps:[], retentionDays:0};
+qa.settings = {theme:'light', hotkeyEnabled:true, hotkey:'v', ignoredApps:[], maxStorageMb:500, retentionDays:0};
 qa.details = {1:{note:'客户回复 #售后 #退款'}, 2:{note:'常用地址 #售后'}, 3:{note:'物流信息 #跟进'}};
 mockIPC(async (cmd, args = {}) => {
   qa.calls.push({cmd, args});
@@ -377,10 +378,18 @@ with sync_playwright() as playwright:
         retry.click()
     expect(page.get_by_text('普通历史已用')).to_be_visible()
     expect(page.get_by_text('预计清理 3 条', exact=False)).to_be_visible()
+    page.get_by_text('自动清理阈值', exact=True).click()
+    capacity = page.get_by_role('spinbutton', name='自动清理阈值')
+    expect(capacity).to_be_focused()
+    expect(capacity).to_have_value('500')
+    expect(capacity).to_have_accessible_description(re.compile(r'^MB .*不限制'))
+    page.get_by_text('组合键', exact=True).click()
+    expect(page.get_by_role('combobox', name='组合键')).to_be_focused()
     assert not calls('update_settings')
     page.get_by_label('应用程序文件名').fill(r'C:\Apps\KeePass.exe')
     page.locator('form').get_by_text('添加', exact=True).click()
     expect(page.get_by_text('KeePass.exe', exact=True)).to_be_visible()
+    expect(page.get_by_role('button', name='移除 KeePass.exe')).to_be_visible()
     assert calls('preview_expiry')[-1] == {'days': 30}
     assert len(calls('update_settings')) == 1
     page.get_by_text('保存并永久删除 30 天前的普通历史').click()

@@ -653,7 +653,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-for="app in s.ignoredApps" :key="app" class="ignored-entry">
             <span class="sel">{{ app }}</span>
-            <button class="btn" type="button" @click="save({ ignoredApps: s.ignoredApps.filter((name) => name !== app) })">移除</button>
+            <button class="btn" type="button" :aria-label="`移除 ${app}`" @click="save({ ignoredApps: s.ignoredApps.filter((name) => name !== app) })">移除</button>
           </div>
         </form>
       </div>
@@ -696,12 +696,13 @@ onBeforeUnmount(() => {
         </div>
         <div class="row">
           <div class="label">
-            <div class="name">自动清理阈值</div>
-            <div class="desc">普通历史超过此容量时删除最旧的。<b>收藏、置顶、分组不计入也不清理。</b><code>0</code> = 不限制。</div>
+            <label class="name" for="storage-mb">自动清理阈值</label>
+            <div id="storage-help" class="desc">普通历史超过此容量时删除最旧的。<b>收藏、置顶、分组不计入也不清理。</b><code>0</code> = 不限制。</div>
           </div>
           <div class="num">
-            <input v-model.number="storageDraft" type="number" min="0" step="50" @change="saveStorage" />
-            <span>MB</span>
+            <input id="storage-mb" v-model.number="storageDraft" type="number" min="0" step="50"
+              aria-describedby="storage-unit storage-help" @change="saveStorage" />
+            <span id="storage-unit">MB</span>
           </div>
         </div>
         <div class="row lan-form">
@@ -792,8 +793,8 @@ onBeforeUnmount(() => {
           <input type="checkbox" class="switch" :disabled="view.linuxShortcuts === false" :checked="s.hotkeyEnabled" @change="save({ hotkeyEnabled: !s.hotkeyEnabled })" />
         </label>
         <div class="row">
-          <div class="label"><div class="name">组合键</div></div>
-          <select :value="s.hotkey" :disabled="!s.hotkeyEnabled || view.linuxShortcuts === false" @change="save({ hotkey: ($event.target as HTMLSelectElement).value })">
+          <label class="label name" for="hotkey">组合键</label>
+          <select id="hotkey" :value="s.hotkey" :disabled="!s.hotkeyEnabled || view.linuxShortcuts === false" @change="save({ hotkey: ($event.target as HTMLSelectElement).value })">
             <option v-for="h in view.hotkeys" :key="h.id" :value="h.id">{{ h.label }}</option>
           </select>
         </div>
