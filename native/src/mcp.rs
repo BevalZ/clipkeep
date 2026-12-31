@@ -3,6 +3,8 @@
 //!
 //! This module deliberately contains no database, clipboard, filesystem, or network access.
 //! It is the in-process policy boundary used by the desktop and the future stdio bridge.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -346,6 +348,99 @@ fn nonce(prefix: &str) -> String {
     value
 }
 
+pub const PROTOCOL_VERSION: &str = "2026-07-28";
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RpcRequest {
+    pub jsonrpc: String,
+    pub id: Value,
+    pub method: String,
+    #[serde(default)]
+    pub params: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolCallParams {
+    pub name: String,
+    #[serde(default)]
+    pub arguments: Option<Value>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RpcResponse {
+    pub jsonrpc: &'static str,
+    pub id: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<RpcError>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RpcError {
+    pub code: i32,
+    pub message: &'static str,
+}
+
+pub fn parse_rpc_request(line: &[u8]) -> Result<RpcRequest, &'static str> {
+    if line.len() > MAX_MESSAGE_BYTES {
+        return Err("message_too_large");
+    }
+    let request: RpcRequest = serde_json::from_slice(line).map_err(|_| "invalid_request")?;
+    if request.jsonrpc != "2.0" || request.id.is_null() || request.method.is_empty() {
+        return Err("invalid_request");
+    }
+    match request.method.as_str() {
+        "initialize" | "tools/list" => {
+            if request.params.is_some() && request.params != Some(Value::Object(Default::default()))
+            {
+                return Err("invalid_request");
+            }
+        }
+        "tools/call" => {
+            let params = request.params.as_ref().ok_or("invalid_request")?;
+            serde_json::from_value::<ToolCallParams>(params.clone())
+                .map_err(|_| "invalid_request")?;
+        }
+        _ => return Err("method_not_found"),
+    }
+    Ok(request)
+}
+
+pub fn rpc_error(id: Value, code: i32, message: &'static str) -> RpcResponse {
+    RpcResponse {
+        jsonrpc: "2.0",
+        id,
+        result: None,
+        error: Some(RpcError { code, message }),
+    }
+}
+
+pub fn rpc_result(id: Value, result: Value) -> RpcResponse {
+    RpcResponse {
+        jsonrpc: "2.0",
+        id,
+        result: Some(result),
+        error: None,
+    }
+}
+
+pub fn advertised_tools() -> Value {
+    serde_json::json!({
+        "tools": [{
+            "name": "history_list",
+            "description": "列出用户在 ClipFerry 中明确手选的文本记录引用。读取前需要本机确认。",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": MAX_PAGE } }
+            }
+        }]
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,5 +530,33 @@ mod tests {
         }
         assert_eq!(log.len(), AUDIT_CAPACITY);
         assert_eq!(log.records().next().unwrap().at_ms, 7);
+    }
+
+    #[test]
+    fn protocol_rejects_unknown_fields_and_unapproved_tools() {
+        assert_eq!(
+            parse_rpc_request(br#"{"jsonrpc":"2.0","id":1,"method":"tools/list","extra":1}"#),
+            Err("invalid_request")
+        );
+        assert_eq!(parse_rpc_request(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"clipboard_write_text"}}"#), Err("invalid_request"));
+        let response = serde_json::to_string(&advertised_tools()).unwrap();
+        assert!(response.contains("history_list"));
+        assert!(!response.contains("clipboard_write_text"));
+    }
+
+    #[test]
+    fn protocol_rejects_oversize_and_malformed_messages() {
+        assert_eq!(
+            parse_rpc_request(&vec![b' '; MAX_MESSAGE_BYTES + 1]),
+            Err("message_too_large")
+        );
+        assert_eq!(
+            parse_rpc_request(br#"{"jsonrpc":"1.0","id":1,"method":"tools/list"}"#),
+            Err("invalid_request")
+        );
+        assert_eq!(
+            parse_rpc_request(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#),
+            Err("invalid_request")
+        );
     }
 }
