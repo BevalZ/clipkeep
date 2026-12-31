@@ -50,3 +50,55 @@ wait "$second"
 stop_app
 start_app
 echo 'MAC-1/3 | arm64 app, initial panel, minimized login, single instance reopen, restart 5/5 | 3 remaining'
+
+# Same-version replacement and rollback. Use the fresh runner profile exclusively.
+stop_app
+work=$(mktemp -d "$RUNNER_TEMP/clipferry.XXXXXXXX")
+mkdir "$work/Applications" "$work/mount"
+app=$1
+original_exe=$exe
+installed="$work/Applications/${app##*/}"
+bash scripts/package-macos.sh "$app" "$work/internal"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$work/mount" "$work"/internal/*.dmg
+trap 'stop_app; hdiutil detach -quiet "$work/mount"' EXIT
+[[ $(readlink "$work/mount/Applications") == /Applications ]]
+ditto "$work/mount/${app##*/}" "$installed"
+hdiutil detach -quiet "$work/mount"
+trap stop_app EXIT
+exe="$installed/Contents/MacOS/$(read_key CFBundleExecutable)"
+cmp "$original_exe" "$exe"
+
+# Preserve a pinned text, a grouped PNG and its searchable text across both paths.
+data=${db%/*}
+hash=$(printf 'a%.0s' {1..64})
+mkdir -p "$data/images/aa"
+cp native/icons/32x32.png "$data/images/aa/$hash.png"
+sqlite3 -bail "$db" <<SQL
+INSERT INTO clipboard_groups(id,name,created_at) VALUES(41,'CI group',1);
+INSERT INTO clips(id,kind,content,hash,created_at,updated_at,pinned,pinned_at)
+VALUES(42,'text','CI text','mock-text',1,1,1,1);
+INSERT INTO clips(id,kind,content,hash,created_at,updated_at,group_id,width,height,size)
+VALUES(43,'image','$hash.png','$hash',2,2,41,32,32,1024);
+INSERT INTO image_ocr(clip_id,body) VALUES(43,'CI OCR');
+SQL
+check_history() {
+  [[ $(sqlite3 -readonly "$db" "SELECT content FROM clips WHERE id=42 AND pinned=1") == 'CI text' ]]
+  [[ $(sqlite3 -readonly "$db" "SELECT body FROM clips JOIN image_ocr ON clip_id=clips.id JOIN clipboard_groups g ON g.id=group_id WHERE clips.id=43 AND g.name='CI group'") == 'CI OCR' ]]
+  cmp native/icons/32x32.png "$data/images/aa/$hash.png"
+}
+start_app
+stop_app
+check_history
+mv "$installed" "$work/previous.app"
+ditto "$app" "$installed"
+start_app
+stop_app
+check_history
+mv "$installed" "$work/replacement.app"
+mv "$work/previous.app" "$installed"
+start_app
+stop_app
+check_history
+rm -rf "$installed"
+check_history
+echo 'MAC-5 | verify, mount and copy, installed launch, replacement, rollback, uninstall retention 6/6 | 1 remaining'
