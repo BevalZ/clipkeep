@@ -2231,9 +2231,9 @@ function onKey(e: KeyboardEvent) {
   }
   if (previewClip.value) {
     if (e.key === "Tab" && !ctrl && previewPanel.value) {
-      const controls = Array.from(previewPanel.value.querySelectorAll<HTMLElement>("button:enabled, textarea, [role=alert]"))
+      const controls = Array.from(previewPanel.value.querySelectorAll<HTMLElement>("button:enabled, textarea, [role=alert], pre"))
         .filter(el => el.tabIndex >= 0 && el.getClientRects().length &&
-          (!el.matches("[role=alert]") || el.scrollHeight > el.clientHeight));
+          (!el.matches("[role=alert], pre") || el.scrollHeight > el.clientHeight));
       const index = controls.indexOf(document.activeElement as HTMLElement);
       const next = index < 0 ? (e.shiftKey ? controls.length - 1 : 0) : index + (e.shiftKey ? -1 : 1);
       controls[(next + controls.length) % controls.length]?.focus();
@@ -2260,6 +2260,13 @@ function onKey(e: KeyboardEvent) {
       return;
     }
     if (!editing.value && previewClip.value.kind === "text" && !e.shiftKey && !preserveExplorerRename.value) {
+      // Hand the first navigation key to the native scroller when the panel opens.
+      if (!ctrl && e.target === previewPanel.value &&
+          ["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(e.key)) {
+        const content = previewContent.value;
+        if (content && content.scrollHeight > content.clientHeight) content.focus({ preventScroll: true });
+        return;
+      }
       if (e.key === "F2" && !ctrl) {
         if (!e.repeat) startEditing();
         e.preventDefault();
@@ -3338,7 +3345,7 @@ onUnmounted(() => {
         <div v-if="previewBusy && !fullText" class="preview-loading">正在读取全文…</div>
         <textarea v-else-if="editing" ref="editorEl" v-model="draftText" class="preview-editor" aria-label="编辑文本" spellcheck="false"
                   :readonly="previewBusy" :aria-describedby="editError ? 'preview-error' : undefined"></textarea>
-        <pre v-else ref="previewContent" class="preview-content" title="双击或按 F2 编辑文本" @dblclick.left="startEditing">{{ previewDisplayText }}</pre>
+        <pre v-else ref="previewContent" class="preview-content" tabindex="0" title="双击或按 F2 编辑文本" @dblclick.left="startEditing">{{ previewDisplayText }}</pre>
         <footer class="preview-foot">
           <span>{{ editing ? 'Ctrl+Enter 保存 · Esc 取消' : 'Space / Esc 关闭 · 可选区复制' }}</span>
           <div class="preview-actions">

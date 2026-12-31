@@ -174,7 +174,18 @@ def check_preview_parts(page, calls):
     page.evaluate("qa.text=Array.from({length: 100}, (_,i)=>'条目'+i).join('\\n')")
     press('Space')
     expect(content).to_be_visible()
-    original = content.evaluate('el=>{el.scrollTop=el.scrollHeight;return el.scrollTop}')
+    press('PageDown')
+    expect(content).to_be_focused()
+    expect(content).to_have_css('outline-width', '2px')
+    page.wait_for_function("document.activeElement.scrollTop > 0")
+    press('Home')
+    page.wait_for_function("document.activeElement.scrollTop === 0")
+    press('End')
+    page.wait_for_function("""() => {
+      const el = document.activeElement;
+      return el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+    }""")
+    original = content.evaluate('el=>el.scrollTop')
     press('Alt')
     expect(pick).to_have_count(80)
     expect(panel).to_contain_text('仅显示前 80 项')
