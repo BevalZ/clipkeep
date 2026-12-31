@@ -6,6 +6,7 @@ import ClipIcon from "./ClipIcon.vue";
 const props = defineProps<{ groups: Group[] }>();
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLDialogElement>();
+const reviewList = ref<HTMLDivElement>();
 const review = shallowRef<DuplicatePreview>();
 const deleting = ref(false);
 const deleted = ref<number>();
@@ -31,6 +32,7 @@ function describe(item: DuplicateItem) {
 }
 
 async function scan() {
+  reviewList.value?.focus({ preventScroll: true });
   review.value = undefined;
   error.value = "";
   request = "dedup-" + crypto.getRandomValues(new Uint32Array(3)).join("-");
@@ -47,6 +49,7 @@ async function scan() {
 async function confirm(event: MouseEvent) {
   const current = review.value;
   if (event.detail > 1 || !current?.deleteCount || !current.revision || deleting.value) return;
+  reviewList.value?.focus({ preventScroll: true });
   deleting.value = true;
   try {
     const result = await api.clearDuplicates(current.revision);
@@ -64,6 +67,8 @@ async function confirm(event: MouseEvent) {
     stale.value = false;
     error.value = "清理失败，请重新检查：" + String(e);
   } finally {
+    // A changed revision can replace the list before the browser clamps its old scroll offset.
+    if (reviewList.value) reviewList.value.scrollTop = 0;
     deleting.value = false;
   }
 }
@@ -92,7 +97,7 @@ onBeforeUnmount(() => {
         全部历史 · {{ review.groups.length }} 组重复，将永久删除 {{ review.deleteCount }} 条
       </strong>
     </header>
-    <div class="review" tabindex="0" autofocus>
+    <div ref="reviewList" class="review" tabindex="0" autofocus>
       <p v-if="stale" role="alert" class="warning">记录已变化，未删除。请核对新预览后再确认。</p>
       <p v-if="error" role="alert" class="warning">{{ error }}</p>
       <p v-else-if="deleted !== undefined" class="result" role="status">已删除 {{ deleted }} 条重复记录</p>

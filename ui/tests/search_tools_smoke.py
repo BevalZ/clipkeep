@@ -55,6 +55,7 @@ mockIPC(async (cmd,args={}) => {
 def check_duplicates(page, search, button):
     press = page.keyboard.press
     dialog = page.get_by_role('dialog', name='一键清除重复')
+    review = dialog.locator('.review')
     confirm = dialog.get_by_role('button', name='确认清理全部')
 
     def confirmations():
@@ -118,16 +119,23 @@ def check_duplicates(page, search, button):
     assert confirmations() == []
     page.evaluate('qa.noDuplicates=false;qa.stale=true')
     trigger.click()
+    expect(confirm).to_be_enabled()
+    assert review.evaluate('el=>{el.scrollTop=el.scrollHeight; return el.scrollTop>0}')
     confirm.press('Enter')
     expect(dialog).to_contain_text('记录已变化，未删除')
     expect(confirm).to_be_enabled()
+    expect(review).to_be_focused()
+    expect(review.get_by_role('alert')).to_be_in_viewport(ratio=1)
+    assert review.evaluate('el=>el.scrollTop') == 0
     assert confirmations() == ['review']
     confirm.press('Space')
     expect(dialog.get_by_role('button', name='清理中…')).to_be_disabled()
+    expect(review).to_be_focused()
     press('Escape')
     expect(dialog).to_be_visible()
     page.evaluate('qa.finishClear(2)')
     expect(dialog).to_contain_text('已删除 2 条重复记录')
+    expect(review).to_be_focused()
     expect(confirm).to_have_count(0)
     assert confirmations() == ['review','new']
     press('Escape')
@@ -141,6 +149,7 @@ def check_duplicates(page, search, button):
     press('Enter')
     confirm.click()
     expect(dialog).to_contain_text('写入失败')
+    expect(review).to_be_focused()
     expect(confirm).to_have_count(0)
     press('Escape')
     expect(dialog).to_have_count(0)
@@ -152,6 +161,7 @@ def check_duplicates(page, search, button):
     page.evaluate('qa.scanFails=false;qa.holdReview=true')
     dialog.get_by_role('button', name='重新预览').click()
     page.wait_for_function('!!qa.finishReview')
+    expect(review).to_be_focused()
     page.evaluate('qa.emit("window-hidden")')
     expect(dialog).to_have_count(0)
     page.evaluate('qa.finishReview({groups:[],deleteCount:0});qa.emit("window-shown",false)')
