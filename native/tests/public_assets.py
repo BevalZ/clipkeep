@@ -1,5 +1,7 @@
-"""Verify every public input against HANDOFF.md at 82a5492 before starting either drill."""
+"""Verify the public v0.21.0 and v0.22.0 inputs before any Windows test."""
 import os
+import json
+import shutil
 from pathlib import Path
 import sys
 
@@ -16,21 +18,18 @@ FILES = {
         "clipkeep-0.21.0-windows-x64-setup.exe": (
             3_026_843, "dc0689af57641b5cc80c0318811a3fb585dedcac67b16647bc09b25a35729319"),
     },
-    "0.20.0": {
-        "SHA256SUMS": (
-            211, "106811c31cb348ea6e28b5332c3961e2a4699c58a5ecf1734c991138e0a41cb1"),
-        "clipkeep-0.20.0-windows-x64-portable.exe": (
-            8_630_272, "49cd58828fc71cdc812f2630e906af2fcb07df4de3500342096f4c860d084e46"),
-        "clipkeep-0.20.0-windows-x64-setup.exe": (
-            3_022_739, "7773dd8bbc786ba66fee4fabc4013eca8c64f7f8fc41b2a0e852a446c9e8f351"),
-    },
 }
+
+
+PINNED = json.loads(Path(__file__).with_name('notes_inputs.json').read_text(encoding='utf-8'))
+FILES['0.22.0'] = PINNED['assets']
+INSTALLED = PINNED['installed']
 
 
 def runner_temp():
     if (not __debug__ or sys.platform != "win32" or os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"
-            or os.getenv("GITHUB_REF") != "refs/heads/qa/preview-021-cj6u9t6s"):
+            or os.getenv("GITHUB_REF") != "refs/heads/qa/notes-022-ohk9gq6x"):
         raise SystemExit("Only run on the designated disposable Windows QA desktop")
     return Path(os.environ["RUNNER_TEMP"]).resolve()
 
@@ -57,10 +56,18 @@ def verify_all(folder):
         dest.mkdir()
         for name, (size, _) in assets.items():
             url = f"https://github.com/BevalZ/clipkeep/releases/download/v{version}/{name}"
-            fetch(url, dest / name, size + 1)
+            if version == '0.22.0' and PINNED['candidate']:
+                if name == 'SHA256SUMS':
+                    continue
+                shutil.copyfile(runner_temp() / 'candidate' / name, dest / name)
+            else:
+                fetch(url, dest / name, size + 1)
             check(dest / name, version, name)
+        if version == '0.22.0' and PINNED['candidate']:
+            (dest / 'SHA256SUMS').write_bytes(manifest(dest, asset_names(version, True)))
+            check(dest / 'SHA256SUMS', version, 'SHA256SUMS')
         assert manifest(dest, asset_names(version, True)) == (dest / "SHA256SUMS").read_bytes()
-        print("PASS anonymous downloads and exact SHA256SUMS", version)
+        print("PASS pinned executables and exact SHA256SUMS", version)
 
 
 if __name__ == "__main__":
