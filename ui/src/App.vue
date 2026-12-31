@@ -1564,6 +1564,7 @@ async function savePreview() {
   const text = draftText.value;
   previewBusy.value = true;
   editError.value = "";
+  editorEl.value?.focus({ preventScroll: true });
   try {
     await api.updateClipText(id, text);
     if (generation !== previewGeneration) return;
@@ -3247,7 +3248,7 @@ onUnmounted(() => {
         </span>
         <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" :aria-label="editing ? '取消编辑' : '关闭'" :disabled="(showOcr || splitting) && (transferBusy || ocrBusy)" @click="showOcr || splitting ? exitPreview() : closePreview()"><ClipIcon name="close" /></button>
       </header>
-      <div v-if="previewError || editError" class="preview-error" role="alert">{{ previewError || editError }}</div>
+      <div v-if="previewError || editError" id="preview-error" class="preview-error" role="alert">{{ previewError || editError }}</div>
       <div v-if="ocrError || (!splitting && ocrValidation)" class="preview-error" role="alert">{{ ocrError || ocrValidation }}</div>
       <PreviewParts :copy-only="copyMode" v-if="splitting && !previewBusy" ref="partsPanel" :text="ocrDraft?.text ?? fullText"
                     :busy="transferBusy" :error="partError" :message="partMessage" @transfer="transferPart" />
@@ -3302,7 +3303,8 @@ onUnmounted(() => {
           <button type="button" class="color-copy-btn" :title="`复制 ${previewColorVariants.hsl}`" @click="copyPlainText(previewColorVariants.hsl, ' HSL')">HSL</button>
         </div>
         <div v-if="previewBusy && !fullText" class="preview-loading">正在读取全文…</div>
-        <textarea v-else-if="editing" ref="editorEl" v-model="draftText" class="preview-editor" aria-label="编辑文本" spellcheck="false"></textarea>
+        <textarea v-else-if="editing" ref="editorEl" v-model="draftText" class="preview-editor" aria-label="编辑文本" spellcheck="false"
+                  :readonly="previewBusy" :aria-describedby="editError ? 'preview-error' : undefined"></textarea>
         <pre v-else class="preview-content" title="双击或按 F2 编辑文本" @dblclick.left="startEditing">{{ previewDisplayText }}</pre>
         <footer class="preview-foot">
           <span>{{ editing ? 'Ctrl+Enter 保存 · Esc 取消' : 'Space / Esc 关闭 · 可选区复制' }}</span>
@@ -3310,7 +3312,7 @@ onUnmounted(() => {
             <button v-if="!editing && previewUrl" class="preview-action secondary" :title="previewUrl + ' (Ctrl+O)'" @click="openUrl(previewUrl)"><ClipIcon name="external-link" class="tiny" />打开链接</button>
             <button v-if="!editing && previewJsonValue !== null" class="preview-action secondary" @click="jsonFormatted = !jsonFormatted">{{ jsonFormatted ? '查看原文' : '格式化 JSON' }}</button>
             <button v-if="!editing && previewJsonValue !== null && jsonFormatted" class="preview-action secondary" @click="copyPlainText(previewDisplayText, '格式化 JSON')">复制格式化</button>
-            <button v-if="editing" class="preview-action" :disabled="previewBusy" @click="savePreview">保存</button>
+            <button v-if="editing" class="preview-action" :disabled="previewBusy" @click="savePreview">{{ previewBusy ? '保存中…' : '保存' }}</button>
             <button v-else class="preview-action" :disabled="previewBusy || !!previewError" title="编辑 (F2)" @click="startEditing()">编辑</button>
           </div>
         </footer>

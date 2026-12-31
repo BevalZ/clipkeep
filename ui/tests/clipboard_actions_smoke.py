@@ -43,9 +43,9 @@ mockIPC(async (cmd, args = {}) => {
     return count;
   }
   if (cmd === 'paste_text_file') return;
-  if (cmd === qa.delayDetails) {
-    qa.delayDetails = null;
-    await new Promise(resolve => { qa.resumeDetails = resolve; });
+  if (cmd === qa.delayCommand) {
+    qa.delayCommand = null;
+    await new Promise(resolve => { qa.resumeCommand = resolve; });
   }
   if (cmd === 'preview_template') return {text:'您好，申请已于 2026-12-22 受理。', cursorMoves:0, masked:false};
   if (cmd === 'get_note' && qa.noteError) throw qa.noteError;
@@ -237,8 +237,17 @@ with sync_playwright() as playwright:
     page.keyboard.press('F2')
     expect(editor).to_be_focused()
     editor.fill('修改后的正文')
-    editor.press('Control+Enter')
-    expect(panel).to_contain_text('保存文本失败')
+    page.evaluate("qa.delayCommand = 'update_clip_text'")
+    panel.get_by_role('button', name='保存', exact=True).click()
+    expect(panel.get_by_role('button', name='保存中…')).to_be_disabled()
+    expect(editor).to_be_focused()
+    expect(editor).not_to_be_editable()
+    page.keyboard.insert_text('未提交的内容')
+    page.keyboard.press('Control+Enter')
+    page.evaluate('qa.resumeCommand()')
+    expect(editor).to_have_accessible_description('保存文本失败')
+    expect(editor).to_be_editable()
+    expect(editor).to_be_focused()
     expect(editor).to_have_value('修改后的正文')
     page.evaluate('qa.writeError=false')
     editor.press('Control+Enter')
@@ -420,18 +429,18 @@ with sync_playwright() as playwright:
         page.get_by_text('备注与模板', exact=True).click()
 
     for command in ('get_note', 'preview_template', 'set_details'):
-        page.evaluate('cmd => { qa.delayDetails = cmd; qa.resumeDetails = null; }', command)
+        page.evaluate('cmd => { qa.delayCommand = cmd; qa.resumeCommand = null; }', command)
         reopen_note()
         if command == 'preview_template':
             details.get_by_text('预览展开结果', exact=True).click()
         elif command == 'set_details':
             details.get_by_text('保存', exact=True).click()
-        page.wait_for_function('!!qa.resumeDetails')
+        page.wait_for_function('!!qa.resumeCommand')
         page.keyboard.press('Escape')
         reopen_note()
         note.fill('新草稿')
         page.evaluate('''async () => {
-            qa.resumeDetails();
+            qa.resumeCommand();
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         }''')
         expect(note).to_have_value('新草稿')
