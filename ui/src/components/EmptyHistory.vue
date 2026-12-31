@@ -51,7 +51,9 @@ const message = computed(() => {
 
 <template>
   <li class="empty" :aria-busy="loading">
-    <span class="empty-icon"><ClipIcon :name="message.icon" /></span>
+    <span class="empty-icon" :class="{ danger: error && !loading && !choosing }">
+      <ClipIcon :name="message.icon" />
+    </span>
     <div :role="error ? 'status' : undefined">
       <strong>{{ message.title }}</strong>
       <p v-if="message.hint">{{ message.hint }}</p>
@@ -87,6 +89,10 @@ const message = computed(() => {
   color: var(--accent);
   background: var(--accent-soft);
   border-radius: var(--r-lg);
+}
+.empty-icon.danger {
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 .empty-icon svg { width: 21px; height: 21px; }
 strong { font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
