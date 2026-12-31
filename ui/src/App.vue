@@ -250,6 +250,7 @@ const templatePreviewResult = shallowRef<TemplatePreview | null>(null);
 const templatePreviewError = ref("");
 const templatePreviewBusy = ref(false);
 const noteInput = ref<HTMLInputElement | null>(null);
+const noteCancel = ref<HTMLButtonElement | null>(null);
 const detailsError = ref("");
 const detailsBusy = ref(false);
 const pinDrag = ref<number | null>(null);
@@ -1935,6 +1936,9 @@ async function editDetails(c: Clip) {
   noteDraft.value = "";
   detailsError.value = "";
   detailsBusy.value = true;
+  nextTick(() => {
+    if (details.value === c && detailsBusy.value) noteCancel.value?.focus();
+  });
   try {
     const note = await api.getNote(c.id);
     if (details.value !== c) return;
@@ -3320,7 +3324,7 @@ onUnmounted(() => {
         </template>
         <p v-if="detailsError" role="alert" class="group-editor-error">{{ detailsError }}</p>
         <div class="delete-modal-actions">
-          <button class="group-cancel" type="button" @click="closeDetails">取消</button>
+          <button ref="noteCancel" class="group-cancel" type="button" @click="closeDetails">取消</button>
           <button class="group-submit" type="submit" :disabled="detailsBusy">保存</button>
         </div>
       </form>
