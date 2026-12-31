@@ -6,6 +6,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
+#[cfg(unix)]
+use std::io;
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(unix)]
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub const AUDIT_CAPACITY: usize = 100;
@@ -89,6 +95,7 @@ pub struct Broker {
     selections: HashMap<String, Selection>,
     desktop_selection: Option<Selection>,
     pending: HashMap<String, PendingConfirmation>,
+    resolutions: HashMap<String, Result<Confirmation, BrokerError>>,
     audit: AuditLog,
 }
 
@@ -139,6 +146,7 @@ impl Broker {
         self.selections.clear();
         self.desktop_selection = None;
         self.pending.clear();
+        self.resolutions.clear();
         if !enabled {
             self.audit.push(AuditRecord {
                 at_ms: now_ms,
@@ -272,12 +280,19 @@ impl Broker {
         self.audit.push(AuditRecord {
             at_ms: now_ms,
             connection: "session".into(),
-            tool: "history_list".into(),
-            permission: "history.list".into(),
+            tool: "history_read_selected".into(),
+            permission: "history.text".into(),
             decision: AuditDecision::Rejected,
             result: "awaiting_confirmation",
         });
         Ok(confirmation)
+    }
+
+    pub fn take_resolution(
+        &mut self,
+        request_id: &str,
+    ) -> Option<Result<Confirmation, BrokerError>> {
+        self.resolutions.remove(request_id)
     }
 
     pub fn approve(&mut self, request_id: &str, now_ms: i64) -> Result<Confirmation, BrokerError> {
@@ -285,35 +300,39 @@ impl Broker {
             .pending
             .remove(request_id)
             .ok_or(BrokerError::ConfirmationMissing)?;
-        if pending.created.elapsed() > CONFIRMATION_TTL {
-            return Err(BrokerError::ConfirmationExpired);
-        }
-        self.require_authenticated(&pending.confirmation.connection)?;
-        self.audit.push(AuditRecord {
-            at_ms: now_ms,
-            connection: "session".into(),
-            tool: "history_list".into(),
-            permission: "history.list".into(),
-            decision: AuditDecision::Approved,
-            result: "approved",
-        });
-        Ok(pending.confirmation)
+        let result = if pending.created.elapsed() > CONFIRMATION_TTL {
+            Err(BrokerError::ConfirmationExpired)
+        } else {
+            self.require_authenticated(&pending.confirmation.connection)?;
+            self.audit.push(AuditRecord {
+                at_ms: now_ms,
+                connection: "session".into(),
+                tool: "history_read_selected".into(),
+                permission: "history.text".into(),
+                decision: AuditDecision::Approved,
+                result: "approved",
+            });
+            Ok(pending.confirmation)
+        };
+        self.resolutions.insert(request_id.into(), result.clone());
+        result
     }
 
     pub fn reject(&mut self, request_id: &str, now_ms: i64) -> Result<(), BrokerError> {
-        let pending = self
+        let _pending = self
             .pending
             .remove(request_id)
             .ok_or(BrokerError::ConfirmationMissing)?;
         self.audit.push(AuditRecord {
             at_ms: now_ms,
             connection: "session".into(),
-            tool: "history_list".into(),
-            permission: "history.list".into(),
+            tool: "history_read_selected".into(),
+            permission: "history.text".into(),
             decision: AuditDecision::Rejected,
             result: "rejected",
         });
-        let _ = pending;
+        self.resolutions
+            .insert(request_id.into(), Err(BrokerError::Revoked));
         Ok(())
     }
 
@@ -349,6 +368,37 @@ fn nonce(prefix: &str) -> String {
 }
 
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
+
+#[cfg(unix)]
+pub fn bind_local_listener(data_dir: &Path) -> io::Result<UnixListener> {
+    let run_dir = data_dir.join("mcp");
+    std::fs::create_dir_all(&run_dir)?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&run_dir, std::fs::Permissions::from_mode(0o700))?;
+    let path = run_dir.join("clipferry.sock");
+    match std::fs::remove_file(&path) {
+        Ok(()) | Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let listener = UnixListener::bind(&path)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+#[cfg(unix)]
+pub fn peer_is_current_user(stream: &UnixStream) -> bool {
+    let Ok(cred) = stream.peer_cred() else {
+        return false;
+    };
+    // The socket directory is private as a second line of defence. Peer credentials
+    // prevent another local account from using a copied socket path.
+    cred.uid() == unsafe { libc::geteuid() }
+}
+
+#[cfg(not(unix))]
+pub fn peer_is_current_user() -> bool {
+    false
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -401,8 +451,11 @@ pub fn parse_rpc_request(line: &[u8]) -> Result<RpcRequest, &'static str> {
         }
         "tools/call" => {
             let params = request.params.as_ref().ok_or("invalid_request")?;
-            serde_json::from_value::<ToolCallParams>(params.clone())
+            let call = serde_json::from_value::<ToolCallParams>(params.clone())
                 .map_err(|_| "invalid_request")?;
+            if call.name != "history_read_selected" {
+                return Err("invalid_request");
+            }
         }
         _ => return Err("method_not_found"),
     }
@@ -430,8 +483,8 @@ pub fn rpc_result(id: Value, result: Value) -> RpcResponse {
 pub fn advertised_tools() -> Value {
     serde_json::json!({
         "tools": [{
-            "name": "history_list",
-            "description": "列出用户在 ClipFerry 中明确手选的文本记录引用。读取前需要本机确认。",
+            "name": "history_read_selected",
+            "description": "读取用户在 ClipFerry 中明确手选的文本记录。每次读取需要本机确认。",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
@@ -540,7 +593,7 @@ mod tests {
         );
         assert_eq!(parse_rpc_request(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"clipboard_write_text"}}"#), Err("invalid_request"));
         let response = serde_json::to_string(&advertised_tools()).unwrap();
-        assert!(response.contains("history_list"));
+        assert!(response.contains("history_read_selected"));
         assert!(!response.contains("clipboard_write_text"));
     }
 

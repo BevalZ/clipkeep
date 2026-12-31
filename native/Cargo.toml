@@ -30,6 +30,7 @@ tauri-plugin-dialog = "2.8.2"
 base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"
 getrandom = "0.4.3"
+libc = "0.2"
 local-ip-address = "0.6.13"
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "system-proxy"] }
 sha2 = "0.10.9"
