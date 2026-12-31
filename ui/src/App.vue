@@ -3320,7 +3320,7 @@ onUnmounted(() => {
   gap: 1px;
 }
 @media (max-width: 370px) {
-  .primary-tab { width: 30px; padding: 5px 7px; }
+  .primary-tab { width: 30px; padding: 5px 6px; }
   .primary-tab span { display: none; }
   .group-trigger { max-width: 96px; }
 }
