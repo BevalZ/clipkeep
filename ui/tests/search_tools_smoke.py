@@ -546,6 +546,15 @@ with sync_playwright() as p:
     expect(page.locator('.preview-panel')).to_have_count(0)
     assert not pastes()
 
+    # Removing the only chip should trigger just the empty query's own reload.
+    search.fill('/img ')
+    expect(rows.first).to_be_visible()
+    page.evaluate('qa.calls=[]')
+    button('移除 /img').press('Enter')
+    check_closed('')
+    expect(rows.first).to_be_visible()
+    assert page.evaluate('qa.calls.filter(c=>c.cmd==="list_clips").map(c=>c.args.query)') == ['']
+
     # Wrapped filters leave less room for suggestions in the minimum-size panel.
     for suffix, name in [('/', '搜索指令'), ('#标签', '标签建议')]:
         search.fill('/fav /pin /14d /app:edge /large /note ' + suffix)

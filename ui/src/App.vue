@@ -884,7 +884,10 @@ function pickCommand(item: SlashCommand) {
 }
 
 function removeFilterChip(token: ActiveFilterToken) {
-  query.value = removeActiveToken(query.value, token);
+  const next = removeActiveToken(query.value, token);
+  // The query watcher already reloads immediately for an empty search.
+  if (!next) return clearSearch();
+  query.value = next;
   nextTick(() => {
     searchEl.value?.focus();
     window.clearTimeout(searchTimer);
