@@ -298,6 +298,7 @@ const ocrValidation = computed(() => {
   }
   return "";
 });
+const ocrAlert = computed(() => ocrError.value || (splitting.value ? "" : ocrValidation.value));
 let previewGeneration = 0;
 const previewJsonValue = computed(() =>
   previewClip.value?.kind === "text" && fullText.value ? tryParseJsonContainer(fullText.value) : null,
@@ -3273,7 +3274,7 @@ onUnmounted(() => {
         <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" :aria-label="editing ? '取消编辑' : '关闭'" :disabled="(showOcr || splitting) && (transferBusy || ocrBusy)" @click="showOcr || splitting ? exitPreview() : closePreview()"><ClipIcon name="close" /></button>
       </header>
       <div v-if="previewError || editError" id="preview-error" class="preview-error" role="alert">{{ previewError || editError }}</div>
-      <div v-if="ocrError || (!splitting && ocrValidation)" class="preview-error" role="alert">{{ ocrError || ocrValidation }}</div>
+      <div v-if="ocrAlert" id="ocr-error" class="preview-error" role="alert">{{ ocrAlert }}</div>
       <PreviewParts :copy-only="copyMode" v-if="splitting && !previewBusy" ref="partsPanel" :text="ocrDraft?.text ?? fullText"
                     :busy="transferBusy" :error="partError" :message="partMessage" @transfer="transferPart" />
       <template v-if="previewClip.kind === 'image'">
@@ -3281,6 +3282,7 @@ onUnmounted(() => {
         <div v-if="ocrDraft" v-show="showOcr && !splitting" class="ocr-view">
           <div v-if="preserveExplorerRename" class="preview-loading" role="note">资源管理器正在重命名，键盘仍由它接收。识别结果暂时只读。</div>
           <textarea ref="editorEl" v-model="ocrDraft.text" class="preview-editor" aria-label="OCR 识别结果"
+                    :aria-describedby="ocrAlert ? 'ocr-error' : undefined"
                     :aria-invalid="!!ocrValidation" :readonly="transferBusy || ocrBusy || preserveExplorerRename" spellcheck="false"
                     @copy.prevent="transferOcrResult(false, 'copy')" @cut.prevent="transferOcrResult(false, 'cut')"
                     @input="ocrError = ''; ocrStatus = ''"></textarea>

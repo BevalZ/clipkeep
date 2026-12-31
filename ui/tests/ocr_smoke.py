@@ -288,6 +288,8 @@ with sync_playwright() as p:
     for invalid in ["   \n", "含\0空字符"]:
         editor.fill(invalid)
         expect(alert).to_be_visible()
+        expect(editor).to_have_accessible_description(alert.inner_text())
+        expect(editor).to_have_attribute('aria-invalid', 'true')
         expect(copy).to_be_disabled()
         expect(paste).to_be_disabled()
         page.keyboard.press('Control+Enter')
@@ -308,12 +310,16 @@ with sync_playwright() as p:
 
     # A failed paste keeps the correction and offers an explicit retry.
     editor.fill(expected['draft']['text'])
+    expect(editor).to_have_accessible_description('')
+    expect(editor).to_have_attribute('aria-invalid', 'false')
     editor.dispatch_event('keydown', {'key':'Enter', 'ctrlKey':True, 'isComposing':True})
     editor.dispatch_event('keydown', {'key':'Enter', 'ctrlKey':True, 'repeat':True})
     assert page.evaluate('qa.transfers.length') == 1
     page.evaluate('qa.error="原图片记录已失效"')
     paste.click()
     expect(alert).to_have_text('原图片记录已失效')
+    expect(editor).to_have_accessible_description('原图片记录已失效')
+    expect(editor).to_have_attribute('aria-invalid', 'false')
     expect(editor).to_have_value(expected['draft']['text'])
     expect(editor).to_be_focused()
     expect(panel.get_by_role('status')).to_have_count(0)
@@ -321,6 +327,7 @@ with sync_playwright() as p:
     page.keyboard.press('Control+Enter')
     page.wait_for_function('!!qa.sent')
     expect(panel.get_by_role('status')).to_have_text('正在粘贴…')
+    expect(editor).to_have_accessible_description('')
     expect(editor).to_be_focused()
     expect(paste).to_be_disabled()
     expect(editor).not_to_be_editable()
@@ -435,6 +442,7 @@ with sync_playwright() as p:
     page.evaluate('qa.error="保存失败"')
     save.click()
     expect(alert).to_have_text('保存失败')
+    expect(editor).to_have_accessible_description('保存失败')
     expect(editor).to_have_value('票据号 301\n更正金额 128.50')
     expect(editor).to_be_focused()
     expect(panel.get_by_role('status')).to_have_count(0)
