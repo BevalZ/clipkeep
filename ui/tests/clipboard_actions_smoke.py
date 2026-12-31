@@ -17,6 +17,14 @@ mockIPC(async (cmd, args = {}) => {
   qa.calls.push({cmd, args});
   if (cmd === 'plugin:window|is_visible') return true;
   if (cmd === 'list_groups') return qa.groups ?? [];
+  if (cmd === 'create_group' && qa.holdGroup) return new Promise((resolve, reject) => {
+    qa.finishGroup = ok => {
+      if (!ok) return reject('旧分组保存失败');
+      const group = {id:10, name:args.name};
+      qa.groups.push(group);
+      resolve(group);
+    };
+  });
   if (cmd === 'create_group') throw '无法创建分组 ' + 'x'.repeat(128);
   if (cmd === 'list_clips') return ['甲', '乙', '丙', '图片'].map((preview, i) => ({
     ...qa.details?.[i+1], preview, id:i+1, kind:i === 3 ? 'image' : 'text', size:2048, updatedAt:Date.now(),
@@ -461,6 +469,27 @@ with sync_playwright() as playwright:
     page.keyboard.press('Escape')
     expect(search).to_be_focused()
     assert calls('create_group') == [{'name': '出差'}]
+
+    # Closing a pending save and starting a second group keeps the new form independent.
+    for success in (False, True):
+        page.evaluate('qa.holdGroup = true; qa.finishGroup = null')
+        for name in ('已提交', '新草稿'):
+            page.get_by_role('button', name='选择分组').click()
+            page.get_by_role('button', name='新建分组').click()
+            group_name.fill(name)
+            if name == '已提交':
+                group_name.press('Enter')
+                page.wait_for_function('!!qa.finishGroup')
+                page.keyboard.press('Escape')
+        page.evaluate('''async ok => {
+            qa.finishGroup(ok);
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }''', success)
+        expect(group_name).to_have_value('新草稿')
+        expect(group_name).to_be_focused()
+        expect(group_name).to_have_attribute('aria-invalid', 'false')
+        page.keyboard.press('Escape')
+    expect(page.get_by_title('查看分组（10）')).to_be_visible()
 
     # A long file name must not push either retry action outside the storage card.
     page.evaluate("qa.diskError = 'x'.repeat(110) + '.db'")

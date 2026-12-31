@@ -1738,22 +1738,21 @@ async function saveGroup() {
     groupInput.value?.focus();
     return;
   }
+  const generation = menuGeneration;
   groupEditor.busy = true;
   groupEditor.error = "";
   try {
-    if (groupEditor.mode === "create") {
-      const group = await api.createGroup(name);
-      await reloadGroups();
-      selectScope("group", group.id);
-    } else {
-      await api.renameGroup(groupEditor.groupId, name);
-      await reloadGroups();
-    }
+    let created: Group | undefined;
+    if (groupEditor.mode === "create") created = await api.createGroup(name);
+    else await api.renameGroup(groupEditor.groupId, name);
+    if (windowShown.value) await reloadGroups();
+    if (generation !== menuGeneration || !groupEditor.open) return;
+    if (created) selectScope("group", created.id);
     groupEditor.open = false;
   } catch (error) {
-    groupEditor.error = String(error);
+    if (generation === menuGeneration && groupEditor.open) groupEditor.error = String(error);
   } finally {
-    groupEditor.busy = false;
+    if (generation === menuGeneration) groupEditor.busy = false;
   }
 }
 
