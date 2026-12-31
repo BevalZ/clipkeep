@@ -54,7 +54,8 @@ def check_search(term, body, label):
                 and not ui.find('查看全文 / 编辑 (Space)'))
 
     ui.wait('single image in ' + query, images)
-    press(32)
+    # With a keyword in the focused query, Space continues text entry.
+    ui.click('查看大图 (Space)')
     ui.click('查看文字')
     editor = ui.wait('saved OCR editor', lambda: ui.find('OCR 识别结果', kind=50004))
     actual = value(editor)
