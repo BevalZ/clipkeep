@@ -385,14 +385,44 @@ pub fn bind_local_listener(data_dir: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn peer_is_current_user(stream: &UnixStream) -> bool {
-    let Ok(cred) = stream.peer_cred() else {
-        return false;
+    use std::mem::size_of;
+    use std::os::fd::AsRawFd;
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
     };
-    // The socket directory is private as a second line of defence. Peer credentials
-    // prevent another local account from using a copied socket path.
-    cred.uid() == unsafe { libc::geteuid() }
+    let mut length = size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: `cred` and `length` point to writable values of the size supplied to
+    // getsockopt, and the descriptor belongs to the accepted Unix stream.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred).cast(),
+            &mut length,
+        )
+    };
+    result == 0 && cred.uid == unsafe { libc::geteuid() }
+}
+
+#[cfg(target_os = "macos")]
+pub fn peer_is_current_user(stream: &UnixStream) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut uid = 0;
+    let mut gid = 0;
+    // SAFETY: both output pointers remain valid for the duration of the syscall.
+    unsafe {
+        libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == libc::geteuid()
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+pub fn peer_is_current_user(_stream: &UnixStream) -> bool {
+    false
 }
 
 #[cfg(not(unix))]
