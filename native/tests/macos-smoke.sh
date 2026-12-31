@@ -51,8 +51,43 @@ stop_app
 start_app
 echo 'MAC-1/3 | arm64 app, initial panel, minimized login, single instance reopen, restart 5/5 | 3 remaining'
 
-# Same-version replacement and rollback. Use the fresh runner profile exclusively.
+# Test the running app, not just NSPasteboard access in a library test.
+offer="$RUNNER_TEMP/offer"
+swiftc native/tests/macos-offer.swift -o "$offer"
+rows() { sqlite3 -readonly -cmd '.timeout 1000' "$db" "SELECT count(*) FROM clips WHERE $1"; }
+expect_copy() {
+  for i in {1..25}; do
+    if [[ $(rows "$1") == 1 ]]; then return; fi
+    sleep 0.1
+  done
+  echo "Expected synthetic clipboard record was not captured" >&2
+  exit 1
+}
+printf '%s' 'fixture-before-opt-in' | pbcopy
+sleep 0.6
+[[ $(rows '1') == 0 ]]
 stop_app
+settings="${db%/*}/settings.json"
+printf '%s' '{"macLocalCapture":true,"captureImages":true,"checkUpdateOnStart":false}' > "$settings"
+start_app
+sleep 0.5
+"$offer" protected
+sleep 0.6
+[[ $(rows '1') == 0 ]]
+if [[ $("$offer" check) == legacy ]]; then
+  printf '%s' '拾贴 CI example' | LC_ALL=en_US.UTF-8 pbcopy
+  expect_copy "kind='text' AND content='拾贴 CI example' AND use_count=1"
+  "$offer" png
+  expect_copy "kind='image' AND width=32 AND height=32 AND use_count=1"
+  [[ $(rows '1') == 2 ]]
+  echo 'MAC-2 | opt-out, protected copy, external text and PNG 4/4 | 4 remaining'
+else
+  echo 'MAC-2 | opt-out and protected copy 2/2 | per-app consent pending on hardware'
+fi
+stop_app
+printf '%s' '{"macLocalCapture":false,"checkUpdateOnStart":false}' > "$settings"
+
+# Same-version replacement and rollback. Use the fresh runner profile exclusively.
 work=$(mktemp -d "$RUNNER_TEMP/clipferry.XXXXXXXX")
 mkdir "$work/Applications" "$work/mount"
 app=$1
