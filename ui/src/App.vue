@@ -267,6 +267,7 @@ const editing = ref(false);
 const jsonFormatted = ref(false);
 const previewBusy = ref(false);
 const previewError = ref("");
+const editError = ref("");
 const editorEl = ref<HTMLTextAreaElement | null>(null);
 const ocrDraft = ref<OcrDraft | null>(null);
 const savedOcrText = ref<string | null>(null);
@@ -1480,6 +1481,7 @@ function discardPreview() {
   previewImageSrc.value = "";
   previewBusy.value = false;
   previewError.value = "";
+  editError.value = "";
   editing.value = false;
   ocrDraft.value = null;
   savedOcrText.value = null;
@@ -1504,6 +1506,13 @@ function exitPreview() {
   nextTick(() => searchEl.value?.focus());
 }
 
+function finishEditing() {
+  editing.value = false;
+  editError.value = "";
+  draftText.value = fullText.value;
+  nextTick(() => previewPanel.value?.focus({ preventScroll: true }));
+}
+
 function closePreview() {
   if (splitting.value) return toggleParts();
   if (showOcr.value) {
@@ -1514,12 +1523,8 @@ function closePreview() {
     nextTick(() => previewPanel.value?.focus());
     return;
   }
-  if (editing.value) {
-    editing.value = false;
-    draftText.value = fullText.value;
-  } else {
-    exitPreview();
-  }
+  if (editing.value) finishEditing();
+  else exitPreview();
 }
 
 function startEditing(event?: MouseEvent) {
@@ -1533,6 +1538,7 @@ function startEditing(event?: MouseEvent) {
   const offset = (n: number) => draftText.value.slice(0, n).replace(/\r\n/g, "\n").length;
   const word = source && range && range.startContainer === source.firstChild && range.endContainer === source.firstChild
     ? [offset(range.startOffset), offset(range.endOffset)] : null;
+  editError.value = "";
   editing.value = true;
   nextTick(() => {
     const editor = editorEl.value;
@@ -1557,15 +1563,15 @@ async function savePreview() {
   const id = previewClip.value.id;
   const text = draftText.value;
   previewBusy.value = true;
-  previewError.value = "";
+  editError.value = "";
   try {
     await api.updateClipText(id, text);
     if (generation !== previewGeneration) return;
     fullText.value = text;
-    editing.value = false;
+    if (editing.value) finishEditing();
     flash("文本已更新");
   } catch (e) {
-    if (generation === previewGeneration) previewError.value = String(e);
+    if (generation === previewGeneration) editError.value = String(e);
   } finally {
     if (generation === previewGeneration) previewBusy.value = false;
   }
@@ -3241,7 +3247,7 @@ onUnmounted(() => {
         </span>
         <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" :aria-label="editing ? '取消编辑' : '关闭'" :disabled="(showOcr || splitting) && (transferBusy || ocrBusy)" @click="showOcr || splitting ? exitPreview() : closePreview()"><ClipIcon name="close" /></button>
       </header>
-      <div v-if="previewError" class="preview-error" role="alert">{{ previewError }}</div>
+      <div v-if="previewError || editError" class="preview-error" role="alert">{{ previewError || editError }}</div>
       <div v-if="ocrError || (!splitting && ocrValidation)" class="preview-error" role="alert">{{ ocrError || ocrValidation }}</div>
       <PreviewParts :copy-only="copyMode" v-if="splitting && !previewBusy" ref="partsPanel" :text="ocrDraft?.text ?? fullText"
                     :busy="transferBusy" :error="partError" :message="partMessage" @transfer="transferPart" />
