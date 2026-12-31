@@ -40,6 +40,8 @@ mockIPC(async (cmd, args = {}) => {
     qa.details[args.id] = args;
     return emit('clips-changed');
   }
+  if (qa.diskError && (cmd === 'get_storage_usage' || cmd === 'preview_expiry')) throw qa.diskError;
+  if (cmd === 'get_storage_usage') return {ordinaryBytes:0,protectedBytes:0,databaseBytes:0};
   if (cmd === 'preview_expiry') return {count:3,imageCount:1,totalBytes:4096};
   if (cmd === 'save_selection') return true;
   if (cmd === 'get_settings') return {mcpSupported:qa.mcpSupported, settings:structuredClone(qa.settings),
@@ -359,12 +361,26 @@ with sync_playwright() as playwright:
     page.get_by_text('粘贴并删除', exact=True).click()
     assert calls('paste_clip')[-1] == {'id': 3, 'remove': True}
 
+    # A long file name must not push either retry action outside the storage card.
+    page.evaluate("qa.diskError = 'x'.repeat(110) + '.db'")
     page.get_by_title('设置', exact=True).click()
+    page.get_by_text('30', exact=True).click()
+    expect(page.locator('.storage-unavailable')).to_have_count(2)
+    page.evaluate('qa.diskError = null')
+    for message, action in [('读取存储用量失败', '重试读取存储用量'), ('估算失败', '重试估算清理范围')]:
+        failure = page.locator('.storage-unavailable').filter(has_text=message)
+        expect(failure).to_contain_text('.db')
+        assert failure.evaluate('el=>el.scrollWidth<=el.clientWidth')
+        retry = failure.get_by_role('button', name=action)
+        failure.scroll_into_view_if_needed()
+        expect(retry).to_be_in_viewport(ratio=1)
+        retry.click()
+    expect(page.get_by_text('普通历史已用')).to_be_visible()
+    expect(page.get_by_text('预计清理 3 条', exact=False)).to_be_visible()
+    assert not calls('update_settings')
     page.get_by_label('应用程序文件名').fill(r'C:\Apps\KeePass.exe')
     page.locator('form').get_by_text('添加', exact=True).click()
     expect(page.get_by_text('KeePass.exe', exact=True)).to_be_visible()
-    page.get_by_text('30', exact=True).click()
-    expect(page.get_by_text('预计清理 3 条', exact=False)).to_be_visible()
     assert calls('preview_expiry')[-1] == {'days': 30}
     assert len(calls('update_settings')) == 1
     page.get_by_text('保存并永久删除 30 天前的普通历史').click()

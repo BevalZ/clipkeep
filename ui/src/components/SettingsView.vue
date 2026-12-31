@@ -690,7 +690,7 @@ onBeforeUnmount(() => {
           </template>
           <div v-else-if="storageError" class="storage-unavailable" role="alert">
             <span>{{ storageError }}</span>
-            <button class="btn" @click="refreshStorageUsage">重试</button>
+            <button class="btn" aria-label="重试读取存储用量" @click="refreshStorageUsage">重试</button>
           </div>
           <p v-else class="storage-loading" role="status">正在读取存储用量…</p>
         </div>
@@ -715,7 +715,10 @@ onBeforeUnmount(() => {
             <template v-else>
               <div v-if="daysDraft" class="desc" aria-live="polite">
                 <template v-if="expiry">预计清理 {{ expiry.count }} 条，含 {{ expiry.imageCount }} 张图片，约 {{ formatBytes(expiry.totalBytes) }}。</template>
-                <button v-else-if="expiryError" class="btn" @click="expiryRevision++">{{ expiryError }} · 重试</button>
+                <div v-else-if="expiryError" class="storage-unavailable">
+                  <span>{{ expiryError }}</span>
+                  <button class="btn" aria-label="重试估算清理范围" @click="expiryRevision++">重试</button>
+                </div>
                 <template v-else>正在估算清理范围…</template>
               </div>
               <button class="btn" :disabled="!!daysDraft && !expiry" :class="{ danger: daysDraft > 0 }" @click="save({ retentionDays: daysDraft })">{{ daysDraft ? `保存并永久删除 ${daysDraft} 天前的普通历史` : '关闭按天清理' }}</button>
@@ -1078,6 +1081,7 @@ h3.danger-heading { color: var(--danger); }
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  overflow-wrap: anywhere;
   color: var(--danger);
   font-size: var(--fs-sm);
 }
