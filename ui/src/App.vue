@@ -2247,7 +2247,7 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault();
     return;
   }
-  if (e.target instanceof HTMLButtonElement && e.target.matches(".filter-trigger, .back-to-top") &&
+  if (e.target instanceof HTMLButtonElement && e.target.matches(".filter-trigger, .back-to-top, .clear") &&
       (e.key === "Enter" || e.key === " ")) return;
   if (ctrl && key === "f" && !picked.value.length && !preserveExplorerRename.value) {
     e.preventDefault();
@@ -2370,7 +2370,7 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === "PageDown") move(8);
   else if (e.key === "PageUp") move(-8);
   else if (e.key === "Enter" && !ctrl) e.shiftKey ? copyOnly(current) : paste(current);
-  else if (e.key === "Tab" && !ctrl) {
+  else if (e.key === "Tab" && !ctrl && !(e.target instanceof HTMLElement && e.target.closest(".search"))) {
     e.preventDefault();
     cycleTab(e.shiftKey ? -1 : 1);
     return;
