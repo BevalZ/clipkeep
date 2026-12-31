@@ -1394,7 +1394,7 @@ async function openImageText() {
     if (!ocrDraft.value) savedOcrText.value = result.revision ? result.text : null;
     ocrDraft.value = result;
     showOcr.value = true;
-    if (!preserveExplorerRename.value) nextTick(() => editorEl.value?.focus());
+    if (!preserveExplorerRename.value) nextTick(() => editorEl.value?.focus({ preventScroll: true }));
   } catch (e) {
     if (generation === previewGeneration) ocrError.value = String(e);
   } finally {
@@ -3271,8 +3271,8 @@ onUnmounted(() => {
       <PreviewParts :copy-only="copyMode" v-if="splitting && !previewBusy" ref="partsPanel" :text="ocrDraft?.text ?? fullText"
                     :busy="transferBusy" :error="partError" :message="partMessage" @transfer="transferPart" />
       <template v-if="previewClip.kind === 'image'">
-        <!-- Retain native undo, caret and scroll position while picking from a draft. -->
-        <div v-if="showOcr && ocrDraft" v-show="!splitting" class="ocr-view">
+        <!-- Preserve undo, selection and scroll while comparing the image or picking parts. -->
+        <div v-if="ocrDraft" v-show="showOcr && !splitting" class="ocr-view">
           <div v-if="preserveExplorerRename" class="preview-loading" role="note">资源管理器正在重命名，键盘仍由它接收。识别结果暂时只读。</div>
           <textarea ref="editorEl" v-model="ocrDraft.text" class="preview-editor" aria-label="OCR 识别结果"
                     :aria-invalid="!!ocrValidation" :readonly="transferBusy || ocrBusy || preserveExplorerRename" spellcheck="false"
@@ -3295,7 +3295,7 @@ onUnmounted(() => {
             </div>
           </footer>
         </div>
-        <template v-else>
+        <template v-if="!showOcr">
           <div v-if="previewBusy && !previewImageSrc" class="preview-loading">正在加载原图…</div>
           <div v-else-if="previewImageSrc" class="preview-image-stage"
             :title="canOpenImageText ? '双击编辑图片文字' : undefined" @dblclick.left="canOpenImageText && openImageText()">

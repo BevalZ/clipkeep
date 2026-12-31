@@ -245,7 +245,14 @@ with sync_playwright() as p:
     assert page.evaluate('qa.transfers') == [expected]
 
     # Compare with the image, then resume the same edit without running OCR again.
+    long_draft = '票据核对 128.00\n' * 60
+    editor.fill(long_draft)
+    editor.evaluate('el=>{el.setSelectionRange(182,186,"backward");el.scrollTop=300}')
+    position = 'el=>[el.selectionStart,el.selectionEnd,el.selectionDirection,el.scrollTop]'
+    before_compare = editor.evaluate(position)
+    assert before_compare[3] > 0
     page.keyboard.press('Escape')
+    expect(editor).to_be_hidden()
     page.keyboard.press('Control+Enter')
     expect(image).to_be_visible()
     paste.focus()
@@ -253,8 +260,10 @@ with sync_playwright() as p:
     expect(image).to_be_visible()
     assert 'paste_clip' not in page.evaluate('qa.calls')
     preview.dblclick()
-    expect(editor).to_have_value(expected['draft']['text'])
     expect(editor).to_be_focused()
+    expect(editor).to_have_value(long_draft)
+    assert editor.evaluate(position) == before_compare
+    editor.fill(expected['draft']['text'])
     assert page.evaluate('qa.reads') == 2
     page.evaluate("qa.emit('rename-safe-mode-changed', true)")
     expect(panel.get_by_role('note')).to_contain_text('暂时只读')
