@@ -239,6 +239,8 @@ with sync_playwright() as p:
     expect(page.get_by_role('button', name='暂停记录')).to_have_attribute('aria-haspopup', 'menu')
     expect(page.get_by_role('button', name='固定窗口')).to_have_attribute('aria-pressed', 'false')
     expect(page.get_by_role('button', name='隐藏窗口')).to_be_visible()
+    rows.first.hover()
+    expect(rows.first.get_by_role('button', name='查看全文 / 编辑 (Space)')).to_be_visible()
 
     def cycle_scope(back=False):
         # Tab in the search area now follows its native controls. Focus a tab
@@ -263,6 +265,7 @@ with sync_playwright() as p:
     expect(rows.first).to_contain_text('记录-1')
     search.fill('长列表')
     expect(rows.first).to_contain_text('记录-1001')
+    expect(page.get_by_role('button', name='清除搜索')).to_be_visible()
     check_scroll_work(page)
     for _ in range(12):
         press('ArrowDown')

@@ -505,7 +505,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="settings">
     <header class="topbar" @mousedown.self.left="api.startDrag()">
-      <button class="icon-btn" title="返回 (Esc)" @click="$emit('back')"><ClipIcon name="back" /></button>
+      <button class="icon-btn" title="返回 (Esc)" aria-label="返回 (Esc)" @click="$emit('back')"><ClipIcon name="back" /></button>
       <ClipIcon name="settings" class="title-icon" /><span class="title" @mousedown.left="api.startDrag()">设置</span>
       <div class="spacer" @mousedown.left="api.startDrag()"></div>
     </header>

@@ -391,6 +391,7 @@ def check_release_notes(page, event):
 
     # The link is pinned to the installed release even when an update is pending.
     page.get_by_role('button', name='设置', exact=True).click()
+    expect(page.get_by_role('button', name='返回 (Esc)')).to_be_visible()
     trigger.click()
     event('update-state', {'kind': 'ready', 'version': '99.0.0'})
     link = dialog.get_by_role('button', name='完整说明')

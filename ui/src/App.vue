@@ -2835,7 +2835,7 @@ onUnmounted(() => {
             @blur="searchFocused = false"
           />
           <span v-if="windowShown && resultCountLabel" class="search-count" aria-live="polite">{{ resultCountLabel }}</span>
-          <button v-if="windowShown && query" class="icon-btn clear" title="清除" @click="query = ''"><ClipIcon name="close" /></button>
+          <button v-if="windowShown && query" class="icon-btn clear" title="清除" aria-label="清除搜索" @click="query = ''"><ClipIcon name="close" /></button>
           <button v-if="showBackToTop && clips.length" class="icon-btn back-to-top" type="button"
             title="回到顶部" aria-label="回到列表顶部" @click="backToTop"><ClipIcon name="back-to-top" /></button>
           <button v-if="windowShown" type="button" class="filter-trigger"
@@ -3039,7 +3039,7 @@ onUnmounted(() => {
               </div>
               <div v-if="!picked.length" class="ops">
                 <button v-if="!fullHistory" class="icon-btn sm" title="定位到历史记录 (Ctrl+J)" aria-label="定位到历史记录" @click.stop="locateClip(c)"><ClipIcon name="locate" /></button>
-                <button class="icon-btn sm" :title="c.kind === 'image' ? '查看大图 (Space)' : '查看全文 / 编辑 (Space)'" @click.stop="openPreview(c)"><ClipIcon name="eye" /></button>
+                <button class="icon-btn sm" :title="c.kind === 'image' ? '查看大图 (Space)' : '查看全文 / 编辑 (Space)'" :aria-label="c.kind === 'image' ? '查看大图 (Space)' : '查看全文 / 编辑 (Space)'" @click.stop="openPreview(c)"><ClipIcon name="eye" /></button>
                 <button
                   class="icon-btn sm star-op"
                   :class="{ active: c.favorite }"
