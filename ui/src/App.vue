@@ -3185,7 +3185,7 @@ onUnmounted(() => {
 
     <section v-if="previewClip" ref="previewPanel" tabindex="-1" class="preview-panel" @compositionstart="cancelAlt" :aria-label="showOcr ? 'OCR 文字预览' : previewClip.kind === 'image' ? '图片预览' : '文本全文预览'">
       <header class="preview-head">
-        <button class="icon-btn" :title="splitting ? '返回原文 (Esc)' : showOcr ? '返回原图 (Esc)' : '返回 (Esc / Space)'" :disabled="(showOcr || splitting) && (transferBusy || ocrBusy)" @click="closePreview"><ClipIcon name="back" /></button>
+        <button class="icon-btn" :title="splitting ? '返回原文 (Esc)' : showOcr ? '返回原图 (Esc)' : '返回 (Esc / Space)'" :aria-label="splitting ? '返回原文 (Esc)' : showOcr ? '返回原图 (Esc)' : '返回 (Esc / Space)'" :disabled="(showOcr || splitting) && (transferBusy || ocrBusy)" @click="closePreview"><ClipIcon name="back" /></button>
         <div class="preview-title">
           <ClipIcon :name="showOcr ? 'file-text' : previewClip.kind === 'image' ? 'image' : editing ? 'edit' : 'file-text'" />
           <span class="preview-title-text">{{ splitting ? '选择片段' : showOcr ? '识别结果' : previewClip.kind === 'image' ? (previewClip.source || '剪贴板图片') : editing ? '编辑文本' : '文本全文' }}</span>
@@ -3196,7 +3196,7 @@ onUnmounted(() => {
           {{ splitting ? '原文' : '拆分' }}<kbd aria-hidden="true">Alt</kbd>
         </button>
         <button v-if="!editing" class="icon-btn" title="定位到历史记录 (Ctrl+J)" aria-label="定位到历史记录" :disabled="transferBusy || ocrBusy" @click="locateClip(previewClip)"><ClipIcon name="locate" /></button>
-        <button v-if="previewClip.kind === 'image' && !showOcr" class="icon-btn" title="另存为 PNG" :disabled="previewBusy || transferBusy" @click="saveSelection(previewClip)"><ClipIcon name="download" /></button>
+        <button v-if="previewClip.kind === 'image' && !showOcr" class="icon-btn" title="另存为 PNG" aria-label="另存为 PNG" :disabled="previewBusy || transferBusy" @click="saveSelection(previewClip)"><ClipIcon name="download" /></button>
         <span v-if="!splitting" class="preview-size" :class="{ 'with-split': canSplit }">
           <template v-if="showOcr">{{ !ocrSaved ? '仅本次预览' : ocrUnchanged ? '已加入搜索' : '修改未保存' }}</template>
           <template v-else-if="previewClip.kind === 'image'">
@@ -3204,7 +3204,7 @@ onUnmounted(() => {
           </template>
           <template v-else>{{ (editing ? draftText.length : fullText.length).toLocaleString() }} 字符</template>
         </span>
-        <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" :disabled="(showOcr || splitting) && (transferBusy || ocrBusy)" @click="showOcr || splitting ? exitPreview() : closePreview()"><ClipIcon name="close" /></button>
+        <button class="icon-btn" :title="editing ? '取消编辑' : '关闭'" :aria-label="editing ? '取消编辑' : '关闭'" :disabled="(showOcr || splitting) && (transferBusy || ocrBusy)" @click="showOcr || splitting ? exitPreview() : closePreview()"><ClipIcon name="close" /></button>
       </header>
       <div v-if="previewError" class="preview-error">{{ previewError }}</div>
       <div v-if="ocrError || (!splitting && ocrValidation)" class="preview-error" role="alert">{{ ocrError || ocrValidation }}</div>
