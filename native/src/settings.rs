@@ -93,6 +93,8 @@ pub struct Settings {
     pub check_update_on_start: bool,
     pub paste_image_as_file: bool,
     pub confirm_delete: bool,
+    /// Keep the local MCP bridge disabled until the user explicitly enables it.
+    pub mcp_enabled: bool,
 }
 
 /// Only user-editable fields cross IPC; omitted fields keep their current values.
@@ -123,6 +125,7 @@ pub struct SettingsPatch {
     check_update_on_start: Option<bool>,
     paste_image_as_file: Option<bool>,
     confirm_delete: Option<bool>,
+    mcp_enabled: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -164,6 +167,7 @@ impl SettingsPatch {
                 .paste_image_as_file
                 .unwrap_or(current.paste_image_as_file),
             confirm_delete: self.confirm_delete.unwrap_or(current.confirm_delete),
+            mcp_enabled: self.mcp_enabled.unwrap_or(current.mcp_enabled),
             ..current.clone()
         }
     }
@@ -203,6 +207,7 @@ impl Default for Settings {
             check_update_on_start: true,
             paste_image_as_file: false,
             confirm_delete: true,
+            mcp_enabled: false,
         }
     }
 }

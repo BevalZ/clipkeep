@@ -71,6 +71,7 @@ export interface Settings {
   checkUpdateOnStart: boolean;
   pasteImageAsFile: boolean;
   confirmDelete: boolean;
+  mcpEnabled: boolean;
 }
 
 export interface DuplicateItem {
