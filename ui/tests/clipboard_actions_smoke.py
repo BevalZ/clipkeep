@@ -47,6 +47,7 @@ mockIPC(async (cmd, args = {}) => {
     qa.delayCommand = null;
     await new Promise(resolve => { qa.resumeCommand = resolve; });
   }
+  if (cmd === 'preview_template' && qa.templateError) throw qa.templateError;
   if (cmd === 'preview_template') return {text:'您好，申请已于 2026-12-22 受理。\n'.repeat(20), cursorMoves:0, masked:false};
   if (cmd === 'get_note' && qa.noteError) throw qa.noteError;
   if (cmd === 'get_note') return qa.details?.[args.id]?.note ?? null;
@@ -441,6 +442,30 @@ with sync_playwright() as playwright:
     assert details.locator('.details-body').evaluate('el=>el.scrollHeight>el.clientHeight && el.scrollWidth<=el.clientWidth')
     expect(details.get_by_text('取消', exact=True)).to_be_in_viewport(ratio=1)
     assert calls('preview_template') == [{'id': 1}]
+    template = details.get_by_label('作为文本模板')
+    template.uncheck()
+    expect(result).to_have_count(0)
+    template.check()
+    expect(result).to_have_count(0)
+    page.evaluate("qa.templateError = '无法展开变量'")
+    expand.click()
+    expect(error).to_have_text('无法展开变量')
+    template.uncheck()
+    expect(error).to_have_count(0)
+    template.check()
+    page.evaluate("qa.templateError = null; qa.delayCommand = 'preview_template'; qa.resumeCommand = null")
+    expand.click()
+    page.wait_for_function('!!qa.resumeCommand')
+    template.uncheck()
+    template.check()
+    expect(expand).to_be_enabled()
+    page.evaluate('''async () => {
+        qa.resumeCommand();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }''')
+    expect(result).to_have_count(0)
+    expect(template).to_be_focused()
+    assert len(calls('preview_template')) == 3
     page.get_by_role('dialog').get_by_text('取消', exact=True).click()
     expect(search).to_be_focused()
     assert len(calls('set_details')) == 1

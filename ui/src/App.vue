@@ -249,6 +249,7 @@ const templateDraft = ref(false);
 const templatePreviewResult = shallowRef<TemplatePreview | null>(null);
 const templatePreviewError = ref("");
 const templatePreviewBusy = ref(false);
+let templatePreviewGeneration = 0;
 const templatePreviewButton = ref<HTMLButtonElement | null>(null);
 const noteInput = ref<HTMLInputElement | null>(null);
 const noteCancel = ref<HTMLButtonElement | null>(null);
@@ -1912,12 +1913,17 @@ function searchTag(tag: string) {
   nextTick(() => searchEl.value?.focus());
 }
 
-function resetDetails() {
-  details.value = null;
-  noteDraft.value = "";
+function resetTemplatePreview() {
+  templatePreviewGeneration++;
   templatePreviewResult.value = null;
   templatePreviewError.value = "";
   templatePreviewBusy.value = false;
+}
+
+function resetDetails() {
+  details.value = null;
+  noteDraft.value = "";
+  resetTemplatePreview();
 }
 
 function closeDetails() {
@@ -1927,19 +1933,22 @@ function closeDetails() {
 
 async function previewSavedTemplate() {
   const clip = details.value;
-  if (!clip || !clip.template || templatePreviewBusy.value) return;
+  if (!clip?.template || !templateDraft.value || templatePreviewBusy.value) return;
+  const generation = templatePreviewGeneration;
   templatePreviewBusy.value = true;
   templatePreviewResult.value = null;
   templatePreviewError.value = "";
   try {
     const result = await api.previewTemplate(clip.id);
-    if (details.value === clip) templatePreviewResult.value = result;
+    if (generation === templatePreviewGeneration) templatePreviewResult.value = result;
   } catch (error) {
-    if (details.value === clip) templatePreviewError.value = String(error);
+    if (generation === templatePreviewGeneration) templatePreviewError.value = String(error);
   } finally {
-    if (details.value === clip) {
+    if (generation === templatePreviewGeneration) {
       templatePreviewBusy.value = false;
-      nextTick(() => templatePreviewButton.value?.scrollIntoView({ block: "start" }));
+      nextTick(() => {
+        if (generation === templatePreviewGeneration) templatePreviewButton.value?.scrollIntoView({ block: "start" });
+      });
     }
   }
 }
@@ -1950,9 +1959,7 @@ async function editDetails({ id, kind, template }: Clip) {
   const dialog = { id, kind, template };
   details.value = dialog;
   templateDraft.value = !!template;
-  templatePreviewResult.value = null;
-  templatePreviewError.value = "";
-  templatePreviewBusy.value = false;
+  resetTemplatePreview();
   noteDraft.value = "";
   detailsError.value = "";
   detailsState.value = "loading";
@@ -3341,7 +3348,7 @@ onUnmounted(() => {
         <div class="details-body">
           <p class="help">用空格分隔 #标签。直接搜关键词，或用 /note 只搜备注。留空保存可清除备注。</p>
           <template v-if="details.kind === 'text'">
-            <label class="delete-modal-opt"><input type="checkbox" v-model="templateDraft" :disabled="detailsState !== 'ready'" @change="detailsError = ''" />作为文本模板</label>
+            <label class="delete-modal-opt"><input type="checkbox" v-model="templateDraft" :disabled="detailsState !== 'ready'" @change="detailsError = ''; resetTemplatePreview()" />作为文本模板</label>
             <p class="help">启用时自动收藏。用「查看 / 编辑」修改正文，粘贴时展开变量，输入 /template 查找。</p>
             <p v-if="templateDraft" class="help">{{ variables.join(' · ') }}<br />依次为日期、时间、日期时间、剪贴板文本和光标位置。</p>
             <button v-if="details.template && templateDraft" ref="templatePreviewButton" type="button" class="preview-action secondary" :aria-disabled="templatePreviewBusy" @click="previewSavedTemplate">{{ templatePreviewBusy ? '正在展开…' : '预览展开结果' }}</button>
