@@ -1450,8 +1450,9 @@ function transferOcrResult(paste: boolean, selection?: "copy" | "cut") {
   // Native WebView copy/cut would bypass the clipboard writeback guard.
   const payload = selection ? { ...draft, text: editor.value.slice(start, end) } : draft;
   const generation = previewGeneration;
-  ocrStatus.value = "";
+  ocrStatus.value = paste ? "正在粘贴…" : selection === "cut" ? "正在剪切…" : "正在复制…";
   ocrError.value = "";
+  focusOcrEditor();
   // Keep only the IPC promise across the wait. The panel may be hidden
   // while the native clipboard operation is still pending.
   const transfer = api.transferOcrText(target.id, payload, paste);
@@ -1471,8 +1472,8 @@ function transferOcrResult(paste: boolean, selection?: "copy" | "cut") {
       }
     } catch (error) {
       if (generation !== previewGeneration) throw error;
+      ocrStatus.value = "";
       ocrError.value = String(error);
-      nextTick(() => editorEl.value?.focus());
     }
   });
 }
