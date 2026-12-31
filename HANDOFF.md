@@ -2,6 +2,30 @@
 
 更新于 2026-12-31（UTC）。Windows x64 [v0.21.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.21.0) 已正式发布，公开下载与同次构建产物核验通过。[Windows 便携版实窗及两种发行包的升级与回退](#v0210-公开版-windows-实窗与回退)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[按 Alt 拆分文字](README.md#windows-v0210--按-alt-拆分文字) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
 
+## P2 搜索与图片翻页尾延迟
+
+**图片翻页达标，搜索保留原实现。** 十万条固定种子，正反序各 21 对热样本。图片偏移 640 的端到端 p95 分别为 144 → 90 ms、144 → 81 ms，42 对均更快。普通搜索分别为 410 → 436 ms、414 → 416 ms。图片首页和已保存文字搜索也未稳定缩短 10%。[P2 实测对照](PERFORMANCE.md#p2-实测对照)列出八页明细与分段。
+
+- **commit**　以 `b1f72f2` 为基线。[仅调整普通卡片阴影的 `fcebb1f`](https://github.com/BevalZ/clipkeep/commit/fcebb1f4443a27bbb4fcb8842636fd7cf584dd71) 将模糊半径从 2 px 调为 0。[探针和回归 `390737c`](https://github.com/BevalZ/clipkeep/commit/390737cc99ddd40005dc20115b19740849ae5bc9) 保存逐轮 CSV、原生计时和同库对照。已核对两份实测程序的内嵌 CSS 和 ID 检查代码。
+- **环境**　2026-12-31 UTC，Manjaro Linux x86_64，双路 Xeon Platinum 8173M，Rust 1.101.0、GCC 16.2.1、Node 22.23.5、Python 3.14.10。桌面使用独立 D-Bus、Xvfb、xfwm4 和 WebKitGTK 2.54.5 软件渲染。浏览器回归使用 Playwright 1.66.1 与 Chromium 161。
+- **报告**　[独立库](ui/tests/startup/results/p2/timings.csv)的深页收益集中在 IPC 扣除原生读取后的等待和返回至可见帧。[同库复测](ui/tests/startup/results/p2/shared/timings.csv)另做正反序各 21 对，深页 p95 下降 45.39% / 37.41%，普通搜索变化 −0.74% / +2.05%。[两版共用同一文件和切换 CPU 的对照](PERFORMANCE.md#同库交叉核对)显示读库耗时受内存位置影响，未复现稳定的普通搜索变化。
+- **范围**　产品只改 [App.vue](ui/src/App.vue#L3627)。[按表扫描的试验](ui/tests/startup/results/p2/scan.csv)让常见词首页显著变慢，保留 G-C1 路径、分页、取消和防抖。未改 schema 6、协议或版本，未发布。性能数字限于本次 Linux 桌面，未测 Windows WebView2。
+
+**命令**　按 [P2 采样与复算](PERFORMANCE.md#p2-采样与复算)从导出副本采集，再运行 `python3 -B ui/tests/startup/report.py "$d/results"`。已有 CSV 可直接在仓根复算。浏览器回归前另开终端运行 `npm --prefix ui run dev -- --host 127.0.0.1`。
+
+```bash
+python3 -B ui/tests/startup/report.py ui/tests/startup/results/p2
+python3 -B ui/tests/startup/report.py ui/tests/startup/results/p2/shared
+cargo test --locked --manifest-path native/core-tests/Cargo.toml --test image_paging --test search_contract
+cargo test --locked --manifest-path native/core-tests/Cargo.toml --lib history::tests
+npm --prefix ui run build
+python3 -B ui/tests/history_location_smoke.py
+```
+
+**验证**　四组 176 次启动均通过，2,816 次历史读取、1,408 次翻页。逐页核对全部 ID、预读行、追加顺序、首条可见、焦点及单次请求。打乱返回或已追加的顺序、重复预读行和截断列表均会触发探针失败。旧版启动与隐藏循环报告复算输出不变。
+
+图片分页 5 项、搜索契约 1 项、取消与快照 2 项均通过。两版分别验证[第八次翻页取消](ui/tests/history_location_smoke.py#L143)时，只发出一次对应旧请求的取消调用。新查询已选中 ID 5101 后才放回旧响应，结果仍为 5200、5101，计数、选中和焦点不变。候选的生产构建与全部 6 组浏览器回归通过。另用模拟 IPC 比较浅深色、三种材质、三种密度和 1 / 1.5 倍缩放共 36 对列表，卡片和页脚位置、边框、背景及选中阴影均一致。
+
 ## P1 图片与已保存文字的升级回退
 
 v0.20.0 和 v0.21.0 的存储模块能相互读回图片和已保存的 OCR 文字。此前 [Windows 换版演练](#v0210-公开版-windows-实窗与回退)只写入文本。[启动清理](native/src/lib.rs#L3306-L3316)会删除数据库未引用的图片，因此本轮先核对磁盘文件和实际搜索结果。其余五项按收益排序，见 [SPEC §5.1](SPEC.md#51-发布后改进清单2026-12-31)。
