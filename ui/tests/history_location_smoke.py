@@ -371,7 +371,7 @@ with sync_playwright() as p:
     # Return to the chosen match by ID, not to its neighbor or a cached row.
     page.mouse.move(1, 1)
     go_back = page.get_by_role('button', name='返回搜索结果')
-    go_back.click()
+    go_back.press('Enter')
     expect(search).to_have_value('早期')
     expect(page.locator('.item.selected')).to_contain_text('记录-1899')
     expect(go_back).to_have_count(0)
@@ -397,7 +397,7 @@ with sync_playwright() as p:
     expect(rows).to_have_count(1)
     expect(page.locator('.filter-chip')).to_have_count(1)
     rows.first.hover()
-    rows.first.get_by_role('button', name='定位到历史记录').click()
+    rows.first.get_by_role('button', name='定位到历史记录').press('Space')
     check_position('草图.png')
     expect(page.locator('.primary-tab.active')).to_have_text('剪贴板')
     expect(page.locator('.filter-chip')).to_have_count(0)

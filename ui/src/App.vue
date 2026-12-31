@@ -2309,8 +2309,9 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault();
     return;
   }
-  const inSearch = e.target instanceof HTMLElement && e.target.closest(".search-wrap");
-  if (inSearch && e.target instanceof HTMLButtonElement && (e.key === "Enter" || space)) return;
+  // Let the focused button handle activation. Cleanup has its own confirmation keys below.
+  if (e.target instanceof HTMLButtonElement && (e.key === "Enter" || space) &&
+      !e.target.closest(".clean-banner")) return;
   if (ctrl && key === "f" && !picked.value.length && !preserveExplorerRename.value) {
     e.preventDefault();
     if (e.shiftKey) {
@@ -2417,7 +2418,7 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === "PageDown") move(8);
   else if (e.key === "PageUp") move(-8);
   else if (e.key === "Enter" && !ctrl) e.shiftKey ? copyOnly(current) : paste(current);
-  else if (e.key === "Tab" && !ctrl && !inSearch) {
+  else if (e.key === "Tab" && !ctrl && !(e.target instanceof HTMLElement && e.target.closest(".search-wrap"))) {
     e.preventDefault();
     cycleTab(e.shiftKey ? -1 : 1);
     return;
