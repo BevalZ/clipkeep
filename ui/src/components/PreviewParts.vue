@@ -56,7 +56,7 @@ defineExpose({ onKey });
 </script>
 
 <template>
-  <ol v-if="parts.length" class="parts" ref="list" aria-label="可选片段" :aria-busy="busy">
+  <ol v-if="parts.length" class="parts" ref="list" :aria-label="copyOnly ? '可复制的片段' : '可粘贴的片段'" :aria-busy="busy">
     <li v-for="(part, i) in parts" :key="i" :class="{ active: active === i }" @focusin="active = i">
       <button class="pick" :tabindex="active === i ? 0 : -1" :aria-disabled="busy"
               :title="copyOnly ? '复制' : i < 9 ? '粘贴 (' + (i + 1) + ')' : '粘贴 (Enter)'" @click="transfer(i, true)">
