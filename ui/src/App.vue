@@ -3624,7 +3624,7 @@ onUnmounted(() => {
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--surface-2);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .025);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, .025);
   cursor: default;
 }
 .undo { justify-content: space-between; }
