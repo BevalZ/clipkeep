@@ -1107,7 +1107,7 @@ fn mac_deliver(
         return Err(mac_paste::CANCELLED.into());
     }
     let handle = app.clone();
-    let generation = mac_focus::session();
+    let generation = ticket.generation();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     app.run_on_main_thread(move || {
         let current = generation == mac_focus::session()

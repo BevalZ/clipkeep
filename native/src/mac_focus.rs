@@ -97,7 +97,7 @@ impl Target {
             || input
                 .attribute("AXSubrole")
                 .and_then(|v| v.downcast::<CFString>())
-                .is_some_and(|s| s.to_string() == "AXSecureTextField")
+                .is_some_and(|s| s == "AXSecureTextField")
             || frontmost() != Some(pid)
         {
             return None;
@@ -164,6 +164,10 @@ impl Ticket {
         })
     }
 
+    pub fn generation(&self) -> u64 {
+        self.session
+    }
+
     pub fn current(&self) -> bool {
         self.session == session()
     }
@@ -201,7 +205,11 @@ impl Ticket {
                     && board.changeCount() == revision
             },
             self.original,
-            || payload.write().map_err(|e| e.to_string()),
+            || {
+                payload
+                    .write_if_unchanged(self.original)
+                    .map_err(|e| e.to_string())
+            },
             || {
                 down.post_to_pid(self.target.pid);
                 up.post_to_pid(self.target.pid);

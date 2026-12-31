@@ -144,11 +144,20 @@ impl Payload {
         })
     }
 
-    fn put(self, board: &NSPasteboard) -> Result<isize, arboard::Error> {
+    fn put(self, board: &NSPasteboard, expected: Option<isize>) -> Result<isize, arboard::Error> {
         let data = NSData::with_bytes(&self.bytes);
         let kind = NSString::from_str(self.format.uti());
         let marker = NSString::from_str("com.clipkeep.writeback");
         let types = NSArray::from_slice(&[&*kind, &*marker]);
+        // A large NSData copy can take time. Recheck ownership immediately before
+        // declaring our types, and serialize local LAN, OCR and panel writers.
+        static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = WRITER
+            .lock()
+            .map_err(|_| arboard::Error::ClipboardOccupied)?;
+        if expected.is_some_and(|revision| revision != board.changeCount()) {
+            return Err(arboard::Error::ClipboardOccupied);
+        }
         // SAFETY: nil owner, both types declared up front, no delayed data provider.
         let revision = unsafe { board.declareTypes_owner(&types, None) };
         if !board.setData_forType(Some(&NSData::with_bytes(b"1")), &marker)
@@ -162,7 +171,11 @@ impl Payload {
     }
 
     pub fn write(self) -> Result<isize, arboard::Error> {
-        autoreleasepool(|_| self.put(&NSPasteboard::generalPasteboard()))
+        autoreleasepool(|_| self.put(&NSPasteboard::generalPasteboard(), None))
+    }
+
+    pub fn write_if_unchanged(self, revision: isize) -> Result<isize, arboard::Error> {
+        autoreleasepool(|_| self.put(&NSPasteboard::generalPasteboard(), Some(revision)))
     }
 }
 
@@ -186,7 +199,9 @@ mod tests {
         assert!(board.setString_forType(&NSString::from_str("中文 sample"), &kind));
         let original = board.changeCount();
         assert!(matches!(read(&board, original), Some(Captured::Text(t)) if t == "中文 sample"));
-        let own = Payload::text("internal").put(&board).unwrap();
+        let own = Payload::text("internal").put(&board, None).unwrap();
+        assert!(Payload::text("stale").put(&board, Some(original)).is_err());
+        assert_eq!(board.changeCount(), own);
         assert!(read(&board, original).is_none());
         assert!(read(&board, own).is_none());
         assert_eq!(board.stringForType(&kind).unwrap().to_string(), "internal");
@@ -202,7 +217,7 @@ mod tests {
         assert!(
             matches!(read(&board, board.changeCount()), Some(Captured::Image(x)) if x.pixels == img.pixels)
         );
-        let own = png.put(&board).unwrap();
+        let own = png.put(&board, None).unwrap();
         assert!(read(&board, own).is_none());
         assert!(board.dataForType(&kind).is_some());
         board.clearContents();
