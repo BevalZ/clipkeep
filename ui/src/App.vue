@@ -807,6 +807,7 @@ watch(query, (next) => {
   invalidateResults();
   paletteDismissed.value = false;
   paletteIndex.value = 0;
+  if (paletteEl.value) paletteEl.value.scrollTop = 0;
   window.clearTimeout(searchTimer);
   if (!next) {
     void reload();
@@ -898,7 +899,7 @@ function applyQuickFilter(next: string) {
 }
 
 function movePalette(delta: number) {
-  const total = commandSuggestions.value.length;
+  const total = tagsOpen.value ? tagSuggestions.value.length : commandSuggestions.value.length;
   if (!total) return;
   paletteIndex.value = (paletteIndex.value + delta + total) % total;
   nextTick(() => {
@@ -2329,17 +2330,12 @@ function onKey(e: KeyboardEvent) {
     }
     return;
   }
+  if ((tagsOpen.value || paletteOpen.value) && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    movePalette(e.key === "ArrowDown" ? 1 : -1);
+    e.preventDefault();
+    return;
+  }
   if (tagsOpen.value) {
-    if (e.key === "ArrowDown") {
-      paletteIndex.value = (paletteIndex.value + 1) % tagSuggestions.value.length;
-      e.preventDefault();
-      return;
-    }
-    if (e.key === "ArrowUp") {
-      paletteIndex.value = (paletteIndex.value + tagSuggestions.value.length - 1) % tagSuggestions.value.length;
-      e.preventDefault();
-      return;
-    }
     if ((e.key === "Enter" || e.key === "Tab") && tagSuggestions.value[paletteIndex.value]) {
       pickTag(tagSuggestions.value[paletteIndex.value]);
       e.preventDefault();
@@ -2356,16 +2352,6 @@ function onKey(e: KeyboardEvent) {
       paletteDismissed.value = true;
       window.clearTimeout(searchTimer);
       void reload();
-      e.preventDefault();
-      return;
-    }
-    if (e.key === "ArrowDown") {
-      movePalette(1);
-      e.preventDefault();
-      return;
-    }
-    if (e.key === "ArrowUp") {
-      movePalette(-1);
       e.preventDefault();
       return;
     }
@@ -2867,6 +2853,7 @@ onUnmounted(() => {
 
         <div
           v-if="tagsOpen"
+          ref="paletteEl"
           class="menu-surface command-palette tag-palette"
           role="listbox"
           aria-label="标签建议"
@@ -3545,7 +3532,8 @@ onUnmounted(() => {
   right: 10px;
   top: calc(100% + 2px);
   z-index: 20;
-  max-height: 272px;
+  /* 100% includes the search bar and any wrapped filters. Reserve the toolbar and bottom gap. */
+  max-height: min(272px, calc(100vh - 100% - 60px));
   overflow-y: auto;
 }
 .palette-head {

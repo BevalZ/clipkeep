@@ -8,7 +8,8 @@ import {emit} from '/node_modules/@tauri-apps/api/event.js';
 mockWindows('main');
 window.qa = {emit, calls: [], theme: 'light'};
 const row = id => ({id, kind:'text', preview:'记录-' + id, favorite:false, pinned:false,
-    note:id===1?'#项目':null, size:100, updatedAt:Date.now(), groupId:null, truncated:false});
+    note:id===1?'#项目 #标签1 #标签2 #标签3 #标签4 #标签5 #标签6 #标签7 #标签8':null,
+    size:100, updatedAt:Date.now(), groupId:null, truncated:false});
 mockIPC(async (cmd,args={}) => {
   qa.calls.push({cmd,args});
   if(cmd==='plugin:window|is_visible') return true;
@@ -502,6 +503,18 @@ with sync_playwright() as p:
 
     # The menu must not compete with slash/tag completion or perform a row action.
     button('剪贴板').click()
+    # Wrapped filters leave less room for suggestions in the minimum-size panel.
+    for suffix, name in [('/', '搜索指令'), ('#标签', '标签建议')]:
+        search.fill('/fav /pin /14d /app:edge /large /note ' + suffix)
+        suggestions = page.get_by_role('listbox', name=name)
+        expect(suggestions).to_be_in_viewport(ratio=1)
+        options = suggestions.get_by_role('option')
+        for key, target in [('ArrowUp', options.last), ('ArrowDown', options.first)]:
+            press(key)
+            expect(target).to_have_attribute('aria-selected', 'true')
+            expect(target).to_be_in_viewport(ratio=1)
+            expect(page.locator('.topbar')).to_be_in_viewport(ratio=1)
+            expect(search).to_be_focused()
     search.fill('/oc')
     expect(trigger).to_be_disabled()
     press(shortcut)
