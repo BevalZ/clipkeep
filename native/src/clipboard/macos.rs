@@ -77,6 +77,20 @@ fn read(board: &NSPasteboard, revision: isize) -> Option<Captured> {
     (board.changeCount() == revision && access(board) == Access::AlwaysAllow).then_some(content)
 }
 
+fn poll(board: &NSPasteboard, last: &mut isize, allowed: impl Fn() -> bool) -> Option<Captured> {
+    let revision = board.changeCount();
+    if *last == revision {
+        return None;
+    }
+    // Advance even when paused. Resuming must never collect a previous offer.
+    *last = revision;
+    if !allowed() {
+        return None;
+    }
+    let content = read(board, revision)?;
+    allowed().then_some(content)
+}
+
 pub fn start_monitor(
     blocked: impl Fn() -> bool + Send + 'static,
     mut on_change: impl FnMut(Option<Capture>) + Send + 'static,
@@ -87,20 +101,10 @@ pub fn start_monitor(
         loop {
             std::thread::sleep(Duration::from_millis(200));
             autoreleasepool(|_| {
-                let revision = board.changeCount();
-                if last == revision {
-                    return;
-                }
-                last = revision;
-                if capture_paused() || blocked() {
-                    return;
-                }
-                let Some(content) = read(&board, revision) else {
+                let Some(content) = poll(&board, &mut last, || !capture_paused() && !blocked())
+                else {
                     return;
                 };
-                if capture_paused() || blocked() {
-                    return;
-                }
                 if consume_skip() {
                     on_change(None);
                 } else {
@@ -190,6 +194,48 @@ pub fn write_image(img: &Rgba) -> Result<(), arboard::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the isolated Swift fixture compiled by macOS CI"]
+    fn private_board_cross_process() {
+        let fixture =
+            std::path::PathBuf::from(std::env::var_os("RUNNER_TEMP").unwrap()).join("offer");
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let offer = |kind: &str| {
+            let status = std::process::Command::new(&fixture)
+                .current_dir(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .parent()
+                        .unwrap(),
+                )
+                .arg(kind)
+                .arg(board.name().to_string())
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        let mut last = board.changeCount();
+        offer("text");
+        assert!(poll(&board, &mut last, || false).is_none());
+        assert!(poll(&board, &mut last, || true).is_none());
+        offer("protected");
+        assert!(poll(&board, &mut last, || true).is_none());
+        offer("text");
+        assert!(
+            matches!(poll(&board, &mut last, || true), Some(Captured::Text(t)) if t == "拾贴 CI example")
+        );
+        assert!(poll(&board, &mut last, || true).is_none());
+        offer("png");
+        assert!(
+            matches!(poll(&board, &mut last, || true), Some(Captured::Image(i)) if (i.width, i.height) == (32,32))
+        );
+        Payload::text("internal").put(&board, None).unwrap();
+        assert!(poll(&board, &mut last, || true).is_none());
+        board.clearContents();
+        println!(
+            "MAC-2 | private board, external process: pause, protected, text, duplicate, PNG, writeback 6/6 | 4 remaining"
+        );
+    }
 
     #[test]
     fn macos_private_board_external_text_image_and_own_write() {

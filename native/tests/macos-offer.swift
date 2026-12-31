@@ -5,11 +5,16 @@ import Foundation
 // permission or read anything that was on the system pasteboard before the test.
 let env = ProcessInfo.processInfo.environment
 guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted" else { exit(2) }
-let board = NSPasteboard.general
+let board = CommandLine.arguments.count == 3
+    ? NSPasteboard(name: NSPasteboard.Name(rawValue: CommandLine.arguments[2]))
+    : NSPasteboard.general
 switch CommandLine.arguments[1] {
 case "check":
     // On systems with per-app privacy controls the runner cannot consent for the app.
     print(board.responds(to: NSSelectorFromString("accessBehavior")) ? "restricted" : "legacy")
+case "text":
+    board.clearContents()
+    guard board.setString("拾贴 CI example", forType: .string) else { exit(6) }
 case "png":
     let image = try Data(contentsOf: URL(fileURLWithPath: "native/icons/32x32.png"))
     board.clearContents()

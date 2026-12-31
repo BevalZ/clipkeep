@@ -78,6 +78,8 @@ jobs:
         working-directory: native
         run: |
           cargo test --locked --lib --features tauri/custom-protocol -- portable_flag_separates_history_and_pairings macos_ update::tests ocr::tests
+          swiftc tests/macos-offer.swift -o "$RUNNER_TEMP/offer"
+          cargo test --locked --lib --features tauri/custom-protocol private_board_cross_process -- --ignored --nocapture
           cargo build --locked --features tauri/custom-protocol
           node ../ui/node_modules/@tauri-apps/cli/tauri.js bundle --ci --debug --bundles app --no-sign --no-binary-patching
           git diff --exit-code -- Cargo.lock

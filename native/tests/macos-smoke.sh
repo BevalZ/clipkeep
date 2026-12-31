@@ -53,7 +53,7 @@ echo 'MAC-1/3 | arm64 app, initial panel, minimized login, single instance reope
 
 # Test the running app, not just NSPasteboard access in a library test.
 offer="$RUNNER_TEMP/offer"
-swiftc native/tests/macos-offer.swift -o "$offer"
+[[ -x $offer ]]
 rows() { sqlite3 -readonly -cmd '.timeout 1000' "$db" "SELECT count(*) FROM clips WHERE $1"; }
 expect_copy() {
   for i in {1..25}; do
