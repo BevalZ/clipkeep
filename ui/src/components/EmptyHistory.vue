@@ -51,7 +51,7 @@ const message = computed(() => {
 
 <template>
   <li class="empty" :aria-busy="loading">
-    <span class="empty-icon" :class="{ danger: error && !loading && !choosing }">
+    <span class="empty-icon" :class="{ danger: error && !loading && !choosing, loading: loading && !choosing }">
       <ClipIcon :name="message.icon" />
     </span>
     <div :role="error ? 'status' : undefined">
@@ -93,6 +93,11 @@ const message = computed(() => {
 .empty-icon.danger {
   color: var(--danger);
   background: var(--danger-soft);
+}
+.empty-icon.loading svg { animation: empty-spin 0.9s linear infinite; }
+@keyframes empty-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .empty-icon.loading svg { animation: none; }
 }
 .empty-icon svg { width: 21px; height: 21px; }
 strong { font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
