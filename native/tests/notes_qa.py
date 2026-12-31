@@ -20,23 +20,6 @@ from PIL import ImageGrab
 from focus_regression import Probe
 from public_assets import runner_temp, public_exe, check, digest, INSTALLED
 
-mode, fixture = sys.argv[1:]
-assert mode in ('installer', 'portable', 'clean', 'updater')
-portable = mode in ('portable', 'clean')
-root = runner_temp() / 'notes-check'
-downloads = root / 'downloads'
-downloads.mkdir(parents=True)
-dest = root / 'app'
-exe = dest / 'clipkeep.exe'
-data = dest / 'data' if portable else Path(os.environ['APPDATA']) / 'com.clipkeep.clipboard'
-db = data / 'clipkeep.db'
-log = data / 'hotkey-diagnostics.log'
-assert not data.exists() and not dest.exists()
-data.mkdir(parents=True)
-if portable:
-    (dest / 'portable.flag').touch()
-(data / 'hotkey-diagnostics.enabled').write_text('enabled')
-(data / 'settings.json').write_text(json.dumps(dict(hotkey="ctrl+alt+v", checkUpdateOnStart=False)))
 uia = GetModule('UIAutomationCore.dll')
 client = CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
 user32 = c.windll.user32
@@ -89,7 +72,7 @@ def screenshot(label):
     assert active()
     image = ImageGrab.grab(bbox=win32gui.GetWindowRect(hwnd), all_screens=True)
     assert active() and hwnd == user32.GetForegroundWindow()
-    folder = runner_temp() / 'notes-evidence'
+    folder = evidence
     folder.mkdir(exist_ok=True)
     image.save(folder / (label + '.png'))
 
@@ -293,14 +276,42 @@ def run():
     print('PASS',mode,'0.21.0 -> 0.22.0, one automatic display, Ctrl+1 isolated, Esc, reopen, manual replay, restart and history')
 
 
-target = Probe(fixture, '--target')
-keys = Probe(fixture)
-try:
-    run()
-finally:
+@contextmanager
+def session(test_mode, fixture, evidence_dir='notes-evidence'):
+    global mode, portable, root, downloads, dest, exe, data, db, log, target, keys, evidence
+    mode = test_mode
+    evidence = runner_temp() / evidence_dir
+    assert mode in ('installer', 'portable', 'clean', 'updater')
+    portable = mode in ('portable', 'clean')
+    root = runner_temp() / 'notes-check'
+    downloads = root / 'downloads'
+    downloads.mkdir(parents=True)
+    dest = root / 'app'
+    exe = dest / 'clipkeep.exe'
+    data = dest / 'data' if portable else Path(os.environ['APPDATA']) / 'com.clipkeep.clipboard'
+    db = data / 'clipkeep.db'
+    log = data / 'hotkey-diagnostics.log'
+    assert not data.exists() and not dest.exists()
+    data.mkdir(parents=True)
+    if portable:
+        (dest / 'portable.flag').touch()
+    (data / 'hotkey-diagnostics.enabled').write_text('enabled')
+    (data / 'settings.json').write_text(json.dumps(dict(hotkey="ctrl+alt+v", checkUpdateOnStart=False)))
+    target = Probe(fixture, '--target')
     try:
-        if mode != 'clean':
-            keys.call('restore-clipboard')
+        keys = Probe(fixture)
+        try:
+            yield
+        finally:
+            try:
+                if mode != 'clean':
+                    keys.call('restore-clipboard')
+            finally:
+                keys.close()
     finally:
-        keys.close()
         target.close()
+
+
+if __name__ == '__main__':
+    with session(*sys.argv[1:]):
+        run()

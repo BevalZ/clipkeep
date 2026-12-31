@@ -29,7 +29,8 @@ INSTALLED = PINNED['installed']
 def runner_temp():
     if (not __debug__ or sys.platform != "win32" or os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"
-            or os.getenv("GITHUB_REF") != "refs/heads/qa/notes-022-ohk9gq6x"):
+            or os.getenv("GITHUB_REPOSITORY") != "BevalZ/clipkeep"
+            or os.getenv("GITHUB_REF") != "refs/heads/qa/p3-windows-022-7cy9qzpi"):
         raise SystemExit("Only run on the designated disposable Windows QA desktop")
     return Path(os.environ["RUNNER_TEMP"]).resolve()
 

@@ -1,17 +1,17 @@
 name: CI
 on:
   push:
-    branches: [qa/notes-022-ohk9gq6x]
+    branches: [qa/p3-windows-022-7cy9qzpi]
 permissions:
   contents: read
 env:
   PYTHONUTF8: '1'
 jobs:
-  notes:
+  installer:
     strategy:
       fail-fast: false
       matrix:
-        mode: [clean, portable, installer, updater]
+        path: [updater, overwrite, cancel, checksum, clean]
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -27,12 +27,14 @@ jobs:
       - name: Build the native input fixture
         run: cargo build --locked --manifest-path native/tests/window-fixture/Cargo.toml --bin focus_probe
       - run: python -m pip install playwright==1.65.2 comtypes==1.5.1 pywin32==312 pillow==12.2.0 psutil==7.2.2
-      - name: Test upgrade notes and focus on a disposable desktop
-        run: python -Bu native/tests/notes_qa.py ${{ matrix.mode }} native/tests/window-fixture/target/debug/focus_probe.exe
-      - name: Save screenshots of synthetic history
+      - name: Exercise public installers on a disposable desktop
+        env:
+          P3_SCENARIO: ${{ matrix.path }}
+        run: python -Bu native/tests/upgrade_qa.py installer
+      - name: Save checks and screenshots of synthetic history
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: notes-022-${{ matrix.mode }}
-          path: ${{ runner.temp }}/notes-evidence/*.png
-          if-no-files-found: warn
+          name: p3-022-${{ matrix.path }}
+          path: ${{ runner.temp }}/p3-evidence/
+          if-no-files-found: error
