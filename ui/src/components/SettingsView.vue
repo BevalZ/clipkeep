@@ -1325,10 +1325,10 @@ select:disabled {
   opacity: 0;
 }
 
-.update-row { align-items: flex-start; }
-.update-row .label { flex: 1; min-width: 0; }
+.update-row { align-items: flex-start; flex-wrap: wrap; }
+.update-row .label { flex: 1 1 156px; overflow-wrap: anywhere; }
 .notes-trigger { margin-top: 5px; }
-.update-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.update-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .update-dot { display: inline-block; margin-left: 6px; width: 7px; height: 7px; border-radius: 50%; background: #e5484d; }
 .update-desc.error { color: var(--danger); }
 .update-desc.upToDate { color: var(--ok); }

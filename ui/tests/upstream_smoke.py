@@ -499,10 +499,15 @@ with sync_playwright() as p:
     expect(credits).to_contain_text('桌面端主体和界面源自 Fomovet/clipkeep')
     expect(credits).to_contain_text('Android 客户端、跨设备互传、图片文字纠错与搜索')
     expect(credits).to_contain_text('Linux.do 社区')
-    for width in (340, 400):
-        page.set_viewport_size({'width': width, 'height': 600})
-        assert page.locator('.update-row').locator('..').evaluate(
-            "card => [...card.querySelectorAll('.name,.desc,.label')].every(el=>el.scrollWidth<=el.clientWidth+1)")
+    for state, count in [({'kind': 'idle'}, 1), ({'kind': 'error', 'version': '0.4.3', 'message': '下载失败 ' + 'x' * 60}, 2)]:
+        event('update-state', state)
+        expect(page.locator('.update-actions button')).to_have_count(count)
+        for width in (340, 400, 540):
+            page.set_viewport_size({'width': width, 'height': 600})
+            assert page.locator('.update-row').locator('..').evaluate(
+                "card => [...card.querySelectorAll('.name,.desc,.label,.update-row,.update-actions')].every(el=>el.scrollWidth<=el.clientWidth+1)")
+    page.set_viewport_size({'width': 400, 'height': 600})
+    event('update-state', {'kind': 'idle'})
     assert not page.evaluate('qa.calls.some(c=>c.cmd==="open_external_url")')
     for link in ['Fomovet/clipkeep', 'BevalZ 维护的拾贴', 'Linux.do']:
         credits.get_by_role('button', name=link, exact=True).click()
