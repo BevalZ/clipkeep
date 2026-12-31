@@ -25,7 +25,11 @@
 
 ### macOS 验证记录
 
-[8f69195 CI](https://github.com/BevalZ/clipkeep/actions/runs/52946325268) 5/5。首个旧提交的 macOS 作业因托管 ARM 容量不足未分配。后续浏览器设置回归已由 `415e81d` 修复并单独复验。[caf9668 CI](https://github.com/BevalZ/clipkeep/actions/runs/52947802232) 5/5。该次 [macOS 作业](https://github.com/BevalZ/clipkeep/actions/runs/52947802232/job/163929641793) 原生测试 21/21，应用生命周期 5/5，公共剪贴板默认关闭及保护样本未入库 2/2，内部 DMG 6/6，配置 7/7，包结构 2/2。系统存在逐应用读取策略，CI 未代用户授权，公共剪贴板的正向采集仍待实机。后续 `63ec0fd` 使用独立 Swift 进程写入私有粘贴板，覆盖暂停、保护、中文、去重、PNG 和回写。脚本拒绝在普通用户桌面启动。
+**2026-12-31 10:57 UTC 收口，最终 CI 待返回。** [上一轮 `caf9668`](https://github.com/BevalZ/clipkeep/actions/runs/52947802232) 5/5 通过。[本轮 `f2ce62b`](https://github.com/BevalZ/clipkeep/actions/runs/52949229730) 的 Windows、浏览器、Android、存储 4/4 通过。macOS 首次因 GitHub 托管 ARM 容量不足被取消，执行 0 步。[单项重试](https://github.com/BevalZ/clipkeep/actions/runs/52949229730/job/163941603704) 从 10:51:59 UTC 起排队，超过约 5 分钟仍未分配 runner，执行 0 步。按负责人要求停止跟看，保留远端作业。新增跨进程私有粘贴板断言尚待 runner 返回，不计为实测通过。
+
+**UI 收口**　`9e12626` 仅调整 macOS 空历史提示，分别说明未开启、权限不足、忽略应用和正常记录。合成 IPC 浏览器短验 4/4，已存 OCR 回归 5/5，前端构建 1/1。含这项改动和本记录的最终 main CI 另待返回。下次先按远端 SHA 核对现有作业，不重复派单。停在 macOS，等待负责人明确确认进入 MCP。
+
+[8f69195 CI](https://github.com/BevalZ/clipkeep/actions/runs/52946325268) 5/5。首个旧提交的 macOS 作业因托管 ARM 容量不足未分配。后续浏览器设置回归已由 `415e81d` 修复并单独复验。[caf9668 CI](https://github.com/BevalZ/clipkeep/actions/runs/52947802232) 5/5。该次 [macOS 作业](https://github.com/BevalZ/clipkeep/actions/runs/52947802232/job/163929641793) 原生测试 21/21，应用生命周期 5/5，公共剪贴板默认关闭及保护样本未入库 2/2，内部 DMG 6/6，配置 7/7，包结构 2/2。系统存在逐应用读取策略，CI 未代用户授权，公共剪贴板的正向采集仍待实机。后续 `63ec0fd` 新增独立 Swift 进程写入私有粘贴板的待验用例，检查暂停、保护、中文、去重、PNG 和回写。脚本拒绝在普通用户桌面启动。
 
 **内部包样本**　`caf9668` 的 `clipkeep-0.22.0-macos-arm64.dmg` 为 15,510,142 字节。SHA256 为 `b445b926584e439e43b4e6fe8806d057aecf133fc50f4634ad16185bc97f4f63`，同次构建 `shasum -a 256 -c SHA256SUMS` 通过 1/1。每次 CI 独立重建，摘要仅对应该次样本。按 [main 的 Actions 记录](https://github.com/BevalZ/clipkeep/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush) 核对当前提交。
 
