@@ -1896,12 +1896,17 @@ function searchTag(tag: string) {
   nextTick(() => searchEl.value?.focus());
 }
 
-function closeDetails() {
+function resetDetails() {
   details.value = null;
   noteDraft.value = "";
   templatePreviewResult.value = null;
   templatePreviewError.value = "";
   templatePreviewBusy.value = false;
+}
+
+function closeDetails() {
+  resetDetails();
+  nextTick(() => searchEl.value?.focus({ preventScroll: true }));
 }
 
 async function previewSavedTemplate() {
@@ -1951,7 +1956,6 @@ async function saveDetails() {
     if (details.value !== c) return;
     closeDetails();
     flash("已保存");
-    nextTick(() => searchEl.value?.focus());
   } catch (error) {
     if (details.value === c) detailsError.value = String(error);
   } finally {
@@ -2164,7 +2168,6 @@ function onKey(e: KeyboardEvent) {
     } else if (e.key === "Escape") {
       closeDetails();
       e.preventDefault();
-      nextTick(() => searchEl.value?.focus());
     }
     return;
   }
@@ -2514,7 +2517,7 @@ function onHidden() {
   searchOrigin.value = null;
   knownTags.value = [];
   sequenceIndex.value = -1;
-  closeDetails();
+  resetDetails();
   endGroupDrag();
   endPinDrag();
   clearSelection();

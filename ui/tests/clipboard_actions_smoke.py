@@ -360,6 +360,7 @@ with sync_playwright() as playwright:
     page.get_by_label('备注或别名').fill('常用回复 #售后 #退款')
     page.get_by_label('作为文本模板').check()
     page.get_by_role('dialog').get_by_text('保存', exact=True).click()
+    expect(search).to_be_focused()
     assert calls('set_details') == [{'id': 1, 'note': '常用回复 #售后 #退款', 'template': True}]
     rows.first.click(button='right')
     page.get_by_text('备注与模板', exact=True).click()
@@ -367,6 +368,8 @@ with sync_playwright() as playwright:
     expect(page.locator('.template-preview-result')).to_contain_text('2026-12-22')
     assert calls('preview_template') == [{'id': 1}]
     page.get_by_role('dialog').get_by_text('取消', exact=True).click()
+    expect(search).to_be_focused()
+    assert len(calls('set_details')) == 1
     before = len(calls('paste_clip'))
     rows.first.get_by_role('button', name='#售后').click()
     expect(search).to_have_value('/note #售后')
