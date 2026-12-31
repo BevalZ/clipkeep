@@ -29,6 +29,11 @@ start_app() {
   [[ -s $db ]]
 }
 start_app
+stop_app
+"$exe" --minimized &
+pid=$!
+sleep 2
+"$RUNNER_TEMP/check-window" "$pid" hidden
 "$exe" &
 second=$!
 for i in {1..50}; do
@@ -44,4 +49,4 @@ wait "$second"
 "$RUNNER_TEMP/check-window" "$pid" visible
 stop_app
 start_app
-echo 'MAC-1 | arm64 app, initial panel, single instance, restart 4/4 | 5 remaining'
+echo 'MAC-1/3 | arm64 app, initial panel, minimized login, single instance reopen, restart 5/5 | 3 remaining'

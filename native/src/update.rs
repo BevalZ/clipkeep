@@ -617,6 +617,9 @@ fn refresh_tray(app: &AppHandle, newer: Option<&str>) {
         ),
         None => (base, TRAY_TOOLTIP.to_owned()),
     };
+    #[cfg(target_os = "macos")]
+    let _ = tray.set_icon_with_as_template(Some(icon), true);
+    #[cfg(not(target_os = "macos"))]
     let _ = tray.set_icon(Some(icon));
     let _ = tray.set_tooltip(Some(tooltip));
 }

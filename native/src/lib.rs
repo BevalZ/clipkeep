@@ -50,7 +50,9 @@ use std::process::Command;
 use std::process::Output;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, RwLock};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::TrayIconBuilder;
+#[cfg(not(target_os = "macos"))]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
@@ -1853,7 +1855,7 @@ fn toggle_keep_on_blur(app: AppHandle, core: State<Core>) -> CmdResult<bool> {
 
 #[tauri::command]
 fn get_autostart(app: AppHandle) -> CmdResult<bool> {
-    Ok(autostart_task_exists() || app.autolaunch().is_enabled().unwrap_or(false))
+    Ok(autostart_task_exists() || app.autolaunch().is_enabled().map_err(to_err)?)
 }
 
 #[tauri::command]
@@ -2727,7 +2729,7 @@ fn tray_menu_action(app: AppHandle, action: String) -> CmdResult<()> {
             set_capture_pause(app, if clipboard::capture_paused() { 0 } else { -1 })?;
         }
         "autostart" => {
-            let enabled = autostart_task_exists() || app.autolaunch().is_enabled().unwrap_or(false);
+            let enabled = get_autostart(app.clone())?;
             apply_autostart(&app, !enabled)?;
         }
         "quit" => {
@@ -3215,26 +3217,27 @@ fn on_main_focus_changed(app: &AppHandle, focused: bool) {
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let mut tray = TrayIconBuilder::with_id("main")
-        .tooltip(update::TRAY_TOOLTIP)
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button,
-                button_state: MouseButtonState::Up,
-                position,
-                ..
-            } = event
-            {
-                match button {
-                    MouseButton::Left => toggle_main(tray.app_handle()),
-                    MouseButton::Right => show_tray_menu(tray.app_handle(), position),
-                    _ => {}
-                }
+    let builder = TrayIconBuilder::with_id("main").tooltip(update::TRAY_TOOLTIP);
+    #[cfg(target_os = "macos")]
+    let mut tray = builder.icon_as_template(true).show_menu_on_left_click(true);
+    #[cfg(not(target_os = "macos"))]
+    let mut tray = builder.on_tray_icon_event(|tray, event| {
+        if let TrayIconEvent::Click {
+            button,
+            button_state: MouseButtonState::Up,
+            position,
+            ..
+        } = event
+        {
+            match button {
+                MouseButton::Left => toggle_main(tray.app_handle()),
+                MouseButton::Right => show_tray_menu(tray.app_handle(), position),
+                _ => {}
             }
-        });
-    // Linux exports a D-Bus menu via AppIndicator. Tray click events are
-    // unavailable there, so the menu must work without the WebView popup.
-    #[cfg(target_os = "linux")]
+        }
+    });
+    // Use the system menu on both NSStatusItem and AppIndicator.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let menu = tauri::menu::MenuBuilder::new(app)
             .text("show", "打开拾贴")
@@ -3338,6 +3341,14 @@ pub fn run() {
         // WH_KEYBOARD_LL hook. Always keeps Win+V observable inside our own window too.
         .device_event_filter(tauri::DeviceEventFilter::Always)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            #[cfg(target_os = "macos")]
+            {
+                if !_args.iter().any(|arg| arg == AUTOSTART_ARG) {
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || show_main(&handle));
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
             show_main(app)
         }))
         .plugin(autostart.build())
@@ -3378,7 +3389,11 @@ pub fn run() {
             if let Err(error) = build_tray(&handle) {
                 eprintln!("托盘不可用，请从应用启动器打开拾贴：{error}");
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "macos")]
+            let menu_available = build_tray(&handle).map_err(|error| {
+                eprintln!("菜单栏不可用，请从 Dock 重开拾贴：{error}");
+            }).is_ok();
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             build_tray(&handle)?;
 
             // Finish recovery before consulting image references or starting any writers.
@@ -3493,6 +3508,8 @@ pub fn run() {
             let to_tray = recover::resume_in_tray(&handle.state::<Core>().data_dir).unwrap_or(to_tray);
             #[cfg(target_os = "linux")]
             let to_tray = to_tray && settings.hotkey_enabled;
+            #[cfg(target_os = "macos")]
+            let to_tray = to_tray && (menu_available || settings.hotkey_enabled);
             if !to_tray {
                 show_main(&handle);
             }
@@ -3610,6 +3627,13 @@ pub fn run() {
     let storage = Startup::begin(app.handle()).expect("error preparing ClipFerry storage");
     *prepared.lock().unwrap() = Some(storage);
     drop(prepared);
+    #[cfg(target_os = "macos")]
+    app.run(|app, event| {
+        if matches!(event, tauri::RunEvent::Reopen { .. }) {
+            show_main(app);
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
     app.run(|_, _| {});
 }
 

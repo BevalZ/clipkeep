@@ -545,7 +545,7 @@ onBeforeUnmount(() => {
         <label class="row">
           <div class="label">
             <div class="name">开机自启</div>
-            <div class="desc">登录后自动启动到托盘。Windows 使用管理员计划任务；macOS 和 Linux 使用用户登录启动项。</div>
+            <div class="desc">登录后自动启动到托盘。macOS 使用登录启动项，可从菜单栏或 Dock 重开。</div>
           </div>
           <input type="checkbox" class="switch" :checked="autostart" @change="toggleAutostart" />
         </label>
@@ -824,7 +824,7 @@ onBeforeUnmount(() => {
 
       <h3>关于与更新</h3>
       <div ref="aboutEl" class="card">
-        <div v-if="linux" class="row">
+        <div v-if="linux || s.macLocalCapture !== undefined" class="row">
           <div class="label">
             <div class="name">后台运行</div>
             <div class="desc">面板隐藏后，可从应用启动器重新打开拾贴。</div>

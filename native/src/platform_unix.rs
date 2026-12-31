@@ -91,3 +91,17 @@ pub fn paste_to_previous_window(moves: usize) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[test]
+fn macos_shortcut_candidates_are_distinct_and_parsable() {
+    let mut shortcuts = Vec::new();
+    for &(id, _, _, label) in HOTKEYS {
+        assert_eq!(hotkey_label(id), Some(label));
+        let shortcut = id.parse::<Shortcut>().unwrap();
+        assert!(!shortcuts.contains(&shortcut));
+        shortcuts.push(shortcut);
+    }
+    assert_eq!(shortcuts.len(), 3);
+    assert!(hotkey_label("invalid").is_none());
+}
