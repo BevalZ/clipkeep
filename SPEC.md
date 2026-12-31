@@ -99,14 +99,14 @@
 
 本轮按 [pstack `af458a9`](https://github.com/cursor/plugins/tree/af458a9b16b38f5777f6961c27cd628910380dfa/pstack) 审计，已完成 P1、P2、P3。各块独立，沿用 G-C1 的扫描方案，开发时不改 schema、协议或版本。P1 仅补测试，P2 的阴影调整已随 [Windows x64 v0.22.0](HANDOFF.md#v0220-正式发布核验) 发布。验证命令在仓根执行。
 
-**排序依据**　[换版演练](HANDOFF.md#v0210-公开版-windows-实窗与回退)只写入文本，图片误清理可能导致原件丢失，先做本地可复现的 P1。P2 的[深页 p95](PERFORMANCE.md#深页核对)连续三次升高，P3 补测设置页更新、运行中覆盖及回退。P4 的[内存目标](PERFORMANCE.md#性能第二轮)未达成，现有样本变化在 0.2% 内。P5 已有[模拟交互与布局检查](THEME_PLAN.md)，还需验证实窗。P6 的[两份列表字段](native/src/db.rs#L1235-L1273)目前顺序一致，重复维护有漏改风险。
+**排序依据**　[换版演练](HANDOFF.md#v0210-公开版-windows-实窗与回退)只写入文本，图片误清理可能导致原件丢失，先做本地可复现的 P1。P2 的[深页 p95](PERFORMANCE.md#深页核对)连续三次升高，P3 补测设置页更新、运行中覆盖及回退。P4 源于[第二轮](PERFORMANCE.md#性能第二轮)隐藏和峰值 RSS 变化均在 0.2% 内，未达到 5% 目标。P5 已有[模拟交互与布局检查](THEME_PLAN.md)，还需验证实窗。P6 的[两份列表字段](native/src/db.rs#L1235-L1273)目前顺序一致，重复维护有漏改风险。
 
 | 块 | 目标 | 交付与验收 | release | 状态 |
 |---|---|---|---|---|
 | P1 | 图片与已保存的 OCR 文字随库升级、回退 | [两版交替读写](HANDOFF.md#p1-图片与已保存文字的升级回退)通过。原图、缩略图、文字、搜索、容量、完整性与启动清理均已核对。[当前代码回归](native/core-tests/src/image_upgrade.rs)纳入 storage CI | 不发布 | 已完成 |
 | P2 | 定位搜索与图片翻页尾延迟，以端到端 p95 降低 10% 为目标 | [十万条正反序各 21 对与同库复核](PERFORMANCE.md#p2-实测对照)完成。偏移 640 的 p95 降低 37.50% / 43.75%，仅去掉卡片阴影模糊。搜索未达标，保留原实现。[八页 ID、顺序及取消回归](HANDOFF.md#p2-搜索与图片翻页尾延迟)通过 | 随 Windows x64 v0.22.0 发布 | 已完成 |
 | P3 | 验证 Windows 设置页更新及运行中覆盖，复用公开安装包 | [两版摘要与五组实窗](HANDOFF.md#p3-windows-设置页更新与运行中覆盖)通过。旧进程退出、原路径自动启动、唯一卸载项、更新说明只弹一次、图片及 OCR 文字保留、回退再升级均已核对。取消和校验失败后旧版仍可用 | 不发布 | 已完成 |
-| P4 | 定位隐藏后和峰值内存开销。检查窗口生命周期、列表及预览缓存 | 复测五种场景各 100 轮，分别核对进程数、对象留存和进程树 RSS、USS。常规隐藏与峰值 RSS p50 目标各降低至少 5%，首屏和唤起不退化。Windows 工作集与私有提交量单列 | 不发布 | 待执行 |
+| P4 | 常规隐藏与峰值 RSS p50 各降低至少 5%，首屏和唤起不退化。检查窗口、列表与预览的对象留存 | [Linux X11 显式软件渲染](PERFORMANCE.md#p4-正反序对照)正序 / 反序隐藏 RSS 降 27.58% / 27.49%，峰值降 26.41% / 26.33%，USS 单列。热首屏和唤起 p50 均缩短，反序唤起 p95 增加 1.35 ms，仍有退化风险。[设置页与 OCR 生命周期修复](HANDOFF.md#p4-内存与生命周期)通过定向回归，修复后未复测内存。五场景百轮长测按指令提前终止，完整 18/20 次。Windows WebView2 工作集与私有提交量待抽测 | 不发布 | 进行中 |
 | P5 | 补齐 Windows 主题实窗。检查设置、底色和预览焦点 | 三种材质、浅深色、100% 和 150% 缩放。用双色桌面对照 82%、88%、100% 轻透背景，正文和菜单不透，取消不写入、重启后值正确，输入法与预览焦点正常 | 不发布 | 待执行 |
 | P6 | 消除列表查询两份字段投影与位置映射漂移的风险。限 `db.rs` 与存储测试 | 先比较普通查询和正文匹配路径的 ID、备注、OCR 标记、分组和截断字段，再共用投影。正文只送给匹配器，搜索和清理语义不变 | 不发布 | 待执行 |
 
@@ -117,7 +117,7 @@ P3 和 P5 使用隔离的 Windows 桌面，以 [QA 分支的 `9e87600`](https://
 - **P1**　`bash scripts/verify_image_upgrade.sh` 和 `cargo test --locked --manifest-path native/core-tests/Cargo.toml --lib image_upgrade`。
 - **P2**　按 [P2 采样与复算](PERFORMANCE.md#p2-采样与复算)准备数据后运行 `python3 -B ui/tests/startup/report.py "$d/results"` 和 `cargo test --locked --manifest-path native/core-tests/Cargo.toml --test image_paging --test search_contract`。
 - **P3**　先运行 `cargo test --locked --manifest-path native/Cargo.toml --lib update::tests`。在隔离 Windows QA 分支各作业先用 `python -Bu native/tests/public_assets.py` 核对两版，再执行 `python -Bu native/tests/upgrade_qa.py installer`，按进程、安装路径、卸载项与数据库日志验收。
-- **P4**　按[第二轮复现](PERFORMANCE.md#第二轮复现)准备候选和基线后运行 `sh ui/tests/startup/desktop.sh "$d" hidden before final --scenes text image ocr settings tray --cycles 100 --rounds 1` 及[Windows 抽测](PERFORMANCE.md#windows-复现与核对)。
+- **P4**　按[复算说明](PERFORMANCE.md#p4-证据与复算)只读核对已有计时及[五场景进程数、RSS 和 USS](PERFORMANCE.md#p4-五场景已有结果)。托盘第二组基线中止、候选未测，不补跑。安装 UI 依赖和 Playwright Chromium 后在仓根运行 `python3 -B ui/tests/lifecycle_smoke.py`。[Windows 抽测](PERFORMANCE.md#windows-复现与核对)仅参考测量口径，后续验证遵守[短测约定](HANDOFF.md#后续会话的开发与验证方式)。
 - **P5**　先按[浏览器回归](HANDOFF.md#第二轮验证)运行 `python3 -B ui/tests/upstream_smoke.py`，再于 Windows QA 扩展并执行 `python -Bu native/tests/preview_qa.py native/tests/window-fixture/target/debug/focus_probe.exe`，留存截图和设置差异。
 - **P6**　`cargo test --locked --manifest-path native/core-tests/Cargo.toml --test search_contract --test ocr_paging --test image_paging` 及 `cargo test --locked --manifest-path native/Cargo.toml --lib db::tests`。
 
