@@ -20,7 +20,7 @@ mockIPC(async (cmd, args = {}) => {
   if (cmd === 'create_group' && qa.holdGroup) return new Promise((resolve, reject) => {
     qa.finishGroup = ok => {
       if (!ok) return reject('旧分组保存失败');
-      const group = {id:10, name:args.name};
+      const group = {id:qa.groups.length+1, name:args.name};
       qa.groups.push(group);
       resolve(group);
     };
@@ -462,10 +462,12 @@ with sync_playwright() as playwright:
     group_name.press('Enter')
     expect(group_name).to_have_accessible_description('已有同名分组')
     group_name.fill('出差')
-    group_name.press('Enter')
+    page.get_by_role('button', name='创建', exact=True).click()
     expect(page.get_by_role('alert')).to_contain_text('无法创建分组')
     expect(page.get_by_role('button', name='创建', exact=True)).to_be_in_viewport(ratio=1)
     expect(group_name).to_have_value('出差')
+    expect(group_name).to_be_focused()
+    expect(group_name).to_be_editable()
     page.keyboard.press('Escape')
     expect(search).to_be_focused()
     assert calls('create_group') == [{'name': '出差'}]
@@ -489,7 +491,19 @@ with sync_playwright() as playwright:
         expect(group_name).to_be_focused()
         expect(group_name).to_have_attribute('aria-invalid', 'false')
         page.keyboard.press('Escape')
-    expect(page.get_by_title('查看分组（10）')).to_be_visible()
+    page.get_by_title('查看分组（10）').click()
+    page.get_by_role('button', name='新建分组').click()
+    group_name.fill('项目')
+    page.get_by_role('button', name='创建', exact=True).click()
+    expect(group_name).to_be_focused()
+    expect(group_name).not_to_be_editable()
+    expect(page.get_by_role('button', name='保存中…')).to_be_disabled()
+    page.keyboard.insert_text('额外输入')
+    expect(group_name).to_have_value('项目')
+    page.evaluate('qa.finishGroup(true)')
+    expect(page.get_by_role('button', name='选择分组')).to_have_text('项目')
+    expect(search).to_be_focused()
+    page.get_by_role('button', name='剪贴板', exact=True).click()
 
     # A long file name must not push either retry action outside the storage card.
     page.evaluate("qa.diskError = 'x'.repeat(110) + '.db'")

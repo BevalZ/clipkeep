@@ -1711,9 +1711,9 @@ function chooseGroup(id: number) {
   selectScope("group", id);
 }
 
-function cancelGroupEditor() {
+function closeGroupEditor() {
   groupEditor.open = false;
-  nextTick(() => searchEl.value?.focus());
+  nextTick(() => searchEl.value?.focus({ preventScroll: true }));
 }
 
 function renameFromGroupMenu() {
@@ -1741,6 +1741,7 @@ async function saveGroup() {
   const generation = menuGeneration;
   groupEditor.busy = true;
   groupEditor.error = "";
+  groupInput.value?.focus({ preventScroll: true });
   try {
     let created: Group | undefined;
     if (groupEditor.mode === "create") created = await api.createGroup(name);
@@ -1748,7 +1749,7 @@ async function saveGroup() {
     if (windowShown.value) await reloadGroups();
     if (generation !== menuGeneration || !groupEditor.open) return;
     if (created) selectScope("group", created.id);
-    groupEditor.open = false;
+    closeGroupEditor();
   } catch (error) {
     if (generation === menuGeneration && groupEditor.open) groupEditor.error = String(error);
   } finally {
@@ -2317,7 +2318,7 @@ function onKey(e: KeyboardEvent) {
   }
   if (groupEditor.open) {
     if (e.key === "Escape") {
-      cancelGroupEditor();
+      closeGroupEditor();
       e.preventDefault();
     }
     return;
@@ -3208,11 +3209,12 @@ onUnmounted(() => {
     </div>
     <form v-if="groupEditor.open" class="menu menu-surface group-editor" :style="{ left: groupEditor.x + 'px', top: groupEditor.y + 'px' }" @click.stop @submit.prevent="saveGroup">
       <label class="group-editor-label" for="group-name-input">{{ groupEditor.mode === 'create' ? '新建分组' : '重命名分组' }}</label>
-      <input id="group-name-input" ref="groupInput" v-model="groupEditor.name" class="group-editor-input" placeholder="输入分组名称" maxlength="60" autocomplete="off" spellcheck="false" :aria-invalid="Boolean(groupEditor.error)" :aria-describedby="groupEditor.error ? 'group-editor-error' : undefined" @input="groupEditor.error = ''" />
+      <input id="group-name-input" ref="groupInput" v-model="groupEditor.name" class="group-editor-input" placeholder="输入分组名称" maxlength="60" autocomplete="off" spellcheck="false"
+             :readonly="groupEditor.busy" :aria-invalid="Boolean(groupEditor.error)" :aria-describedby="groupEditor.error ? 'group-editor-error' : undefined" @input="groupEditor.error = ''" />
       <p v-if="groupEditor.error" id="group-editor-error" class="group-editor-error" role="alert">{{ groupEditor.error }}</p>
       <div class="group-editor-actions">
-        <button type="button" class="group-cancel" :disabled="groupEditor.busy" @click="cancelGroupEditor">取消</button>
-        <button type="submit" class="group-submit" :disabled="groupEditor.busy">{{ groupEditor.mode === 'create' ? '创建' : '保存' }}</button>
+        <button type="button" class="group-cancel" :disabled="groupEditor.busy" @click="closeGroupEditor">取消</button>
+        <button type="submit" class="group-submit" :disabled="groupEditor.busy">{{ groupEditor.busy ? '保存中…' : groupEditor.mode === 'create' ? '创建' : '保存' }}</button>
       </div>
     </form>
 
