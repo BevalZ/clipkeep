@@ -25,8 +25,9 @@ mockIPC(async (cmd, args={}) => {
   if (cmd === 'get_update_state') return {kind:'idle'};
   if (cmd === 'get_capture_paused') return 0;
   if (cmd === 'list_groups') return [];
-  if (cmd === 'get_settings') return {settings:structuredClone(qa.settings), hotkeys:[], dataDir:'mock'};
+  if (cmd === 'get_settings') return {macClipboardAccess:qa.access, settings:structuredClone(qa.settings), hotkeys:[], dataDir:'mock'};
   if (cmd === 'list_clips') {
+    if (qa.empty) return [];
     if (args.query.startsWith('/ocr') && !qa.saved?.includes(args.query.slice(4).trim())) return [];
     if (args.query.startsWith('/img')) return [image, {...image,id:43,source:'second.png'}];
     return [{...image, hasOcr:!!qa.saved, size:image.size+(qa.saved ? new Blob([qa.saved]).size : 0)}];
@@ -95,6 +96,18 @@ def check_mac_saved_text(browser):
     expect(page.locator('.preview-panel').get_by_role('status')).to_have_text('已复制 OCR 结果')
     assert page.evaluate('qa.saved === "更正票据" && qa.transfers.length === 1 && !qa.transfers[0].paste')
     assert page.evaluate('qa.reads === 0 && !qa.calls.includes("paste_clip")')
+    page.keyboard.press('Escape')
+    page.keyboard.press('Escape')
+    page.evaluate('async () => { qa.empty=true; await qa.emit("clips-changed", "edit"); }')
+    hint = page.locator('.empty p')
+    expect(hint).to_contain_text('在本机记录 macOS 剪贴板')
+    page.evaluate('async () => { qa.settings.macLocalCapture=true; qa.access="denied"; await qa.emit("settings-changed"); }')
+    expect(hint).to_contain_text('读取权限')
+    page.evaluate('async () => { qa.settings.ignoredApps=["editor"]; await qa.emit("settings-changed"); }')
+    expect(hint).to_contain_text('忽略应用')
+    page.evaluate('async () => { qa.settings.ignoredApps=[]; qa.access="allowed"; await qa.emit("settings-changed"); }')
+    expect(hint).to_contain_text('复制一段文字')
+    print('macOS empty history: disabled, denied, exclusions, enabled 4/4')
     page.close()
     print('macOS mocked IPC: copy mode, saved OCR, edit, copy, no recognition 5/5')
 

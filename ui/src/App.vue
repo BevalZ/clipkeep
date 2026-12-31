@@ -176,6 +176,7 @@ const pauseMenu = reactive({ open: false, x: 0, y: 0 });
 const smartMenu = ref(false);
 const copyMode = ref(false);
 const mac = ref(false);
+const captureHint = ref("");
 const windows = navigator.userAgent.includes("Windows");
 // A new DOM input on each hide also drops the previous selection and undo stack.
 const searchGeneration = ref(0);
@@ -2666,6 +2667,11 @@ async function syncSettings() {
   if (!view || read !== settingsRead) return;
   const { settings, hotkeys } = view;
   mac.value = settings.macSimulatedPaste !== undefined;
+  captureHint.value = !mac.value ? ""
+    : settings.ignoredApps.length ? "当前无法识别复制来源。设置了忽略应用时，拾贴会停止记录。"
+    : !settings.macLocalCapture ? "如需保存复制的内容，请在设置的「隐私」中开启「在本机记录 macOS 剪贴板」。"
+    : view.macClipboardAccess !== "allowed" ? "请到设置的「隐私」中检查剪贴板读取权限。"
+    : "";
   copyMode.value = settings.linuxLocalCapture !== undefined || settings.macSimulatedPaste === false;
   hotkey.value = settings.hotkeyEnabled ? hotkeys.find((h) => h.id === settings.hotkey)?.label ?? "" : "";
   const nextDensity = settings.density ?? "standard";
@@ -2968,7 +2974,7 @@ onUnmounted(() => {
             </div>
           </div>
         </li>
-        <EmptyHistory v-if="!clips.length" :scope="scope" :searching="!!query.trim()" :paused="paused"
+        <EmptyHistory v-if="!clips.length" :capture-hint="captureHint" :scope="scope" :searching="!!query.trim()" :paused="paused"
           :loading="resultsPending" :choosing="paletteOpen" :cleaning="searchState.clean"
           :filtered="!!searchState.active.length" :error="historyError"
           @retry="recoverSearch('retry')" @all="recoverSearch('all')" @clear="recoverSearch('clear')" />

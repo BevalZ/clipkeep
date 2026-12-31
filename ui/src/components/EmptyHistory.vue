@@ -5,6 +5,7 @@ import ClipIcon from "./ClipIcon.vue";
 
 const props = defineProps<{
   scope: Scope;
+  captureHint?: string;
   searching: boolean;
   loading: boolean;
   choosing: boolean;
@@ -38,6 +39,9 @@ const message = computed(() => {
   if (props.paused) return {
     icon: "pause", title: props.paused === -2 ? "将忽略下一次复制" : "记录已暂停",
     hint: "点击上方提示条可恢复记录。",
+  } as const;
+  if (props.captureHint) return {
+    icon: "pause", title: "本机记录未开启", hint: props.captureHint,
   } as const;
   return {
     icon: "clipboard", title: "还没有记录", hint: "复制一段文字或一张图片，它就会出现在这里。",
