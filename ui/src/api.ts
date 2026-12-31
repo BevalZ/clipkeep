@@ -129,6 +129,7 @@ export interface SettingsView {
   hotkeys: { id: string; label: string }[];
   dataDir: string;
   portableData: boolean;
+  mcpSupported: boolean;
 }
 
 export interface StorageUsage {

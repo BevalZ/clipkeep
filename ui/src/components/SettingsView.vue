@@ -641,7 +641,7 @@ onBeforeUnmount(() => {
           <div class="label"><div class="name">忽略敏感文本</div><div class="desc">跳过本机复制的疑似敏感文本，同时跳过自动发送。</div></div>
           <input class="switch" type="checkbox" :checked="s.ignoreSensitive" @change="save({ ignoreSensitive: !s.ignoreSensitive })" />
         </label>
-        <label class="row">
+        <label v-if="view.mcpSupported" class="row">
           <div class="label"><div class="name">本机 AI 接入（MCP）</div><div class="desc">默认关闭。开启后仅允许经本机身份核验的客户端申请读取你手选的历史文本，每次操作都要确认。不提供剪贴板写入、置顶、分组或联网功能。</div></div>
           <input class="switch" type="checkbox" :checked="s.mcpEnabled" @change="save({ mcpEnabled: !s.mcpEnabled })" />
         </label>

@@ -2511,6 +2511,7 @@ struct SettingsView {
     hotkeys: Vec<HotkeyOption>,
     data_dir: String,
     portable_data: bool,
+    mcp_supported: bool,
 }
 
 #[derive(Serialize)]
@@ -2565,6 +2566,7 @@ fn get_settings(core: State<Core>) -> SettingsView {
             .collect(),
         data_dir: core.data_dir.to_string_lossy().into_owned(),
         portable_data: core.portable_data,
+        mcp_supported: cfg!(unix),
     }
 }
 
