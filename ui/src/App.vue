@@ -1909,9 +1909,28 @@ function placeMenu(menu: { x: number; y: number }, x: number, y: number, selecto
 function openPauseMenu(e: MouseEvent) {
   const open = !pauseMenu.open;
   closeMenus();
-  pauseMenu.open = open;
+  if (!open) return;
+  pauseMenu.open = true;
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  if (open) placeMenu(pauseMenu, r.right - 158, r.bottom + 4, ".pause-menu");
+  placeMenu(pauseMenu, r.right - 158, r.bottom + 4, ".pause-menu");
+  nextTick(() => document.querySelector<HTMLButtonElement>(".pause-menu .menu-row")?.focus());
+}
+
+function navigatePauseMenu(e: KeyboardEvent) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Escape" || e.key === "Tab") {
+    e.preventDefault();
+    closeMenus();
+    searchEl.value?.focus({ preventScroll: true });
+    return;
+  }
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+  e.preventDefault();
+  const items = Array.from(document.querySelectorAll<HTMLButtonElement>(".pause-menu .menu-row"));
+  const index = items.indexOf(document.activeElement as HTMLButtonElement);
+  const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 :
+    index + (e.key === "ArrowDown" ? 1 : -1);
+  items[(next + items.length) % items.length]?.focus();
 }
 
 function setPause(minutes: number) {
@@ -2328,7 +2347,8 @@ function onKey(e: KeyboardEvent) {
     }
     return;
   }
-  if (batchMenu.open || sendMenu.open || pauseMenu.open) {
+  if (pauseMenu.open) return navigatePauseMenu(e);
+  if (batchMenu.open || sendMenu.open) {
     if (e.key === "Escape") {
       closeMenus();
       e.preventDefault();
@@ -2507,7 +2527,7 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === "PageDown") move(8);
   else if (e.key === "PageUp") move(-8);
   else if (e.key === "Enter" && !ctrl) e.shiftKey ? copyOnly(current) : paste(current);
-  else if (e.key === "Tab" && !ctrl && !(e.target instanceof HTMLElement && e.target.closest(".search-wrap"))) {
+  else if (e.key === "Tab" && !ctrl && !(e.target instanceof HTMLElement && e.target.closest(".search-wrap, .topbar .actions"))) {
     e.preventDefault();
     cycleTab(e.shiftKey ? -1 : 1);
     return;
@@ -2871,7 +2891,8 @@ onUnmounted(() => {
         </nav>
         <div class="spacer" @mousedown.left="startWindowDrag"></div>
         <div class="actions">
-          <button class="icon-btn" :class="{ on: paused }" :title="paused ? '调整暂停时间' : '暂停记录'" :aria-label="paused ? '调整暂停时间' : '暂停记录'" aria-haspopup="menu" :aria-expanded="pauseMenu.open" @click.stop="openPauseMenu">
+          <button class="icon-btn" :class="{ on: paused }" :title="paused ? '调整暂停时间' : '暂停记录'" :aria-label="paused ? '调整暂停时间' : '暂停记录'"
+            aria-haspopup="menu" :aria-controls="pauseMenu.open ? 'pause-menu' : undefined" :aria-expanded="pauseMenu.open" @click.stop="openPauseMenu">
             <ClipIcon name="pause" />
           </button>
           <button
@@ -3006,11 +3027,12 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div v-if="pauseMenu.open" class="menu menu-surface pause-menu" :style="{ left: pauseMenu.x + 'px', top: pauseMenu.y + 'px' }" @click.stop>
-        <button v-if="paused" class="menu-row" @click="setPause(0)"><ClipIcon name="play" />恢复记录</button>
-        <button v-if="paused !== -2" class="menu-row" @click="setPause(-2)">忽略下一次复制</button>
-        <button v-for="minutes in [5, 15, 30, 60]" :key="minutes" class="menu-row" @click="setPause(minutes)">暂停 {{ minutes }} 分钟</button>
-        <button class="menu-row" @click="setPause(-1)">暂停至手动恢复</button>
+      <div v-if="pauseMenu.open" id="pause-menu" role="menu" aria-label="暂停记录" class="menu menu-surface pause-menu"
+        :style="{ left: pauseMenu.x + 'px', top: pauseMenu.y + 'px' }" @click.stop>
+        <button v-if="paused" role="menuitem" tabindex="-1" class="menu-row" @click="setPause(0)"><ClipIcon name="play" />恢复记录</button>
+        <button v-if="paused !== -2" role="menuitem" tabindex="-1" class="menu-row" @click="setPause(-2)">忽略下一次复制</button>
+        <button v-for="minutes in [5, 15, 30, 60]" :key="minutes" role="menuitem" tabindex="-1" class="menu-row" @click="setPause(minutes)">暂停 {{ minutes }} 分钟</button>
+        <button role="menuitem" tabindex="-1" class="menu-row" @click="setPause(-1)">暂停至手动恢复</button>
       </div>
       <button v-if="paused === -2" class="pause-banner" @click="setPause(0)"><ClipIcon name="pause" />将忽略下一次复制 · 点击取消</button>
       <button v-else-if="paused" class="pause-banner" @click="setPause(0)">

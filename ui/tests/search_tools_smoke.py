@@ -277,6 +277,32 @@ with sync_playwright() as p:
 
     expect(rows.first).to_contain_text('记录-1')
     search.focus()
+    pause = page.get_by_role('button', name='暂停记录')
+    menu = page.get_by_role('menu', name='暂停记录')
+    choices = menu.get_by_role('menuitem')
+    for name in ('隐藏窗口', '设置', '固定窗口', '暂停记录'):
+        press('Shift+Tab')
+        expect(page.get_by_role('button', name=name)).to_be_focused()
+    press('Enter')
+    expect(choices.first).to_be_focused()
+    expect(pause).to_have_attribute('aria-controls', menu.get_attribute('id'))
+    for key, choice in [('ArrowUp', choices.last), ('ArrowDown', choices.first),
+                        ('End', choices.last), ('Home', choices.first), ('ArrowDown', choices.nth(1))]:
+        press(key)
+        expect(choice).to_be_focused()
+        expect(choice).to_be_in_viewport(ratio=1)
+    for key in ('Control+Enter', 'Shift+Space', 'Delete', 'Control+1'):
+        press(key)
+        expect(choices.nth(1)).to_be_focused()
+    press('Escape')
+    expect(search).to_be_focused()
+    expect(pause).to_have_attribute('aria-expanded', 'false')
+    pause.press('Space')
+    expect(choices.first).to_be_focused()
+    press('Tab')
+    expect(menu).to_have_count(0)
+    expect(search).to_be_focused()
+    assert not page.evaluate('qa.calls.some(c=>["set_capture_pause","delete_clip","paste_clip"].includes(c.cmd))')
     press('Shift+Tab')
     expect(page.get_by_role('button', name='隐藏窗口')).to_be_focused()
     press('Enter')
