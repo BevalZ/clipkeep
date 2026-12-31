@@ -35,6 +35,10 @@ mockIPC(async (cmd, args = {}) => {
     return count;
   }
   if (cmd === 'paste_text_file') return;
+  if (cmd === qa.delayDetails) {
+    qa.delayDetails = null;
+    await new Promise(resolve => { qa.resumeDetails = resolve; });
+  }
   if (cmd === 'preview_template') return {text:'您好，申请已于 2026-12-22 受理。', cursorMoves:0, masked:false};
   if (cmd === 'get_note' && qa.noteError) throw qa.noteError;
   if (cmd === 'get_note') return qa.details?.[args.id]?.note ?? null;
@@ -389,6 +393,32 @@ with sync_playwright() as playwright:
     page.get_by_role('dialog').get_by_text('取消', exact=True).click()
     expect(search).to_be_focused()
     assert len(calls('set_details')) == 1
+
+    # A reply from a closed dialog must not affect a new draft for the same row.
+    def reopen_note():
+        rows.first.click(button='right')
+        page.get_by_text('备注与模板', exact=True).click()
+
+    for command in ('get_note', 'preview_template', 'set_details'):
+        page.evaluate('cmd => { qa.delayDetails = cmd; qa.resumeDetails = null; }', command)
+        reopen_note()
+        if command == 'preview_template':
+            details.get_by_text('预览展开结果', exact=True).click()
+        elif command == 'set_details':
+            details.get_by_text('保存', exact=True).click()
+        page.wait_for_function('!!qa.resumeDetails')
+        page.keyboard.press('Escape')
+        reopen_note()
+        note.fill('新草稿')
+        page.evaluate('''async () => {
+            qa.resumeDetails();
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }''')
+        expect(note).to_have_value('新草稿')
+        expect(note).to_be_focused()
+        expect(details.locator('.template-preview-result')).to_have_count(0)
+        page.keyboard.press('Escape')
+    assert len(calls('set_details')) == 2
     before = len(calls('paste_clip'))
     rows.first.get_by_role('button', name='#售后').click()
     expect(search).to_have_value('/note #售后')

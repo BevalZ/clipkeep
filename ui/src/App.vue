@@ -242,7 +242,7 @@ const notice = ref("");
 const pendingDeletes = shallowRef<{ deadline: number; count: number }[]>([]);
 const latestDelete = computed(() => pendingDeletes.value[pendingDeletes.value.length - 1]);
 let undoTimer: number | undefined;
-const details = shallowRef<Clip | null>(null);
+const details = shallowRef<Pick<Clip, "id" | "kind" | "template"> | null>(null);
 const noteDraft = ref("");
 const noteLimit = ref(120);
 const templateDraft = ref(false);
@@ -1930,10 +1930,12 @@ async function previewSavedTemplate() {
   }
 }
 
-async function editDetails(c: Clip) {
+async function editDetails({ id, kind, template }: Clip) {
   closeMenus();
-  details.value = c;
-  templateDraft.value = !!c.template;
+  // Reopening the same row must not reuse the previous dialog's identity.
+  const dialog = { id, kind, template };
+  details.value = dialog;
+  templateDraft.value = !!template;
   templatePreviewResult.value = null;
   templatePreviewError.value = "";
   templatePreviewBusy.value = false;
@@ -1941,17 +1943,17 @@ async function editDetails(c: Clip) {
   detailsError.value = "";
   detailsBusy.value = true;
   nextTick(() => {
-    if (details.value === c && detailsBusy.value) noteCancel.value?.focus();
+    if (details.value === dialog && detailsBusy.value) noteCancel.value?.focus();
   });
   try {
-    const note = await api.getNote(c.id);
-    if (details.value !== c) return;
+    const note = await api.getNote(id);
+    if (details.value !== dialog) return;
     noteDraft.value = note ?? "";
     noteLimit.value = Math.max(120, noteDraft.value.length);
     detailsBusy.value = false;
     nextTick(() => noteInput.value?.focus());
   } catch (error) {
-    if (details.value === c) detailsError.value = String(error);
+    if (details.value === dialog) detailsError.value = String(error);
   }
 }
 
