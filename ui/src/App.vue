@@ -1704,13 +1704,17 @@ function onDragStart(i: number, e: DragEvent) {
   dragIndex = i;
   e.dataTransfer!.effectAllowed = "move";
 }
+// Like the pin handler, keep this callback outside the row's render scope.
+function endGroupDrag() {
+  dragIndex = -1;
+}
 async function onDrop(i: number) {
   if (dragIndex < 0 || dragIndex === i) return;
   const arr = [...groups.value];
   const [moved] = arr.splice(dragIndex, 1);
   arr.splice(i, 0, moved);
   groups.value = arr;
-  dragIndex = -1;
+  endGroupDrag();
   await api.reorderGroups(arr.map((g) => g.id));
 }
 
@@ -2410,6 +2414,7 @@ function onHidden() {
   knownTags.value = [];
   sequenceIndex.value = -1;
   closeDetails();
+  endGroupDrag();
   endPinDrag();
   clearSelection();
   showPause(0);
@@ -2447,6 +2452,13 @@ function onHidden() {
   discardPreview();
   groupFilter.value = "";
   moveFilter.value = "";
+  // Closed menus no longer render. Refresh their lazy results against the
+  // empty lists so the hidden WebView releases the last row and group arrays.
+  void menuClipUrl.value;
+  void moveClip.value;
+  void menuGroup.value;
+  void visibleGroups.value;
+  void visibleMoveGroups.value;
   notice.value = "";
   window.clearTimeout(noticeTimer);
 }
@@ -2951,7 +2963,7 @@ onUnmounted(() => {
       <div class="menu-label group-picker-head">分组 <span>{{ groups.length }}</span></div>
       <div v-if="groups.length >= 7" class="menu-search"><ClipIcon name="search" /><input ref="groupPickerSearchEl" v-model="groupFilter" aria-label="搜索分组" placeholder="查找分组…" spellcheck="false" /></div>
       <div class="group-picker-scroll" @dragover.prevent>
-        <div v-for="{ group: g, index: i } in visibleGroups" :key="g.id" class="group-picker-row" :class="{ active: scope === 'group' && activeGroup === g.id }" :draggable="!groupFilter" :title="groupFilter ? g.name : `${g.name} · 拖动排序`" @dragstart="onDragStart(i, $event)" @dragend="dragIndex = -1" @drop.prevent="onDrop(i)" @contextmenu="openGroupMenu(g, $event)">
+        <div v-for="{ group: g, index: i } in visibleGroups" :key="g.id" class="group-picker-row" :class="{ active: scope === 'group' && activeGroup === g.id }" :draggable="!groupFilter" :title="groupFilter ? g.name : `${g.name} · 拖动排序`" @dragstart="onDragStart(i, $event)" @dragend="endGroupDrag" @drop.prevent="onDrop(i)" @contextmenu="openGroupMenu(g, $event)">
           <button class="group-picker-name" :aria-label="`打开分组 ${g.name}`" :title="g.name" @click.stop="chooseGroup(g.id)"><ClipIcon name="folder" /><span>{{ g.name }}</span></button>
           <button class="group-picker-more" :aria-label="`管理分组 ${g.name}`" :title="`管理 ${g.name}`" @click.stop="openGroupMenu(g, $event)"><ClipIcon name="more" /></button>
         </div>

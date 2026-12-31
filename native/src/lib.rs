@@ -13,6 +13,8 @@ mod images;
 mod lan;
 mod lan_address;
 mod lan_wire;
+#[cfg(target_os = "linux")]
+pub mod linux_rendering;
 mod ocr;
 #[cfg(any(windows, test))]
 mod paste_files;
@@ -1754,11 +1756,12 @@ fn open_url_in_browser(url: &str) -> CmdResult<()> {
     let opener = "open";
     #[cfg(all(not(windows), not(target_os = "macos")))]
     let opener = "xdg-open";
-    Command::new(opener)
-        .arg(trimmed)
-        .spawn()
-        .map(drop)
-        .map_err(to_err)
+    let mut command = Command::new(opener);
+    #[cfg(target_os = "linux")]
+    if *linux_rendering::SKIP_EGL {
+        command.env_remove(linux_rendering::EGL_DIRS);
+    }
+    command.arg(trimmed).spawn().map(drop).map_err(to_err)
 }
 
 /// Opens the download page in the user's browser. A link inside the WebView would navigate the
