@@ -72,6 +72,8 @@ pub struct Settings {
     pub linux_local_capture: bool,
     #[cfg(target_os = "macos")]
     pub mac_local_capture: bool,
+    #[cfg(target_os = "macos")]
+    pub mac_simulated_paste: bool,
     pub remember_position: bool,
     /// Keep the window open when it loses focus (the pin button).
     pub keep_on_blur: bool,
@@ -104,6 +106,8 @@ pub struct SettingsPatch {
     linux_local_capture: Option<bool>,
     #[cfg(target_os = "macos")]
     mac_local_capture: Option<bool>,
+    #[cfg(target_os = "macos")]
+    mac_simulated_paste: Option<bool>,
     remember_position: Option<bool>,
     keep_on_blur: Option<bool>,
     max_storage_mb: Option<u64>,
@@ -133,6 +137,10 @@ impl SettingsPatch {
                 .unwrap_or(current.linux_local_capture),
             #[cfg(target_os = "macos")]
             mac_local_capture: self.mac_local_capture.unwrap_or(current.mac_local_capture),
+            #[cfg(target_os = "macos")]
+            mac_simulated_paste: self
+                .mac_simulated_paste
+                .unwrap_or(current.mac_simulated_paste),
             remember_position: self.remember_position.unwrap_or(current.remember_position),
             keep_on_blur: self.keep_on_blur.unwrap_or(current.keep_on_blur),
             max_storage_mb: self.max_storage_mb.unwrap_or(current.max_storage_mb),
@@ -176,6 +184,8 @@ impl Default for Settings {
             linux_local_capture: false,
             #[cfg(target_os = "macos")]
             mac_local_capture: false,
+            #[cfg(target_os = "macos")]
+            mac_simulated_paste: false,
             remember_position: false,
             keep_on_blur: false,
             window_x: None,
@@ -512,6 +522,7 @@ fn unknown_x11_sources_require_opt_in_and_no_exclusions() {
 #[test]
 fn macos_unknown_sources_require_opt_in_and_no_exclusions() {
     let mut settings = Settings::default();
+    assert!(!settings.mac_simulated_paste);
     assert!(!settings.allow_unknown_capture());
     let patch: SettingsPatch = serde_json::from_str(r#"{"macLocalCapture":true}"#).unwrap();
     settings = patch.apply(&settings);

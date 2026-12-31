@@ -17,6 +17,10 @@ mod lan_wire;
 mod linux_desktop;
 #[cfg(target_os = "linux")]
 pub mod linux_rendering;
+#[cfg(target_os = "macos")]
+mod mac_focus;
+#[cfg(any(target_os = "macos", test))]
+mod mac_paste;
 mod ocr;
 #[cfg(any(windows, test))]
 mod paste_files;
@@ -1089,7 +1093,80 @@ fn delete_after_paste(core: &Core, id: i64, transfer: &Transfer) -> CmdResult<()
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn mac_deliver(
+    app: &AppHandle,
+    payload: clipboard::macos::Payload,
+    ticket: Option<mac_focus::Ticket>,
+) -> CmdResult<()> {
+    let Some(ticket) = ticket else {
+        payload.write().map_err(to_err)?;
+        return Ok(());
+    };
+    if !ticket.current() || !WINDOW_VISIBLE.load(Ordering::Acquire) {
+        return Err(mac_paste::CANCELLED.into());
+    }
+    let handle = app.clone();
+    let generation = mac_focus::session();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let current = generation == mac_focus::session()
+            && main_window(&handle).is_some_and(|w| w.is_focused().unwrap_or(false));
+        if current {
+            conceal_main(&handle);
+        }
+        let _ = tx.send(current);
+    })
+    .map_err(to_err)?;
+    if rx.recv_timeout(std::time::Duration::from_secs(1)) != Ok(true) {
+        return Err(mac_paste::CANCELLED.into());
+    }
+    ticket.send(payload, || {
+        app.state::<Core>().settings().mac_simulated_paste
+    })
+}
+
+#[cfg(target_os = "macos")]
+async fn transfer_clip(
+    app: AppHandle,
+    id: i64,
+    paste: bool,
+    replacement: Option<String>,
+    remove: bool,
+) -> CmdResult<()> {
+    if remove {
+        return Err("macOS 无法确认目标已接收，不支持粘贴并删除".into());
+    }
+    let generation = mac_focus::session();
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        let ticket = paste
+            .then(|| mac_focus::Ticket::claim(core.settings().mac_simulated_paste, generation))
+            .transpose()?;
+        let transfer = transfer_content(&core, id, replacement, paste)?;
+        if transfer.moves != 0 {
+            return Err("macOS 暂不支持模板光标移动，请仅复制".into());
+        }
+        let payload = if transfer.kind == db::KIND_IMAGE {
+            let _work = images::IMAGE_WORK.lock().map_err(to_err)?;
+            clipboard::macos::Payload::image(&core.images.load(&transfer.content)?)
+                .map_err(to_err)?
+        } else {
+            clipboard::macos::Payload::text(&transfer.content)
+        };
+        mac_deliver(&app, payload, ticket)?;
+        if !paste {
+            hide_main(&app);
+        }
+        db::touch(&*core.conn()?, id, !core.settings().keep_on_blur).map_err(to_err)?;
+        changed(&app);
+        Ok(())
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 async fn transfer_clip(
     app: AppHandle,
     id: i64,
@@ -1377,7 +1454,9 @@ fn recognize_clip(core: &Core, id: i64, session: u64) -> CmdResult<ocr::Draft> {
 async fn get_image_ocr(app: AppHandle, id: i64) -> CmdResult<ocr::Draft> {
     #[cfg(windows)]
     let session = focus::session_id()?;
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let session = mac_focus::session();
+    #[cfg(not(any(windows, target_os = "macos")))]
     let session = 0;
     tauri::async_runtime::spawn_blocking(move || {
         let core = app.state::<Core>();
@@ -1450,7 +1529,38 @@ async fn transfer_ocr_text(
     transfer_ocr(app, id, Some(draft), paste).await
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+async fn transfer_ocr(
+    app: AppHandle,
+    id: i64,
+    draft: Option<ocr::Draft>,
+    paste: bool,
+) -> CmdResult<()> {
+    let draft = draft.ok_or("macOS 仅支持已保存的图片文字")?;
+    ocr::validate_text(&draft.text)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let core = app.state::<Core>();
+        let ticket = if paste {
+            ocr::check_source(&*core.conn()?, &core.images, id, &draft.image_key)?;
+            Some(mac_focus::Ticket::claim(
+                core.settings().mac_simulated_paste,
+                draft.session,
+            )?)
+        } else {
+            None
+        };
+        mac_deliver(&app, clipboard::macos::Payload::text(&draft.text), ticket)?;
+        if paste {
+            db::touch(&*core.conn()?, id, !core.settings().keep_on_blur).map_err(to_err)?;
+            changed(&app);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(to_err)?
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 async fn transfer_ocr(
     _app: AppHandle,
     _id: i64,
@@ -2072,6 +2182,8 @@ struct HotkeyOption {
 struct SettingsView {
     #[cfg(target_os = "macos")]
     mac_clipboard_access: &'static str,
+    #[cfg(target_os = "macos")]
+    mac_accessibility: bool,
     #[cfg(target_os = "linux")]
     linux_backend: linux_desktop::Backend,
     #[cfg(target_os = "linux")]
@@ -2093,6 +2205,20 @@ struct StorageUsageView {
 }
 
 #[tauri::command]
+fn open_accessibility_settings() -> CmdResult<()> {
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .spawn()
+            .map(drop)
+            .map_err(to_err)
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err("仅适用于 macOS".into())
+}
+
+#[tauri::command]
 fn request_clipboard_access(_core: State<Core>) -> CmdResult<()> {
     #[cfg(target_os = "macos")]
     if _core.settings().allow_unknown_capture() && !clipboard::capture_paused() {
@@ -2107,6 +2233,8 @@ fn get_settings(core: State<Core>) -> SettingsView {
     SettingsView {
         #[cfg(target_os = "macos")]
         mac_clipboard_access: clipboard::macos::access_status(),
+        #[cfg(target_os = "macos")]
+        mac_accessibility: mac_focus::trusted(),
         #[cfg(target_os = "linux")]
         linux_backend: linux_desktop::backend(),
         #[cfg(target_os = "linux")]
@@ -2192,6 +2320,10 @@ fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> 
     let core = app.state::<Core>();
     let (old, new) = commit_settings(&core, patch, win::set_hotkey, clipboard::set_capture_images)?;
     let _ = app.emit("settings-changed", ());
+    #[cfg(target_os = "macos")]
+    if new.mac_simulated_paste != old.mac_simulated_paste {
+        mac_focus::cancel();
+    }
     if new.mask_sensitive != old.mask_sensitive {
         let _ = app.emit("clips-changed", "privacy");
     }
@@ -2755,6 +2887,13 @@ fn tray_menu_action(app: AppHandle, action: String) -> CmdResult<()> {
 
 #[cfg(not(windows))]
 fn hide_main(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    mac_focus::cancel();
+    conceal_main(app);
+}
+
+#[cfg(not(windows))]
+fn conceal_main(app: &AppHandle) {
     win::log_diagnostic("hide-main");
     FOCUS_EPOCH.fetch_add(1, Ordering::Relaxed);
     DRAG_HIDE_UNTIL.store(0, Ordering::Relaxed);
@@ -2784,7 +2923,13 @@ fn show_main(app: &AppHandle) {
     };
 
     #[cfg(target_os = "macos")]
-    let _ = app.show();
+    {
+        mac_focus::remember(
+            app.try_state::<Core>()
+                .is_some_and(|core| core.settings().mac_simulated_paste),
+        );
+        let _ = app.show();
+    }
     place_window(app, &w);
     let _ = w.unminimize();
     // Showing and focusing the WebView can emit a transient blur event.
@@ -3111,6 +3256,8 @@ fn on_main_focus_changed(app: &AppHandle, focused: bool) {
     if focused || !WINDOW_VISIBLE.load(Ordering::Relaxed) {
         return;
     }
+    #[cfg(target_os = "macos")]
+    mac_focus::cancel();
     if !should_keep_open(app) {
         hide_main(app);
         return;
@@ -3613,6 +3760,7 @@ pub fn run() {
             set_autostart,
             get_settings,
             request_clipboard_access,
+            open_accessibility_settings,
             get_storage_usage,
             update_settings,
             export_data,

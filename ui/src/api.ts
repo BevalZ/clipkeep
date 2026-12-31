@@ -54,6 +54,7 @@ export interface Settings {
   captureImages: boolean;
   linuxLocalCapture?: boolean;
   macLocalCapture?: boolean;
+  macSimulatedPaste?: boolean;
   rememberPosition: boolean;
   keepOnBlur: boolean;
   windowX: number | null;
@@ -118,6 +119,7 @@ export type Theme = "system" | "light" | "dark";
 export type Material = "classic" | "mist" | "pure";
 
 export interface SettingsView {
+  macAccessibility?: boolean;
   macClipboardAccess?: "allowed" | "ask" | "denied";
   linuxBackend?: "x11" | "wayland" | "xwayland" | "unknown";
   linuxShortcuts?: boolean;
@@ -252,6 +254,7 @@ export const api = {
   toggleKeepOnBlur: () => invoke<boolean>("toggle_keep_on_blur"),
   getAutostart: () => invoke<boolean>("get_autostart"),
   setAutostart: (enabled: boolean) => invoke<boolean>("set_autostart", { enabled }),
+  openAccessibilitySettings: () => invoke<void>("open_accessibility_settings"),
   requestClipboardAccess: () => invoke<void>("request_clipboard_access"),
   getSettings: async () => {
     await settingsWrites;

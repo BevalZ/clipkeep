@@ -570,7 +570,7 @@ onBeforeUnmount(() => {
           </div>
           <input type="checkbox" class="switch" :checked="s.captureImages" @change="save({ captureImages: !s.captureImages })" />
         </label>
-        <label class="row">
+        <label v-if="windows" class="row">
           <div class="label"><div class="name">图片粘贴时附带文件名</div><div class="desc">Windows 下同时提供 PNG 文件，便于上传网站识别图片名称</div></div>
           <input type="checkbox" class="switch" :checked="s.pasteImageAsFile" @change="save({ pasteImageAsFile: !s.pasteImageAsFile })" />
         </label>
@@ -591,6 +591,17 @@ onBeforeUnmount(() => {
             <div v-if="linux === 'x11'" class="desc">{{ view.linuxMonitor ? "监听已连接" : "监听暂不可用" }}。请切回目标窗口手动粘贴。</div>
             <div v-else class="desc">后台记录、全局快捷键和模拟粘贴不可用。可查看历史，从启动器重开。</div>
           </div>
+        </div>
+        <div v-if="s.macSimulatedPaste !== undefined" class="row">
+          <div class="label">
+            <div class="name">模拟粘贴到原输入框</div>
+            <div class="desc">默认仅复制。开启后请从目标输入框重新唤起拾贴。仅向原窗口发出 ⌘V，无法确认接收，不会自动删除记录。</div>
+            <div class="desc">{{ view.macAccessibility ? "辅助功能已授权" : "未获辅助功能授权，仍可用 Shift+Enter 仅复制" }}</div>
+            <button v-if="!view.macAccessibility" class="btn" type="button" @click="api.openAccessibilitySettings().catch(e => error = String(e))">打开辅助功能设置</button>
+            <button class="btn" type="button" @click="load().catch(e => error = String(e))">重新检查</button>
+          </div>
+          <input aria-label="模拟粘贴到原输入框" type="checkbox" class="switch" :checked="s.macSimulatedPaste"
+                 :disabled="!s.macSimulatedPaste && !view.macAccessibility" @change="save({ macSimulatedPaste: !s.macSimulatedPaste })" />
         </div>
         <label v-if="s.macLocalCapture !== undefined" class="row">
           <div class="label">
@@ -778,7 +789,7 @@ onBeforeUnmount(() => {
         </div>
         <p class="hint">
           <kbd>↑</kbd><kbd>↓</kbd> 选择 ·
-          <template v-if="linux"><kbd>Enter</kbd> 复制 · <kbd>Ctrl+1–9</kbd> 快速复制 · </template>
+          <template v-if="linux || s.macSimulatedPaste === false"><kbd>Enter</kbd> 复制 · <kbd>Ctrl+1–9</kbd> 快速复制 · </template>
           <template v-else><kbd>Enter</kbd> 粘贴 · <kbd>Shift+Enter</kbd> 仅复制 · <kbd>Ctrl+1–9</kbd> 快速粘贴 · </template>
           <kbd>Ctrl+点击</kbd> 多选 · <kbd>Shift+点击</kbd> 连选 · <kbd>Ctrl+E</kbd> 发送到上次设备 ·
           <kbd>Ctrl+P</kbd> 置顶 · <kbd>Ctrl+S</kbd> 收藏 · <kbd>Ctrl+D</kbd> 删除 · <kbd>Tab</kbd> 切分组 · <kbd>Esc</kbd> 关闭

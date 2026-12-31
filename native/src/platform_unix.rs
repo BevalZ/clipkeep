@@ -1,4 +1,5 @@
 //! Desktop integration for macOS and Linux/X11. Windows keeps its existing native hook.
+#[cfg(not(target_os = "macos"))]
 use enigo::{Direction, Enigo, Key, Keyboard};
 use std::sync::{Mutex, OnceLock};
 use tauri::AppHandle;
@@ -68,16 +69,13 @@ pub fn set_hotkey(enabled: bool, id: &str) -> bool {
 
 pub fn log_diagnostic(_message: &str) {}
 
+#[cfg(not(target_os = "macos"))]
 pub fn paste_to_previous_window(moves: usize) -> Result<(), String> {
     // Hiding the window restores the previous desktop application before injecting paste.
     std::thread::sleep(std::time::Duration::from_millis(150));
 
     let mut input = Enigo::new(&enigo::Settings::default()).map_err(|e| e.to_string())?;
-    let modifier = if cfg!(target_os = "macos") {
-        Key::Meta
-    } else {
-        Key::Control
-    };
+    let modifier = Key::Control;
     input
         .key(modifier, Direction::Press)
         .map_err(|e| e.to_string())?;

@@ -1,4 +1,4 @@
-"""Windows OCR preview with mocked IPC. No system clipboard or user images."""
+"""Windows recognition and macOS saved OCR preview with mocked IPC. No system clipboard or user images."""
 import os
 from playwright.sync_api import expect, sync_playwright
 
@@ -68,8 +68,43 @@ mockIPC(async (cmd, args={}) => {
 },{shouldMockEvents:true});
 '''
 
+def check_mac_saved_text(browser):
+    page = browser.new_page(viewport={'width': 400, 'height': 600}, user_agent='Macintosh')
+    def intercept(route):
+        response = route.fetch()
+        setup = "qa.saved='已存票据';qa.rev='r0';qa.settings.macSimulatedPaste=false;qa.settings.macLocalCapture=false;"
+        route.fulfill(response=response, body=MOCK + setup + response.text())
+    page.route('**/src/main.ts*', intercept)
+    page.route('**/mock-image.svg', lambda route: route.fulfill(
+        content_type='image/svg+xml', body='<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'))
+    page.goto('http://127.0.0.1:1420/')
+    item = page.locator('.item')
+    expect(item).to_have_count(1)
+    page.keyboard.press('Enter')
+    page.wait_for_function('qa.calls.includes("copy_clip")')
+    item.hover()
+    item.get_by_role('button', name='查看大图 (Space)').click()
+    page.get_by_role('button', name='查看文字', exact=True).click()
+    editor = page.get_by_role('textbox', name='OCR 识别结果')
+    expect(editor).to_have_value('已存票据')
+    expect(page.locator('.preview-panel').get_by_role('button', name='粘贴', exact=True)).to_have_count(0)
+    editor.fill('更正票据')
+    page.get_by_role('button', name='更新文字', exact=True).click()
+    expect(page.locator('.preview-panel').get_by_role('status')).to_have_text('已更新文字')
+    page.keyboard.press('Control+Enter')
+    expect(page.locator('.preview-panel').get_by_role('status')).to_have_text('已复制 OCR 结果')
+    assert page.evaluate('qa.saved === "更正票据" && qa.transfers.length === 1 && !qa.transfers[0].paste')
+    assert page.evaluate('qa.reads === 0 && !qa.calls.includes("paste_clip")')
+    page.close()
+    print('macOS mocked IPC: copy mode, saved OCR, edit, copy, no recognition 5/5')
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get('CLIPKEEP_QA_BROWSER_EXE'), headless=True)
+    check_mac_saved_text(browser)
+    if os.environ.get('CLIPKEEP_QA_MAC_ONLY'):
+        browser.close()
+        raise SystemExit(0)
     page = browser.new_page(viewport={'width': 340, 'height': 380}, user_agent='Windows NT 10.0')
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))

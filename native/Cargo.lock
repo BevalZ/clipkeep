@@ -621,6 +621,8 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "clipboard-master",
+ "core-foundation 0.10.1",
+ "core-graphics",
  "enigo",
  "getrandom 0.4.3",
  "gtk",
