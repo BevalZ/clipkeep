@@ -17,6 +17,11 @@
 
 ## 3. 当前状态（证据，统一格式：commit/命令/环境/报告，clip-16）
 
+- **P3 Windows 设置页更新及运行中覆盖通过**　2026-12-31 UTC，公开 v0.21.0 与 v0.22.0 安装版。未改产品，未发布。
+  - **commit**　主分支 [`293a5cd`](https://github.com/BevalZ/clipkeep/commit/293a5cd1d87b8020e7cfe7caddcc2b3a2b87a4b3) 已完成发布记录收尾，[CI 52897472134](https://github.com/BevalZ/clipkeep/actions/runs/52897472134) 四项通过。独立 QA 分支由 `f7ba1a3` 扩展至 [`5ccb940`](https://github.com/BevalZ/clipkeep/blob/5ccb940403c0ab29a58eb123b3f1e6719312ff1e/native/tests/upgrade_qa.py)。
+  - **命令**　按 [§5.1](#51-发布后改进清单2026-12-31) 执行更新器单测、匿名下载校验和 Windows 安装测试。另用 `gh run view 52898846116 --log` 比对各包的 `checks.jsonl`。
+  - **环境**　Manjaro Linux x86_64 和五台隔离 Windows Server 2025 x64 桌面，公开 NSIS、WebView2、UI Automation 与合成历史。
+  - **报告**　更新器 6 项单测与 [Windows QA 五项](https://github.com/BevalZ/clipkeep/actions/runs/52898846116) 均通过。两条升级路径完成回退及再升级，安装身份、图片、已保存文字及搜索正常。取消下载和安装前摘要错误均保留可用的旧进程。全新安装不自动弹出说明。[进程、数据、截图与限制](HANDOFF.md#p3-windows-设置页更新与运行中覆盖)
 - **Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布**　2026-12-31 03:41:34 UTC，包含 P2 图片翻页改动与升级说明。Android 保持 v0.15.0。
   - **commit**　标签指向主分支 [`907d998`](https://github.com/BevalZ/clipkeep/commit/907d9982b02a72a469ee2764c5567be24f378b31)，原有 26 个标签未变。候选和公开包分别在 QA 分支 [`bde6884`](https://github.com/BevalZ/clipkeep/commit/bde6884e7120f0ba4036f2e216f871fa3326cb4d)、[`f7ba1a3`](https://github.com/BevalZ/clipkeep/commit/f7ba1a3c4cf65eb2aa3aaba32e4ea03525f28560) 验证。
   - **命令**　`git ls-remote --tags --refs origin`、`sha256sum --strict --check SHA256SUMS`、`cmp`、`gh run view <run> --log`。两份公开 EXE 和重算清单与同次构建逐字节一致，v0.21.0 更新器识别安装版 URL、大小与摘要。
@@ -92,26 +97,26 @@
 
 ### 5.1 发布后改进清单（2026-12-31）
 
-本轮按 [pstack `af458a9`](https://github.com/cursor/plugins/tree/af458a9b16b38f5777f6961c27cd628910380dfa/pstack) 审计，已完成 P1、P2。各块独立，沿用 G-C1 的扫描方案，开发时不改 schema、协议或版本。P1 仅补测试，P2 的阴影调整已随 [Windows x64 v0.22.0](HANDOFF.md#v0220-正式发布核验) 发布。验证命令在仓根执行。
+本轮按 [pstack `af458a9`](https://github.com/cursor/plugins/tree/af458a9b16b38f5777f6961c27cd628910380dfa/pstack) 审计，已完成 P1、P2、P3。各块独立，沿用 G-C1 的扫描方案，开发时不改 schema、协议或版本。P1 仅补测试，P2 的阴影调整已随 [Windows x64 v0.22.0](HANDOFF.md#v0220-正式发布核验) 发布。验证命令在仓根执行。
 
-**排序依据**　[换版演练](HANDOFF.md#v0210-公开版-windows-实窗与回退)只写入文本，图片误清理可能导致原件丢失，先做本地可复现的 P1。P2 的[深页 p95](PERFORMANCE.md#深页核对)连续三次升高，P3 的运行中覆盖仍缺实测。P4 的[内存目标](PERFORMANCE.md#性能第二轮)未达成，现有样本变化在 0.2% 内。P5 已有[模拟交互与布局检查](THEME_PLAN.md)，还需验证实窗。P6 的[两份列表字段](native/src/db.rs#L1235-L1273)目前顺序一致，重复维护有漏改风险。
+**排序依据**　[换版演练](HANDOFF.md#v0210-公开版-windows-实窗与回退)只写入文本，图片误清理可能导致原件丢失，先做本地可复现的 P1。P2 的[深页 p95](PERFORMANCE.md#深页核对)连续三次升高，P3 补测设置页更新、运行中覆盖及回退。P4 的[内存目标](PERFORMANCE.md#性能第二轮)未达成，现有样本变化在 0.2% 内。P5 已有[模拟交互与布局检查](THEME_PLAN.md)，还需验证实窗。P6 的[两份列表字段](native/src/db.rs#L1235-L1273)目前顺序一致，重复维护有漏改风险。
 
 | 块 | 目标 | 交付与验收 | release | 状态 |
 |---|---|---|---|---|
 | P1 | 图片与已保存的 OCR 文字随库升级、回退 | [两版交替读写](HANDOFF.md#p1-图片与已保存文字的升级回退)通过。原图、缩略图、文字、搜索、容量、完整性与启动清理均已核对。[当前代码回归](native/core-tests/src/image_upgrade.rs)纳入 storage CI | 不发布 | 已完成 |
 | P2 | 定位搜索与图片翻页尾延迟，以端到端 p95 降低 10% 为目标 | [十万条正反序各 21 对与同库复核](PERFORMANCE.md#p2-实测对照)完成。偏移 640 的 p95 降低 37.50% / 43.75%，仅去掉卡片阴影模糊。搜索未达标，保留原实现。[八页 ID、顺序及取消回归](HANDOFF.md#p2-搜索与图片翻页尾延迟)通过 | 随 Windows x64 v0.22.0 发布 | 已完成 |
-| P3 | 验证 Windows 设置页更新及运行中覆盖。扩展安装测试，复用公开安装包 | 先核两版摘要，旧版实窗点更新，另测运行中直接覆盖。核对旧进程退出、新版自动启动、唯一卸载项、原路径和 P1 数据，回退后复查。记录取消和校验失败时旧版仍可用 | 不发布 | 待执行 |
+| P3 | 验证 Windows 设置页更新及运行中覆盖，复用公开安装包 | [两版摘要与五组实窗](HANDOFF.md#p3-windows-设置页更新与运行中覆盖)通过。旧进程退出、原路径自动启动、唯一卸载项、更新说明只弹一次、图片及 OCR 文字保留、回退再升级均已核对。取消和校验失败后旧版仍可用 | 不发布 | 已完成 |
 | P4 | 定位隐藏后和峰值内存开销。检查窗口生命周期、列表及预览缓存 | 复测五种场景各 100 轮，分别核对进程数、对象留存和进程树 RSS、USS。常规隐藏与峰值 RSS p50 目标各降低至少 5%，首屏和唤起不退化。Windows 工作集与私有提交量单列 | 不发布 | 待执行 |
 | P5 | 补齐 Windows 主题实窗。检查设置、底色和预览焦点 | 三种材质、浅深色、100% 和 150% 缩放。用双色桌面对照 82%、88%、100% 轻透背景，正文和菜单不透，取消不写入、重启后值正确，输入法与预览焦点正常 | 不发布 | 待执行 |
 | P6 | 消除列表查询两份字段投影与位置映射漂移的风险。限 `db.rs` 与存储测试 | 先比较普通查询和正文匹配路径的 ID、备注、OCR 标记、分组和截断字段，再共用投影。正文只送给匹配器，搜索和清理语义不变 | 不发布 | 待执行 |
 
 #### 验证命令
 
-P3 和 P5 使用隔离的 Windows 桌面，以 [QA 分支的 `9e87600`](https://github.com/BevalZ/clipkeep/tree/9e87600632b7f1b156bb84d337900b5e6491238f/native/tests) 为起点。须先扩展相应用例，保留托管桌面限制和匿名下载校验。现有脚本未覆盖新增验收项。
+P3 和 P5 使用隔离的 Windows 桌面，以 [QA 分支的 `9e87600`](https://github.com/BevalZ/clipkeep/tree/9e87600632b7f1b156bb84d337900b5e6491238f/native/tests) 为起点。P3 已沿用该分支后续的实窗夹具，见 [QA 工作流](https://github.com/BevalZ/clipkeep/blob/5ccb940403c0ab29a58eb123b3f1e6719312ff1e/.github/workflows/ci.yml)。P5 仍需扩展相应用例。两者均须保留托管桌面限制和匿名下载校验。
 
 - **P1**　`bash scripts/verify_image_upgrade.sh` 和 `cargo test --locked --manifest-path native/core-tests/Cargo.toml --lib image_upgrade`。
 - **P2**　按 [P2 采样与复算](PERFORMANCE.md#p2-采样与复算)准备数据后运行 `python3 -B ui/tests/startup/report.py "$d/results"` 和 `cargo test --locked --manifest-path native/core-tests/Cargo.toml --test image_paging --test search_contract`。
-- **P3**　先用 `cargo test --locked --manifest-path native/Cargo.toml --lib update::tests`，再于隔离 Windows QA 扩展并执行 `python -Bu native/tests/upgrade_qa.py installer`，按进程和数据库日志验收。
+- **P3**　先运行 `cargo test --locked --manifest-path native/Cargo.toml --lib update::tests`。在隔离 Windows QA 分支各作业先用 `python -Bu native/tests/public_assets.py` 核对两版，再执行 `python -Bu native/tests/upgrade_qa.py installer`，按进程、安装路径、卸载项与数据库日志验收。
 - **P4**　按[第二轮复现](PERFORMANCE.md#第二轮复现)准备候选和基线后运行 `sh ui/tests/startup/desktop.sh "$d" hidden before final --scenes text image ocr settings tray --cycles 100 --rounds 1` 及[Windows 抽测](PERFORMANCE.md#windows-复现与核对)。
 - **P5**　先按[浏览器回归](HANDOFF.md#第二轮验证)运行 `python3 -B ui/tests/upstream_smoke.py`，再于 Windows QA 扩展并执行 `python -Bu native/tests/preview_qa.py native/tests/window-fixture/target/debug/focus_probe.exe`，留存截图和设置差异。
 - **P6**　`cargo test --locked --manifest-path native/core-tests/Cargo.toml --test search_contract --test ocr_paging --test image_paging` 及 `cargo test --locked --manifest-path native/Cargo.toml --lib db::tests`。

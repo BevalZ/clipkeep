@@ -28,6 +28,10 @@
 - [容量不足](native/src/db.rs)分别测试应用配额和 SQLite 页数上限。后者用 `PRAGMA max_page_count` 触发真实的 `SQLITE_FULL`，无需填满主机磁盘。断言保留原错误码、事务结束、历史和统计不变，解除限制后重试成功。
 - [并发删除与保存、设置并发](native/src/consistency_tests.rs)用通道控制同图存储与旧文件清理顺序，用屏障同时启动两个设置写入者。设置替换失败时检查热键回滚请求和图片采集回调。实际热键能否重新注册仍取决于系统。
 
+## P3 Windows 安装版升级与回退
+
+[公开 v0.21.0 和 v0.22.0 的五组 Windows 实窗](https://github.com/BevalZ/clipkeep/actions/runs/52898846116)通过。设置页下载的安装包与独立校验的公开包逐字节一致。设置页更新及运行中直接覆盖两条路径都在原目录自动启动，卸载项保持唯一。回退、再升级后，图片与缩略图的像素、文件摘要和已保存的 OCR 文字保持一致，搜索可打开对应文字。取消下载或安装前摘要复核失败后，原进程仍能采集与搜索。全新安装不自动显示更新说明。[命令、进程记录、数据断言和限制](HANDOFF.md#p3-windows-设置页更新与运行中覆盖)
+
 ## C6 升级、回滚与备份
 
 Windows x64 的[安装版与便携版演练](https://github.com/BevalZ/clipkeep/actions/runs/52481964059)和[复测](https://github.com/BevalZ/clipkeep/actions/runs/52482720002)使用公开程序、临时用户和合成历史。运行程序前先核对下载的安装版、便携版和 `SHA256SUMS`。只对下列路径给出结论。

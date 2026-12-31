@@ -1,6 +1,41 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-31（UTC）。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+更新于 2026-12-31（UTC）。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+
+## P3 Windows 设置页更新与运行中覆盖
+
+2026-12-31 UTC，公开安装版 **v0.21.0 → v0.22.0 → v0.21.0 → v0.22.0** 走通了设置页更新和运行中直接覆盖两条路径。每次换版均在原目录自动启动，保留同一卸载项、图片和已保存的 OCR 文字。取消下载及安装前摘要不匹配时，原进程仍能采集和搜索。未发现阻塞性产品缺陷。本块只改独立 QA 分支的测试与工作流，主分支仅更新文档，不发版。
+
+- **commit**　[发布核验收尾 `293a5cd` 的主分支 CI](https://github.com/BevalZ/clipkeep/actions/runs/52897472134) 四项成功。测试分支 `qa/p3-windows-022-7cy9qzpi` 复用 [`9e87600`](https://github.com/BevalZ/clipkeep/commit/9e87600632b7f1b156bb84d337900b5e6491238f) 的安装测试和 [`f7ba1a3`](https://github.com/BevalZ/clipkeep/commit/f7ba1a3c4cf65eb2aa3aaba32e4ea03525f28560) 的公开包、实窗夹具，[`b825810`](https://github.com/BevalZ/clipkeep/commit/b8258102bb4cb3ec043ed581ee8d13b9c3f263e1) 增加五组用例，[`5ccb940`](https://github.com/BevalZ/clipkeep/commit/5ccb940403c0ab29a58eb123b3f1e6719312ff1e) 修正预览操作。[安装脚本](https://github.com/BevalZ/clipkeep/blob/5ccb940403c0ab29a58eb123b3f1e6719312ff1e/native/tests/upgrade_qa.py) · [数据与搜索断言](https://github.com/BevalZ/clipkeep/blob/5ccb940403c0ab29a58eb123b3f1e6719312ff1e/native/tests/upgrade_history.py) · [QA 工作流](https://github.com/BevalZ/clipkeep/blob/5ccb940403c0ab29a58eb123b3f1e6719312ff1e/.github/workflows/ci.yml)
+- **命令**　在仓根运行 `cargo test --locked --manifest-path native/Cargo.toml --lib update::tests`，6 项通过。用 [verify_public](scripts/release_assets.py) 匿名下载两版共六份文件，分别执行 `sha256sum --strict --check SHA256SUMS`，用 `7z x -so <setup.exe> clipkeep.exe` 取出程序核对摘要。五个 Windows 作业各自先执行 [`python -Bu native/tests/public_assets.py`](https://github.com/BevalZ/clipkeep/blob/5ccb940403c0ab29a58eb123b3f1e6719312ff1e/native/tests/public_assets.py)，再执行 `python -Bu native/tests/upgrade_qa.py installer`。工作流以 `P3_SCENARIO` 分配下表五种场景。
+- **环境**　Manjaro Linux x86_64、Rust 1.101.0 本地复核。GitHub 托管 Windows Server 2025 x64（10.0.26100）、Python 3.13.17、WebView2、UI Automation 和原生输入夹具。每组独立桌面、空白历史和合成剪贴板，禁用启动检查，移除首次安装的自启标记。仅编译 `focus_probe.exe`，被测程序全部来自公开发行包。
+- **报告**　[QA 52898846116](https://github.com/BevalZ/clipkeep/actions/runs/52898846116) 五项成功。下载 5 个 ZIP，大小与 SHA-256 均匹配 Actions 记录，ZIP 完整性及 43 张 PNG 解码通过。各包 `checks.jsonl` 的 153 条记录与 `gh run view 52898846116 --log` 逐条一致。截图及日志预计于 2027-03-31 UTC 到期。另存本地 `artifacts/p3/`，可在该目录运行 `sha256sum --strict --check SHA256SUMS`。
+
+**公开安装包**　先比对 GitHub 发布记录和固定摘要，再核对两版清单与实际文件。安装后按右列核对运行路径中的 `clipkeep.exe`，安装包和安装后的程序分别计算。
+
+| 公开版 | 安装包字节 | 安装包 SHA-256 | 安装后 EXE SHA-256 |
+| --- | ---: | --- | --- |
+| [v0.21.0](#v0210-正式发布核验) | 3,026,843 | `dc0689af57641b5cc80c0318811a3fb585dedcac67b16647bc09b25a35729319` | `ca004962f7d02d146ec6c4ef5f0bd6d8c895f43346ace55b27e053c78fdcdef9` |
+| [v0.22.0](#v0220-正式发布核验) | 3,027,286 | `4314e59399bc713a837c154ca1aec4631a32572871c3eab0b04256f74b3d3de9` | `50ce7217d3986bb4b4f421a2f5f2160718a1dd1e75ceee167eca6e0bbaa1fa0f` |
+
+**进程与实窗**　前两行 PID 依次为初装旧版、升级、同版手动重启、回退、再升级。只有初装后的首启和专门检查重复提示的同版重启由脚本启动。六次换版都观察到前一进程退出（退出码 0），NSIS 自动启动另一 PID，未由脚本补启动。
+
+| 作业 | 实测操作与结果 | 产物 |
+| --- | --- | --- |
+| [updater](https://github.com/BevalZ/clipkeep/actions/runs/52898846116/job/163768404275) | 在 v0.21.0 设置页依次点「检查更新」「下载安装包」「立即安装」。下载文件名、大小与 SHA-256 匹配，并与独立公开下载逐字节相同。PID 3064 → 5732 → 6012 → 7068 → 1580。 | [16 张截图及日志](https://github.com/BevalZ/clipkeep/actions/runs/52898846116/artifacts/18302800919) |
+| [overwrite](https://github.com/BevalZ/clipkeep/actions/runs/52898846116/job/163768404418) | 旧版仍在前台时直接启动公开 v0.22.0 安装包，参数 `/P /R`，安装器 PID 8532。未预先结束旧进程。应用 PID 3416 → 8108 → 7516 → 7884 → 3612。 | [14 张截图及日志](https://github.com/BevalZ/clipkeep/actions/runs/52898846116/artifacts/18301962961) |
+| [cancel](https://github.com/BevalZ/clipkeep/actions/runs/52898846116/job/163768403710) | 在真实下载中调用「取消」，恢复「下载安装包」，没有「立即安装」或残留更新目录。原 PID 8344 继续采集新文字并打开已保存的图片文字。 | [4 张截图及日志](https://github.com/BevalZ/clipkeep/actions/runs/52898846116/artifacts/18302677573) |
+| [checksum](https://github.com/BevalZ/clipkeep/actions/runs/52898846116/job/163768404097) | 正常下载并比对后，仅将应用的临时副本换成等长全零数据。点「立即安装」触发[安装前复核](https://github.com/BevalZ/clipkeep/blob/v0.21.0/native/src/update.rs#L502-L545)，显示「安装失败：v0.22.0 安装包校验失败，请重新下载」。原 PID 8904 继续采集及搜索，公开包未改。 | [5 张截图及日志](https://github.com/BevalZ/clipkeep/actions/runs/52898846116/artifacts/18301992874) |
+| [clean](https://github.com/BevalZ/clipkeep/actions/runs/52898846116/job/163768404242) | 全新 NSIS 安装 v0.22.0。首次打开和重启均不自动弹出，设置中可手动回看。PID 1268 → 8228。 | [4 张截图及日志](https://github.com/BevalZ/clipkeep/actions/runs/52898846116/artifacts/18302800822) |
+
+两条升级路径首次打开均自动显示 v0.22.0 说明。Esc 关闭后重新唤起、同版重启、回退再升级均未重复显示。回退和再升级也都在程序运行时直接执行 `/P /R`。每次核对只有一个 `clipkeep.exe`，路径始终为 `D:\a\_temp\notes-check\app\clipkeep.exe`。检查 HKCU 卸载项和 HKLM 的 32、64 位视图，仅有 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\clipkeep`，显示名「拾贴 ClipFerry」。显示版本随程序切换，安装目录与 `uninstall.exe` 路径不变。
+
+**数据与功能**　两条路径均由旧版实际采集文字和两张 800×300 位图。测试脚本向临时库写入 [P1](#p1-图片与已保存文字的升级回退) 的两段已保存文字，第一张设为收藏。每次比对历史 ID、正文、哈希、收藏、时间戳、使用次数、OCR 关联、原图和 640×240 缩略图的像素及文件摘要。按文字的 UTF-8 字节数、PNG 大小与 OCR 的 UTF-8 字节数复算普通和受保护容量。全组共 46 次检查，schema 均为 6，`foreign_key_check` 为空，`integrity_check` 为 `ok`。
+
+- 升级前、升级后、回退和再升级各查 `/ocr 1708` 与 `/ocr 补录`，每次仅命中对应图片，点「查看大图 → 查看文字」逐字核对，包括首尾空格和换行。取消和校验失败后也各查一次 `/ocr 1708`，共 18 次。两条升级路径最终各保留 4 条文字、2 张图和 2 段图片文字，普通容量 5,722 字节，受保护容量 5,586 字节。
+- 本地另在临时副本将 [P1 脚本](scripts/verify_image_upgrade.sh) 的两个提交改为 `ac3b786` 和 `907d998`，四步均通过。原图及缩略图四份摘要与 Windows 一致。用 P3 数据断言检查独立副本，检出缺原图、缩略图错配、文字缺失、首尾空格丢失、容量错误、时间戳改变、收藏变化和 schema 改变共 8 组故障。
+
+**首轮与范围**　[首次 QA 52898510302](https://github.com/BevalZ/clipkeep/actions/runs/52898510302) 的全新安装通过，另外四组在 `/ocr 1708` 已命中后按空格等待「查看文字」超时。按[旧版搜索框规则](https://github.com/BevalZ/clipkeep/blob/v0.21.0/ui/src/App.vue#L1989-L1996)，此时空格用于输入。[改点预览按钮](https://github.com/BevalZ/clipkeep/commit/5ccb940403c0ab29a58eb123b3f1e6719312ff1e)后五组重测通过。测试覆盖已保存文字的升级保留和实窗回读，未调用 Windows 系统 OCR。摘要失败发生在下载完成后、安装前，未模拟网络传输损坏。直接覆盖使用被动安装参数，未走交互安装向导。设置页实测时 GitHub 最新正式版为 v0.22.0，后续复测需核对当时的最新版本和固定摘要。
 
 ## v0.22.0 正式发布核验
 
@@ -36,7 +71,7 @@
 
 **Linux 实窗与浏览器**　在独立 D-Bus、Xvfb、xfwm4 和临时便携目录中，用同一个 Linux 调试宿主的 WebKitGTK 依次加载两版前端。核对首次显示、Ctrl+1、Delete 与 F4 隔离、Esc 关闭、输入及清空搜索、`clipferry.lastRelease` 写入和重启不再显示。按 CRLF 换行重建前端，12 个 JS/CSS 文件与公开包内嵌资源逐字节一致。用解出的资源在 Chromium 161 模拟 IPC，`ui/tests/*_smoke.py` 六组通过，覆盖剪贴板、焦点、翻页、OCR、搜索和升级交互。另在生产构建上检查 400×600（1 倍）与 340×380（1.5 倍）、浅深色和三种材质，共 12 种布局。Linux 本地核心测试 124 项、桌面测试 160 项及单跑的 v0.15.0 Android 双向回环通过。
 
-**范围**　`clean` 用全新便携配置，未单测 NSIS 全新安装。Linux 调试宿主与模拟 IPC 均不执行 Windows 安装器。上述实窗只覆盖正常升级与文本历史，未验收运行中直接覆盖、卸载项唯一性、携带图片及已保存文字回退、取消和校验失败，另列入 [P3](SPEC.md#51-发布后改进清单2026-12-31)。本次收尾仅记录已完成的发布。
+**范围**　`clean` 用全新便携配置，未单测 NSIS 全新安装。Linux 调试宿主与模拟 IPC 均不执行 Windows 安装器。上述实窗只覆盖正常升级与文本历史，未验收运行中直接覆盖、卸载项唯一性、携带图片及已保存文字回退、取消和校验失败，均已在后续 [P3 实窗](#p3-windows-设置页更新与运行中覆盖) 补测，另含全新 NSIS 安装。
 
 ## P2 搜索与图片翻页尾延迟
 
@@ -86,7 +121,7 @@ v0.20.0 和 v0.21.0 的存储模块能相互读回图片和已保存的 OCR 文�
 
 **本地回归**　核心测试 124 项通过。桌面库默认运行的 160 项通过，另用 JDK 21 和 Android SDK 的 `android.jar` 单独运行 `cargo test --locked --manifest-path native/Cargo.toml --lib android_015_loopback -- --ignored`，与 v0.15.0 的双向回环通过。两套 Rust 格式检查、严格 Clippy 和品牌检查均通过。将 `b5e5637` 的源码导出至无 Git 历史的目录后，日常用例的四步输出与跨版本脚本一致。
 
-**范围**　本轮验证现有 schema 下的存储兼容性，未调用 Windows 系统 OCR。P3 留待实测公开 EXE 携带图片与已保存文字的换版、设置页更新和运行中覆盖安装。
+**范围**　本轮验证现有 schema 下的存储兼容性，未调用 Windows 系统 OCR。[P3](#p3-windows-设置页更新与运行中覆盖) 已用公开安装版补测携带图片与已保存文字的换版、设置页更新和运行中覆盖安装。
 
 ## v0.21.0 正式发布核验
 
