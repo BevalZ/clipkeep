@@ -10,6 +10,8 @@ impl Core {
             history: None,
             images: ImageStore::new(path).unwrap(),
             lan: lan::LanService::new(path),
+            mcp: Mutex::new(mcp::Broker::default()),
+            mcp_listener: Mutex::new(None),
             settings: Default::default(),
             settings_file: SettingsFile::new(path),
             position_dirty: Default::default(),

@@ -46,7 +46,9 @@ use rusqlite::Connection;
 use serde::Serialize;
 use settings::{Settings, SettingsFile, SettingsPatch};
 use std::collections::HashMap;
-use std::io::{self, BufRead, BufWriter, Seek, Write};
+#[cfg(unix)]
+use std::io::BufRead;
+use std::io::{self, BufWriter, Seek, Write};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -478,16 +480,17 @@ fn start_mcp_listener(_app: &AppHandle) -> CmdResult<()> {
 }
 
 fn stop_mcp_listener(core: &Core) {
-    if let Ok(mut worker) = core.mcp_listener.lock() {
-        if let Some(worker) = worker.take() {
-            worker.stop.store(true, Ordering::Relaxed);
-            #[cfg(unix)]
-            let _ = std::fs::remove_file(core.data_dir.join("mcp").join("clipferry.sock"));
-            drop(worker.join);
-        }
+    if let Ok(mut worker) = core.mcp_listener.lock()
+        && let Some(worker) = worker.take()
+    {
+        worker.stop.store(true, Ordering::Relaxed);
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(core.data_dir.join("mcp").join("clipferry.sock"));
+        drop(worker.join);
     }
 }
 
+#[cfg(unix)]
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct McpAuthFrame {
@@ -495,25 +498,29 @@ struct McpAuthFrame {
     challenge: String,
 }
 
+#[cfg(unix)]
 #[derive(serde::Serialize)]
 struct McpChallengeFrame<'a> {
     kind: &'static str,
     challenge: &'a str,
 }
 
+#[cfg(unix)]
 #[derive(serde::Serialize)]
 struct McpReadyFrame {
     kind: &'static str,
     ok: bool,
 }
 
-#[derive(serde::Serialize)]
+#[cfg(unix)]
+#[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct McpConfirmationEvent {
     request_id: String,
     count: usize,
 }
 
+#[cfg(unix)]
 #[derive(serde::Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct McpHistoryArgs {
@@ -615,11 +622,9 @@ fn handle_mcp_connection(app: AppHandle, mut stream: std::os::unix::net::UnixStr
             }
         }
     }
-    app.state::<Core>()
-        .mcp
-        .lock()
-        .ok()
-        .map(|mut broker| broker.revoke_session(&session_id, db::now_ms()));
+    if let Ok(mut broker) = app.state::<Core>().mcp.lock() {
+        broker.revoke_session(&session_id, db::now_ms());
+    }
 }
 
 #[cfg(unix)]
@@ -976,7 +981,9 @@ fn mcp_respond_confirmation(
             .map(|_| ())
             .map_err(|error| error.public_code().into())
     } else {
-        broker.reject(&request_id, db::now_ms())
+        broker
+            .reject(&request_id, db::now_ms())
+            .map_err(|error| error.public_code().into())
     }
 }
 

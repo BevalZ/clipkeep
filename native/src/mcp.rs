@@ -1,8 +1,4 @@
-//! Security state for the local MCP read-only pilot.
-#![allow(dead_code)] // The policy core is wired into the desktop in the following MCP steps.
-//!
-//! This module deliberately contains no database, clipboard, filesystem, or network access.
-//! It is the in-process policy boundary used by the desktop and the future stdio bridge.
+//! Read-only MCP policy, protocol and local transport for the desktop pilot.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
@@ -54,10 +50,6 @@ impl AuditLog {
     pub fn records(&self) -> impl Iterator<Item = &AuditRecord> {
         self.records.iter()
     }
-
-    pub fn len(&self) -> usize {
-        self.records.len()
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -92,7 +84,6 @@ pub struct Broker {
     enabled: bool,
     generation: u64,
     sessions: HashMap<String, Session>,
-    selections: HashMap<String, Selection>,
     desktop_selection: Option<Selection>,
     pending: HashMap<String, PendingConfirmation>,
     resolutions: HashMap<String, Result<Confirmation, BrokerError>>,
@@ -143,7 +134,6 @@ impl Broker {
         self.enabled = enabled;
         self.generation = self.generation.wrapping_add(1);
         self.sessions.clear();
-        self.selections.clear();
         self.desktop_selection = None;
         self.pending.clear();
         self.resolutions.clear();
@@ -197,7 +187,6 @@ impl Broker {
 
     pub fn revoke_session(&mut self, session_id: &str, now_ms: i64) {
         if self.sessions.remove(session_id).is_some() {
-            self.selections.remove(session_id);
             self.pending
                 .retain(|_, pending| pending.confirmation.connection != session_id);
             self.audit.push(AuditRecord {
@@ -228,24 +217,6 @@ impl Broker {
             return Err(BrokerError::TooManyItems);
         }
         self.desktop_selection = Some(Selection { item_ids, revision });
-        Ok(())
-    }
-
-    pub fn set_selection(
-        &mut self,
-        session_id: &str,
-        item_ids: Vec<i64>,
-        revision: u64,
-    ) -> Result<(), BrokerError> {
-        self.require_authenticated(session_id)?;
-        if item_ids.is_empty() {
-            return Err(BrokerError::EmptySelection);
-        }
-        if item_ids.len() > MAX_SELECTION || item_ids.iter().any(|id| *id <= 0) {
-            return Err(BrokerError::TooManyItems);
-        }
-        self.selections
-            .insert(session_id.into(), Selection { item_ids, revision });
         Ok(())
     }
 
@@ -377,7 +348,8 @@ pub fn bind_local_listener(data_dir: &Path) -> io::Result<UnixListener> {
     std::fs::set_permissions(&run_dir, std::fs::Permissions::from_mode(0o700))?;
     let path = run_dir.join("clipferry.sock");
     match std::fs::remove_file(&path) {
-        Ok(()) | Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
     let listener = UnixListener::bind(&path)?;
@@ -559,7 +531,7 @@ mod tests {
             broker.request_history_list(&session, 1, 2),
             Err(BrokerError::SelectionMissing)
         );
-        broker.set_selection(&session, vec![7, 9], 3).unwrap();
+        broker.set_desktop_selection(vec![7, 9], 3).unwrap();
         let pending = broker.request_history_list(&session, 2, 4).unwrap();
         assert_eq!(pending.item_ids, vec![7, 9]);
         assert_eq!(
@@ -581,7 +553,7 @@ mod tests {
         broker.set_enabled(true, 1);
         let (session, challenge) = broker.open_session(true).unwrap();
         broker.authenticate(&session, &challenge).unwrap();
-        broker.set_selection(&session, vec![4], 1).unwrap();
+        broker.set_desktop_selection(vec![4], 1).unwrap();
         let pending = broker.request_history_list(&session, 1, 2).unwrap();
         broker.revoke_session(&session, 3);
         assert_eq!(
@@ -615,17 +587,21 @@ mod tests {
                 result: "rejected",
             });
         }
-        assert_eq!(log.len(), AUDIT_CAPACITY);
+        assert_eq!(log.records().count(), AUDIT_CAPACITY);
         assert_eq!(log.records().next().unwrap().at_ms, 7);
     }
 
     #[test]
     fn protocol_rejects_unknown_fields_and_unapproved_tools() {
-        assert_eq!(
-            parse_rpc_request(br#"{"jsonrpc":"2.0","id":1,"method":"tools/list","extra":1}"#),
-            Err("invalid_request")
-        );
-        assert_eq!(parse_rpc_request(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"clipboard_write_text"}}"#), Err("invalid_request"));
+        for line in [
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","extra":1}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"clipboard_write_text"}}"#,
+        ] {
+            assert_eq!(
+                parse_rpc_request(line.as_bytes()).unwrap_err(),
+                "invalid_request"
+            );
+        }
         let response = serde_json::to_string(&advertised_tools()).unwrap();
         assert!(response.contains("history_read_selected"));
         assert!(!response.contains("clipboard_write_text"));
@@ -634,16 +610,17 @@ mod tests {
     #[test]
     fn protocol_rejects_oversize_and_malformed_messages() {
         assert_eq!(
-            parse_rpc_request(&vec![b' '; MAX_MESSAGE_BYTES + 1]),
-            Err("message_too_large")
+            parse_rpc_request(&vec![b' '; MAX_MESSAGE_BYTES + 1]).unwrap_err(),
+            "message_too_large"
         );
-        assert_eq!(
-            parse_rpc_request(br#"{"jsonrpc":"1.0","id":1,"method":"tools/list"}"#),
-            Err("invalid_request")
-        );
-        assert_eq!(
-            parse_rpc_request(br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#),
-            Err("invalid_request")
-        );
+        for line in [
+            r#"{"jsonrpc":"1.0","id":1,"method":"tools/list"}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#,
+        ] {
+            assert_eq!(
+                parse_rpc_request(line.as_bytes()).unwrap_err(),
+                "invalid_request"
+            );
+        }
     }
 }
