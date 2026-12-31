@@ -57,7 +57,10 @@ mockIPC(async (cmd, args={}) => {
     qa.reads++;
     if (qa.error) throw qa.error;
     const draft = {text:'总计 128.00\n已付款', session:qa.reads, imageKey:'receipt.png'};
-    if (qa.hold) return new Promise(resolve=>{qa.finish=()=>resolve(draft)});
+    if (qa.hold) return new Promise((resolve,reject)=>{
+      qa.finish=()=>resolve(draft);
+      qa.failRead=reject;
+    });
     return draft;
   }
   if (cmd === 'transfer_ocr_text') {
@@ -224,14 +227,21 @@ with sync_playwright() as p:
     assert not page.evaluate('qa.reads || qa.transfers.length || qa.saves.length')
 
     open_image()
-    page.evaluate('qa.error="没有识别到文字"')
+    page.evaluate('qa.hold=true')
     preview.click()
     assert page.evaluate('qa.reads') == 0
     preview.dblclick()
+    busy = image.get_by_role('button', name='识别中…')
+    expect(busy).to_be_focused()
+    expect(busy).to_be_disabled()
+    page.keyboard.press('Enter')
+    assert page.evaluate('qa.reads') == 1
+    page.evaluate('qa.hold=false; qa.finish=null; qa.failRead("没有识别到文字")')
     expect(alert).to_have_text("没有识别到文字")
     expect(image).to_be_visible()
-    page.evaluate('qa.error=null')
-    preview.dblclick()
+    expect(read).to_be_focused()
+    expect(read).to_have_accessible_description('没有识别到文字')
+    page.keyboard.press('Enter')
     expect(editor).to_have_value('总计 128.00\n已付款')
     expect(editor).to_be_focused()
     editor.press('Space')

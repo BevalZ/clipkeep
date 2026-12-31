@@ -272,6 +272,7 @@ const previewBusy = ref(false);
 const previewError = ref("");
 const editError = ref("");
 const editorEl = ref<HTMLTextAreaElement | null>(null);
+const ocrOpenButton = ref<HTMLButtonElement | null>(null);
 const ocrDraft = ref<OcrDraft | null>(null);
 const savedOcrText = ref<string | null>(null);
 const ocrSaved = computed(() => savedOcrText.value !== null);
@@ -1393,6 +1394,7 @@ async function openImageText() {
   const generation = previewGeneration;
   ocrBusy.value = true;
   ocrError.value = "";
+  if (!preserveExplorerRename.value) ocrOpenButton.value?.focus({ preventScroll: true });
   try {
     const result = ocrDraft.value ?? await (target.hasOcr ? api.getImageOcr(target.id) : api.ocrImageText(target.id));
     if (generation !== previewGeneration || previewClip.value?.id !== target.id) return;
@@ -3315,7 +3317,9 @@ onUnmounted(() => {
           <footer class="preview-foot">
             <span :title="copyMode ? 'Enter 复制 · Space / Esc 关闭' : 'Enter 粘贴 · Shift+Enter 仅复制 · Space / Esc 关闭'">Esc 关闭</span>
             <div class="preview-actions">
-              <button v-if="canOpenImageText" class="preview-action secondary" :disabled="previewBusy || (!!previewError && !previewClip.hasOcr && !ocrDraft) || ocrBusy || transferBusy" @click="openImageText">
+              <button v-if="canOpenImageText" ref="ocrOpenButton" class="preview-action secondary"
+                      :aria-disabled="ocrBusy" :aria-describedby="ocrError ? 'ocr-error' : undefined"
+                      :disabled="previewBusy || (!!previewError && !previewClip.hasOcr && !ocrDraft) || transferBusy" @click="openImageText">
                 <ClipIcon name="file-text" class="tiny" />{{ ocrBusy ? (previewClip.hasOcr ? '读取中…' : '识别中…') : ocrDraft ? '继续编辑' : previewClip.hasOcr ? '查看文字' : '识别文字' }}
               </button>
               <button class="preview-action secondary" title="仅复制图片 (Shift+Enter)" :disabled="previewBusy || !!previewError || ocrBusy || transferBusy" @click="transferFromPreview(false)">仅复制</button>
@@ -4309,12 +4313,12 @@ onUnmounted(() => {
   color: var(--text);
   font-weight: 500;
 }
-.preview-action.secondary:hover:not(:disabled) {
+.preview-action.secondary:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
 }
-.preview-action:disabled { opacity: .5; }
+.preview-action:is(:disabled, [aria-disabled="true"]) { opacity: .5; }
 .preview-action kbd { font: inherit; font-size: var(--fs-xs); font-weight: 400; }
 .ocr-copied, .ocr-flag { color: var(--accent); }
 .ocr-search {
