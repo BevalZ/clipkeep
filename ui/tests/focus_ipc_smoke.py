@@ -73,8 +73,12 @@ with sync_playwright() as p:
     page.keyboard.press('Enter')
     page.keyboard.press('Control+1')
     assert count('paste_clip')==1
-    page.evaluate('qaPending[0].reject("准备失败，请重试")')
-    expect(page.get_by_role('status')).to_have_text('准备失败，请重试')
+    failure = '准备失败，请重试 ' + 'x' * 512 + '.png'
+    page.evaluate('message=>qaPending[0].reject(message)', failure)
+    status = page.get_by_role('status')
+    expect(status).to_have_text(failure)
+    assert status.evaluate('el=>el.scrollWidth<=el.clientWidth && el.scrollHeight>el.clientHeight')
+    expect(item).to_be_in_viewport(ratio=1)
     # Retry works once the failed request is finished.
     item.click()
     assert count('paste_clip')==2

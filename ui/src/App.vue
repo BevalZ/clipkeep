@@ -3631,10 +3631,13 @@ onUnmounted(() => {
   color: var(--text-2);
 }
 .pause-banner,
-.notice-banner {
+.notice-banner.undo {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.pause-banner,
+.notice-banner {
   margin: 4px 10px;
   padding: 6px 10px;
   border-radius: var(--r-sm);
@@ -3656,6 +3659,11 @@ onUnmounted(() => {
 .pick-number { color: var(--accent); }
 .pause-banner svg { width: 12px; height: 12px; }
 .notice-banner { background: var(--surface-2); color: var(--text-2); }
+.notice-banner:not(.undo) {
+  max-height: 25%;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
 .clean-banner {
   display: flex;
   flex-direction: column;
