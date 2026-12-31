@@ -22,6 +22,7 @@ mod mac_focus;
 #[cfg(any(target_os = "macos", test))]
 mod mac_paste;
 pub mod mcp;
+mod mcp_history;
 mod ocr;
 #[cfg(any(windows, test))]
 mod paste_files;
@@ -694,7 +695,7 @@ fn handle_mcp_tool_call(
         "mcp-confirmation-request",
         McpConfirmationEvent {
             request_id: confirmation.request_id.clone(),
-            count: confirmation.item_ids.len(),
+            count: confirmation.items.len(),
         },
     );
     let approved = loop {
@@ -713,18 +714,7 @@ fn handle_mcp_tool_call(
     let Ok(confirmation) = approved else {
         return mcp::rpc_error(id, -32000, "mcp_unavailable");
     };
-    let core = app.state::<Core>();
-    let mut items = Vec::new();
-    for item_id in confirmation.item_ids {
-        let Ok(Some((kind, text))) = core.read_history(None, |conn| db::get(conn, item_id)) else {
-            return mcp::rpc_error(id, -32000, "selection_unavailable");
-        };
-        if kind != db::KIND_TEXT || text.len() > mcp::MAX_TEXT_BYTES || search::sensitive(&text) {
-            return mcp::rpc_error(id, -32000, "selection_unavailable");
-        }
-        items.push(serde_json::json!({ "itemRef": mcp::item_ref(), "text": text }));
-    }
-    mcp::rpc_result(id, serde_json::json!({ "items": items }))
+    app.state::<Core>().mcp_history_response(id, &confirmation)
 }
 
 fn scope_of(scope: &str, group_id: Option<i64>) -> Scope {
@@ -958,10 +948,7 @@ fn update_clip_text(app: AppHandle, core: State<Core>, id: i64, text: String) ->
 
 #[tauri::command]
 fn mcp_set_selection(core: State<Core>, item_ids: Vec<i64>) -> CmdResult<()> {
-    core.mcp
-        .lock()
-        .map_err(to_err)?
-        .set_desktop_selection(item_ids, db::now_ms() as u64)
+    core.select_mcp_history(item_ids)
         .map_err(|error| error.public_code().into())
 }
 

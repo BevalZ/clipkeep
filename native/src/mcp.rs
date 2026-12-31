@@ -62,16 +62,16 @@ pub struct Session {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Selection {
-    pub item_ids: Vec<i64>,
-    pub revision: u64,
+pub struct SelectedText {
+    pub id: i64,
+    pub hash: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Confirmation {
     pub request_id: String,
     pub connection: String,
-    pub item_ids: Vec<i64>,
+    pub items: Vec<SelectedText>,
     pub selection_revision: u64,
 }
 
@@ -85,7 +85,7 @@ pub struct Broker {
     enabled: bool,
     generation: u64,
     sessions: HashMap<String, Session>,
-    desktop_selection: Option<Selection>,
+    desktop_selection: Option<Vec<SelectedText>>,
     pending: HashMap<String, PendingConfirmation>,
     resolutions: HashMap<String, Result<Confirmation, BrokerError>>,
     audit: AuditLog,
@@ -203,21 +203,20 @@ impl Broker {
 
     /// Replaces the only desktop-approved selection. The UI calls this after the user
     /// explicitly selects rows. No client receives access until its own request is confirmed.
-    pub fn set_desktop_selection(
-        &mut self,
-        item_ids: Vec<i64>,
-        revision: u64,
-    ) -> Result<(), BrokerError> {
+    pub fn set_desktop_selection(&mut self, items: Vec<SelectedText>) -> Result<(), BrokerError> {
         if !self.enabled {
             return Err(BrokerError::Disabled);
         }
-        if item_ids.is_empty() {
+        if items.is_empty() {
             return Err(BrokerError::EmptySelection);
         }
-        if item_ids.len() > MAX_SELECTION || item_ids.iter().any(|id| *id <= 0) {
+        if items.len() > MAX_SELECTION || items.iter().any(|item| item.id <= 0) {
             return Err(BrokerError::TooManyItems);
         }
-        self.desktop_selection = Some(Selection { item_ids, revision });
+        self.generation = self.generation.wrapping_add(1);
+        self.desktop_selection = Some(items);
+        self.pending.clear();
+        self.resolutions.clear();
         Ok(())
     }
 
@@ -234,13 +233,13 @@ impl Broker {
         }
         let selection = self
             .desktop_selection
-            .clone()
+            .as_ref()
             .ok_or(BrokerError::SelectionMissing)?;
         let confirmation = Confirmation {
             request_id: nonce("request"),
             connection: session_id.into(),
-            item_ids: selection.item_ids.into_iter().take(limit).collect(),
-            selection_revision: selection.revision,
+            items: selection.iter().take(limit).cloned().collect(),
+            selection_revision: self.generation,
         };
         self.pending.insert(
             confirmation.request_id.clone(),
@@ -264,7 +263,21 @@ impl Broker {
         &mut self,
         request_id: &str,
     ) -> Option<Result<Confirmation, BrokerError>> {
-        self.resolutions.remove(request_id)
+        if let Some(result) = self.resolutions.remove(request_id) {
+            return Some(result);
+        }
+        if !self.pending.contains_key(request_id) {
+            return Some(Err(BrokerError::ConfirmationMissing));
+        }
+        None
+    }
+
+    pub fn check_confirmation(&self, confirmation: &Confirmation) -> Result<(), BrokerError> {
+        self.require_authenticated(&confirmation.connection)?;
+        if self.generation != confirmation.selection_revision {
+            return Err(BrokerError::Revoked);
+        }
+        Ok(())
     }
 
     pub fn approve(&mut self, request_id: &str, now_ms: i64) -> Result<Confirmation, BrokerError> {
@@ -505,6 +518,13 @@ pub fn advertised_tools() -> Value {
 mod tests {
     use super::*;
 
+    fn selected(id: i64) -> SelectedText {
+        SelectedText {
+            id,
+            hash: format!("test-{id}"),
+        }
+    }
+
     #[test]
     fn disabled_by_default_and_unverified_clients_never_authenticate() {
         let mut broker = Broker::default();
@@ -532,19 +552,18 @@ mod tests {
             broker.request_history_list(&session, 1, 2),
             Err(BrokerError::SelectionMissing)
         );
-        broker.set_desktop_selection(vec![7, 9], 3).unwrap();
+        broker
+            .set_desktop_selection(vec![selected(7), selected(9)])
+            .unwrap();
         let pending = broker.request_history_list(&session, 2, 4).unwrap();
-        assert_eq!(pending.item_ids, vec![7, 9]);
+        assert_eq!(pending.items, vec![selected(7), selected(9)]);
         assert_eq!(
-            broker.approve(&pending.request_id, 5).unwrap().item_ids,
-            vec![7, 9]
+            broker.approve(&pending.request_id, 5).unwrap().items,
+            vec![selected(7), selected(9)]
         );
         assert_eq!(
-            broker
-                .request_history_list(&session, 1, 6)
-                .unwrap()
-                .item_ids,
-            vec![7]
+            broker.request_history_list(&session, 1, 6).unwrap().items,
+            vec![selected(7)]
         );
     }
 
@@ -554,7 +573,7 @@ mod tests {
         broker.set_enabled(true, 1);
         let (session, challenge) = broker.open_session(true).unwrap();
         broker.authenticate(&session, &challenge).unwrap();
-        broker.set_desktop_selection(vec![4], 1).unwrap();
+        broker.set_desktop_selection(vec![selected(4)]).unwrap();
         let pending = broker.request_history_list(&session, 1, 2).unwrap();
         broker.revoke_session(&session, 3);
         assert_eq!(
