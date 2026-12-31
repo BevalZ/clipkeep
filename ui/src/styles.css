@@ -146,6 +146,7 @@ kbd {
   background: var(--accent-soft);
 }
 .icon-btn:focus-visible,
+.switch:focus-visible,
 button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
