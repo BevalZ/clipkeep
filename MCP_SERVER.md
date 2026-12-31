@@ -1,10 +1,10 @@
 # ClipFerry 本机 MCP 服务设计
 
-**已拍板的 MCP-1 只读试点。** 负责人已选择六项授权的 A 方案。当前实现范围仅含手选历史文本的只读读取，其他工具保持未注册。 [审计基线](https://github.com/BevalZ/clipkeep/tree/58f54041b33b3cfd2cdccf12aa589514915f527e)没有 MCP 服务、桥接程序或已授权的客户端。下列工具、程序名和配置均为提案，0.22.0 不能直接使用。目标是让用户在本机选择愿意分享的文本，再让 AI 客户端按批准的操作读取或整理。首批建议在已有安装链路的 Windows x64 上验证。其他桌面逐项复用[平台能力审计](DESKTOP_PLATFORMS.md)，不承诺同时上线。
+**已拍板的 MCP-1 只读试点。** 负责人已选择六项授权的 A 方案。当前实现范围仅含手选历史文本的只读读取，其他工具保持未注册。 [审计基线](https://github.com/BevalZ/clipkeep/tree/58f54041b33b3cfd2cdccf12aa589514915f527e)没有 MCP 服务、桥接程序或已授权的客户端。下列工具、程序名和配置均为提案，0.22.0 不能直接使用。目标是让用户在本机选择愿意分享的文本，再让 AI 客户端按批准的操作读取或整理。当前只在 Unix 桌面启用本机 Unix socket 试点。Windows named pipe 与其他桌面适配保持关闭，完成独立身份验证后再进入后续小步。
 
 ## 安装与调用路径
 
-1. 用户选择安装与桌面版同版本、可核验来源和摘要的独立程序 `clipferry-mcp`。升级时一起校验，版本不兼容则拒绝。默认不启动、不修改客户端配置、不创建监听端点。桌面应用中单独启用 MCP 后才能接受接入请求。当前试点只注册 `history_list`，并且只返回用户手选的历史文本引用。
+1. 用户选择安装与桌面版同版本、可核验来源和摘要的独立程序 `clipferry-mcp`。升级时一起校验，版本不兼容则拒绝。默认不启动、不修改客户端配置、不创建监听端点。桌面应用中单独启用 MCP 后才能接受接入请求。当前试点只注册 `history_read_selected`，并且只返回用户手选的历史文本。
 2. 用户在可信客户端的**本机用户配置**中登记程序绝对路径。客户端以当前普通用户身份直接启动子进程，通过标准输入输出传送 MCP 消息。每个客户端独立启动。禁止经 shell、在线下载器、项目脚本或远程开发容器代启。
 3. 桥接程序只解析协议和校验参数，不持有数据库、备份、LAN 密钥或系统剪贴板句柄。它通过专用本机 IPC 把白名单请求交给已运行的 ClipFerry。桌面未启动、已锁定、版本不符或校验失败时，返回不可用。不能自行启动第二个数据实例或退回直接读库。
 4. 桌面应用显示本机接入请求。显示经系统核验的进程来源、申请操作、授权范围和到期条件，将客户端自报名称单列为未经验证。用户在桌面端确认后，才可按工具权限请求数据。任何模型回复、工具参数、客户端自动批准或历史记录里的文字都不能完成授权。
@@ -28,8 +28,8 @@
 	"servers": {
 		"clipferry": {
 			"type": "stdio",
-			"command": "C:\\Apps\\ClipFerry\\clipferry-mcp.exe",
-			"args": ["--stdio"]
+			"command": "/Applications/ClipFerry/clipferry-mcp",
+			"args": ["--stdio", "--socket", "/Users/you/Library/Application Support/ClipFerry/mcp/clipferry.sock"]
 		}
 	}
 }
@@ -41,14 +41,14 @@
 {
 	"mcpServers": {
 		"clipferry": {
-			"command": "C:\\Apps\\ClipFerry\\clipferry-mcp.exe",
-			"args": ["--stdio"]
+			"command": "/Applications/ClipFerry/clipferry-mcp",
+			"args": ["--stdio", "--socket", "/Users/you/Library/Application Support/ClipFerry/mcp/clipferry.sock"]
 		}
 	}
 }
 ```
 
-移除时先在 ClipFerry 撤销连接、关闭服务，再从客户端删除条目并退出子进程。卸载可选组件不清空历史。客户端配置格式与实际协议互通分别验收，以上示例仅用于审查配置。
+移除时先在 ClipFerry 撤销连接、关闭服务，再从客户端删除条目并退出子进程。卸载可选组件不清空历史。客户端配置格式与实际协议互通分别验收，当前 Unix 试点要求配置由安装器或用户填入实际私有 socket 路径。Windows 示例暂不提供，named pipe 适配完成前桥接程序拒绝运行。以上示例仅用于审查配置。
 
 ## 工具契约
 
@@ -56,7 +56,7 @@
 
 | 拟议工具与输入 | 单独权限 | 允许的结果与限制 |
 |---|---|---|
-| `history_list(limit, cursor?)` | `history.list` | 只列用户在桌面选中的合格文本，返回不透明 `itemRef`、是否置顶及下一页游标。无正文、预览、原始 ID、来源、时间或全库计数 |
+| `history_read_selected(limit?)` | `history.text` | 读取用户在桌面手选的合格文本，每次调用都弹出本机确认。返回不透明 `itemRef` 与正文。拒绝图片、敏感内容、备注、OCR、来源、时间和全库计数 |
 | `history_search(query, limit, cursor?)` | `history.search` | 仅在用户明确允许搜索正文的选集内做字面子串匹配。只回命中引用。搜索本身可推知内容，不能从列表权限继承。拒绝空查询和跨字段指令 |
 | `history_get_text(itemRef)` | `history.text` | 单条正文另行确认，重新检查原记录仍可见且版本一致。只返回纯文本，不展开模板 |
 | `clipboard_read_text()` | `clipboard.read` | 读取一次当前纯文本，独立于历史权限。先获读取许可，再由用户在本机确认实际待分享文本。期间剪贴板变化则取消 |
