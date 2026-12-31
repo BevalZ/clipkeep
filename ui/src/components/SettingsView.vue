@@ -598,8 +598,10 @@ onBeforeUnmount(() => {
             <div class="name">模拟粘贴到原输入框</div>
             <div class="desc">默认仅复制。开启后请从目标输入框重新唤起拾贴。仅向原窗口发出 ⌘V，无法确认接收，不会自动删除记录。</div>
             <div class="desc">{{ view.macAccessibility ? "辅助功能已授权" : "未获辅助功能授权，仍可用 Shift+Enter 仅复制" }}</div>
-            <button v-if="!view.macAccessibility" class="btn" type="button" @click="api.openAccessibilitySettings().catch(e => error = String(e))">打开辅助功能设置</button>
-            <button class="btn" type="button" @click="load().catch(e => error = String(e))">重新检查</button>
+            <div class="accessibility-actions">
+              <button v-if="!view.macAccessibility" class="btn" type="button" @click="api.openAccessibilitySettings().catch(e => error = String(e))">打开辅助功能设置</button>
+              <button class="btn" type="button" @click="load().catch(e => error = String(e))">重新检查</button>
+            </div>
           </div>
           <input aria-label="模拟粘贴到原输入框" type="checkbox" class="switch" :checked="s.macSimulatedPaste"
                  :disabled="!s.macSimulatedPaste && !view.macAccessibility" @change="save({ macSimulatedPaste: !s.macSimulatedPaste })" />
@@ -1284,6 +1286,12 @@ select:disabled {
 }
 .confirm .desc {
   margin: 0;
+}
+.accessibility-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
 }
 .confirm-btns {
   display: flex;
