@@ -236,6 +236,13 @@ with sync_playwright() as p:
     rows = page.locator('.item')
     press = page.keyboard.press
 
+    def cycle_scope(back=False):
+        # Tab in the search area now follows its native controls. Focus a tab
+        # before invoking the app's scope shortcut so this check stays isolated
+        # from the search-control focus chain.
+        page.locator('nav.tabs button[aria-label="剪贴板"]').focus()
+        press('Shift+Tab' if back else 'Tab')
+
     def pastes():
         return page.evaluate('qa.calls.filter(c=>c.cmd==="paste_clip").map(c=>c.args.id)')
 
@@ -279,8 +286,11 @@ with sync_playwright() as p:
         assert not page.evaluate('qa.calls.some(c=>c.cmd==="list_clips")')
     history.evaluate('el=>el.scrollTop=0')
     for base in (1000, 2000, 3000):
-        if base != 1000:
-            press('Tab')
+        if base == 2000:
+            page.locator('nav.tabs button[aria-label="收藏"]').click()
+        elif base == 3000:
+            page.locator('nav.tabs button[aria-label="选择分组"]').click()
+            page.get_by_role('button', name='打开分组 工作', exact=True).click()
         deep(base)
         page.evaluate('qa.calls=[]')
         press('Control+3')
@@ -310,11 +320,11 @@ with sync_playwright() as p:
     expect(search).to_be_focused()
     expect(rows.first).to_contain_text('记录-1')
     search.fill('')
-    press('Tab')
+    cycle_scope()
     expect(empty).to_contain_text('还没有收藏')
     button('查看全部记录').click()
     expect(rows.first).to_be_visible()
-    press('Shift+Tab')
+    cycle_scope(back=True)
     expect(empty).to_contain_text('这个分组是空的')
     search.fill('等一下')
     page.wait_for_function('!!qa.resume')
@@ -345,7 +355,7 @@ with sync_playwright() as p:
     page.evaluate('qa.emit("capture-paused-changed", -1)')
     expect(empty).to_contain_text('记录已暂停')
     page.evaluate('qa.emit("capture-paused-changed", 0)')
-    press('Tab')
+    cycle_scope()
     search.fill('/img clean')
     expect(empty).to_contain_text('受保护')
     expect(empty.locator('button')).to_have_count(0)
@@ -403,7 +413,7 @@ with sync_playwright() as p:
     # Keep the original spelling, whitespace, quoted terms, exclusions, scope and sort.
     phrase = '/STAR  /app:Edge /size>1kb /14d /large "车 票" -退票 =编号'
     search.fill(phrase)
-    press('Shift+Tab')
+    cycle_scope(back=True)
     expect(empty).to_contain_text('当前分组没有匹配')
     search.evaluate('el=>el.setSelectionRange(4,7)')
     backgrounds = set()
