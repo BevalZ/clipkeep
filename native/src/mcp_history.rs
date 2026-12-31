@@ -35,12 +35,12 @@ impl Core {
     pub(crate) fn mcp_history_response(
         &self,
         id: serde_json::Value,
-        confirmation: &mcp::Confirmation,
+        confirmation: mcp::Confirmation,
     ) -> mcp::RpcResponse {
         let authorized = || {
             self.mcp
                 .lock()
-                .is_ok_and(|broker| broker.check_confirmation(confirmation).is_ok())
+                .is_ok_and(|broker| broker.check_confirmation(&confirmation).is_ok())
         };
         if !authorized() {
             return mcp::rpc_error(id, -32000, "mcp_unavailable");
@@ -116,7 +116,7 @@ mod tests {
             .unwrap();
         broker.approve(&request.request_id, 3).unwrap();
         broker
-            .take_resolution(&request.request_id)
+            .take_resolution(&request.request_id, 3)
             .unwrap()
             .unwrap()
     }
@@ -129,7 +129,7 @@ mod tests {
         assert!(!search::sensitive(&prefix));
         let sensitive = add(&core, &format!("{prefix}验证码"));
         let confirmed = approve(&core, &session, vec![first, sensitive]);
-        let response = core.mcp_history_response(json!(7), &confirmed);
+        let response = core.mcp_history_response(json!(7), confirmed);
         assert_eq!(
             serde_json::to_value(response).unwrap(),
             json!({
@@ -157,7 +157,7 @@ mod tests {
                     .execute("UPDATE clips SET delete_at=1 WHERE id=?1", [pending])
                     .unwrap();
             }
-            let response = core.mcp_history_response(json!(1), &confirmation);
+            let response = core.mcp_history_response(json!(1), confirmation);
             assert!(response.result.is_none());
             assert_eq!(response.error.unwrap().message, "selection_unavailable");
         }
@@ -169,7 +169,7 @@ mod tests {
         let first = add(&core, "ordinary text");
         let second = add(&core, "unselected text");
         let confirmed = approve(&core, &session, vec![first]);
-        let response = core.mcp_history_response(json!(8), &confirmed);
+        let response = core.mcp_history_response(json!(8), confirmed);
         let result = response.result.unwrap();
         let reference = result["items"][0]["itemRef"].as_str().unwrap();
         assert!(reference.starts_with("item-"));
@@ -180,16 +180,89 @@ mod tests {
         let confirmed = approve(&core, &session, vec![first]);
         db::edit_text(&core.conn().unwrap(), first, "changed since selection", 0).unwrap();
         assert!(
-            core.mcp_history_response(json!(9), &confirmed)
+            core.mcp_history_response(json!(9), confirmed)
                 .result
                 .is_none()
         );
         let confirmed = approve(&core, &session, vec![first]);
         core.select_mcp_history(vec![second]).unwrap();
         assert!(
-            core.mcp_history_response(json!(10), &confirmed)
+            core.mcp_history_response(json!(10), confirmed)
                 .result
                 .is_none()
         );
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn unix_socket_checks_permissions_and_confirms_each_read() {
+        use std::io::{BufRead, BufReader};
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let (dir, core, _) = fixture();
+        let id = add(&core, "selected synthetic text");
+        core.select_mcp_history(vec![id]).unwrap();
+        let listener = mcp::bind_local_listener(dir.path()).unwrap();
+        let run_dir = dir.path().join("mcp");
+        let path = run_dir.join("clipferry.sock");
+        assert_eq!(
+            run_dir.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        let mut stream = UnixStream::connect(path).unwrap();
+        assert!(mcp::peer_is_current_user(&stream));
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        let prompts = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                crate::handle_mcp_connection(&core, peer, |prompt| {
+                    assert_eq!(prompt.count, 1);
+                    let mut broker = core.mcp.lock().unwrap();
+                    match prompts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                        0 => broker.approve(&prompt.request_id, 2).unwrap(),
+                        1 => broker.reject(&prompt.request_id, 3).unwrap(),
+                        _ => panic!("unexpected prompt"),
+                    }
+                    true
+                });
+            });
+            let mut source = BufReader::new(stream.try_clone().unwrap());
+            let mut receive = || {
+                let mut line = String::new();
+                source.read_line(&mut line).unwrap();
+                serde_json::from_str::<serde_json::Value>(&line).unwrap()
+            };
+            let challenge = receive();
+            assert_eq!(challenge["kind"], "challenge");
+            let mut exchange = |frame| {
+                crate::write_mcp_line(&mut stream, &frame).unwrap();
+                receive()
+            };
+            assert_eq!(
+                exchange(json!({"kind":"auth","challenge":challenge["challenge"]})),
+                json!({"kind":"ready","ok":true})
+            );
+            let init = exchange(json!({"jsonrpc":"2.0","id":1,"method":"initialize"}));
+            assert_eq!(init["result"]["protocolVersion"], mcp::PROTOCOL_VERSION);
+            let list = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"});
+            assert_eq!(exchange(list.clone())["result"], mcp::advertised_tools());
+            let call = |id: i64| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"history_read_selected"}});
+            assert_eq!(
+                exchange(call(3))["result"]["items"][0]["text"],
+                "selected synthetic text"
+            );
+            assert_eq!(exchange(call(4))["error"]["message"], "mcp_unavailable");
+            core.mcp.lock().unwrap().set_enabled(false, 4);
+            core.mcp.lock().unwrap().set_enabled(true, 5);
+            assert_eq!(exchange(list)["error"]["message"], "mcp_unavailable");
+            assert_eq!(exchange(call(5))["error"]["message"], "mcp_unavailable");
+            stream.shutdown(std::net::Shutdown::Both).unwrap();
+        });
+        assert_eq!(prompts.into_inner(), 2);
     }
 }

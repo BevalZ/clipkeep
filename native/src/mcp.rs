@@ -20,6 +20,7 @@ const CONFIRMATION_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AuditDecision {
+    Pending,
     Approved,
     Rejected,
     Revoked,
@@ -67,17 +68,25 @@ pub struct SelectedText {
     pub hash: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Confirmation {
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prompt {
     pub request_id: String,
-    pub connection: String,
+    pub count: usize,
+}
+
+/// Only take_resolution can release this single-use grant to the desktop reader.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Confirmation {
+    connection: String,
     pub items: Vec<SelectedText>,
-    pub selection_revision: u64,
+    selection_revision: u64,
 }
 
 struct PendingConfirmation {
     confirmation: Confirmation,
     created: Instant,
+    approved: bool,
 }
 
 #[derive(Default)]
@@ -87,7 +96,6 @@ pub struct Broker {
     sessions: HashMap<String, Session>,
     desktop_selection: Option<Vec<SelectedText>>,
     pending: HashMap<String, PendingConfirmation>,
-    resolutions: HashMap<String, Result<Confirmation, BrokerError>>,
     audit: AuditLog,
 }
 
@@ -137,7 +145,6 @@ impl Broker {
         self.sessions.clear();
         self.desktop_selection = None;
         self.pending.clear();
-        self.resolutions.clear();
         if !enabled {
             self.audit.push(AuditRecord {
                 at_ms: now_ms,
@@ -216,17 +223,16 @@ impl Broker {
         self.generation = self.generation.wrapping_add(1);
         self.desktop_selection = Some(items);
         self.pending.clear();
-        self.resolutions.clear();
         Ok(())
     }
 
-    /// Creates a confirmation request. No text or database record is retained here.
+    /// The UI receives a count and an opaque request ID, never a grant.
     pub fn request_history_list(
         &mut self,
         session_id: &str,
         limit: usize,
         now_ms: i64,
-    ) -> Result<Confirmation, BrokerError> {
+    ) -> Result<Prompt, BrokerError> {
         self.require_authenticated(session_id)?;
         if !(1..=MAX_PAGE).contains(&limit) {
             return Err(BrokerError::InvalidRequest);
@@ -236,40 +242,55 @@ impl Broker {
             .as_ref()
             .ok_or(BrokerError::SelectionMissing)?;
         let confirmation = Confirmation {
-            request_id: nonce("request"),
             connection: session_id.into(),
             items: selection.iter().take(limit).cloned().collect(),
             selection_revision: self.generation,
         };
+        let prompt = Prompt {
+            request_id: nonce("request"),
+            count: confirmation.items.len(),
+        };
         self.pending.insert(
-            confirmation.request_id.clone(),
+            prompt.request_id.clone(),
             PendingConfirmation {
-                confirmation: confirmation.clone(),
+                confirmation,
                 created: Instant::now(),
+                approved: false,
             },
         );
+        self.audit_read(now_ms, AuditDecision::Pending, "awaiting_confirmation");
+        Ok(prompt)
+    }
+
+    fn audit_read(&mut self, now_ms: i64, decision: AuditDecision, result: &'static str) {
         self.audit.push(AuditRecord {
             at_ms: now_ms,
             connection: "session".into(),
             tool: "history_read_selected".into(),
             permission: "history.text".into(),
-            decision: AuditDecision::Rejected,
-            result: "awaiting_confirmation",
+            decision,
+            result,
         });
-        Ok(confirmation)
     }
 
     pub fn take_resolution(
         &mut self,
         request_id: &str,
+        now_ms: i64,
     ) -> Option<Result<Confirmation, BrokerError>> {
-        if let Some(result) = self.resolutions.remove(request_id) {
-            return Some(result);
-        }
-        if !self.pending.contains_key(request_id) {
+        let Some(pending) = self.pending.get(request_id) else {
             return Some(Err(BrokerError::ConfirmationMissing));
+        };
+        if pending.created.elapsed() >= CONFIRMATION_TTL {
+            self.pending.remove(request_id);
+            self.audit_read(now_ms, AuditDecision::Rejected, "expired");
+            return Some(Err(BrokerError::ConfirmationExpired));
         }
-        None
+        if !pending.approved {
+            return None;
+        }
+        let grant = self.pending.remove(request_id)?.confirmation;
+        Some(self.check_confirmation(&grant).map(|_| grant))
     }
 
     pub fn check_confirmation(&self, confirmation: &Confirmation) -> Result<(), BrokerError> {
@@ -280,48 +301,33 @@ impl Broker {
         Ok(())
     }
 
-    pub fn approve(&mut self, request_id: &str, now_ms: i64) -> Result<Confirmation, BrokerError> {
+    pub fn approve(&mut self, request_id: &str, now_ms: i64) -> Result<(), BrokerError> {
         let pending = self
             .pending
-            .remove(request_id)
+            .get_mut(request_id)
             .ok_or(BrokerError::ConfirmationMissing)?;
-        let result = if pending.created.elapsed() > CONFIRMATION_TTL {
-            Err(BrokerError::ConfirmationExpired)
-        } else {
-            self.require_authenticated(&pending.confirmation.connection)?;
-            self.audit.push(AuditRecord {
-                at_ms: now_ms,
-                connection: "session".into(),
-                tool: "history_read_selected".into(),
-                permission: "history.text".into(),
-                decision: AuditDecision::Approved,
-                result: "approved",
-            });
-            Ok(pending.confirmation)
-        };
-        self.resolutions.insert(request_id.into(), result.clone());
-        result
-    }
-
-    pub fn reject(&mut self, request_id: &str, now_ms: i64) -> Result<(), BrokerError> {
-        let _pending = self
-            .pending
-            .remove(request_id)
-            .ok_or(BrokerError::ConfirmationMissing)?;
-        self.audit.push(AuditRecord {
-            at_ms: now_ms,
-            connection: "session".into(),
-            tool: "history_read_selected".into(),
-            permission: "history.text".into(),
-            decision: AuditDecision::Rejected,
-            result: "rejected",
-        });
-        self.resolutions
-            .insert(request_id.into(), Err(BrokerError::Revoked));
+        if pending.created.elapsed() >= CONFIRMATION_TTL {
+            self.pending.remove(request_id);
+            self.audit_read(now_ms, AuditDecision::Rejected, "expired");
+            return Err(BrokerError::ConfirmationExpired);
+        }
+        if pending.approved {
+            return Err(BrokerError::ConfirmationMissing);
+        }
+        pending.approved = true;
+        self.audit_read(now_ms, AuditDecision::Approved, "approved");
         Ok(())
     }
 
-    fn require_authenticated(&self, session_id: &str) -> Result<(), BrokerError> {
+    pub fn reject(&mut self, request_id: &str, now_ms: i64) -> Result<(), BrokerError> {
+        self.pending
+            .remove(request_id)
+            .ok_or(BrokerError::ConfirmationMissing)?;
+        self.audit_read(now_ms, AuditDecision::Rejected, "rejected");
+        Ok(())
+    }
+
+    pub(crate) fn require_authenticated(&self, session_id: &str) -> Result<(), BrokerError> {
         if !self.enabled {
             return Err(BrokerError::Disabled);
         }
@@ -624,15 +630,28 @@ mod tests {
             .set_desktop_selection(vec![selected(7), selected(9)])
             .unwrap();
         let pending = broker.request_history_list(&session, 2, 4).unwrap();
-        assert_eq!(pending.items, vec![selected(7), selected(9)]);
+        assert_eq!(pending.count, 2);
+        assert!(broker.take_resolution(&pending.request_id, 4).is_none());
+        broker.approve(&pending.request_id, 5).unwrap();
+        assert!(broker.approve(&pending.request_id, 5).is_err());
+        let grant = broker
+            .take_resolution(&pending.request_id, 5)
+            .unwrap()
+            .unwrap();
+        assert_eq!(grant.items, vec![selected(7), selected(9)]);
         assert_eq!(
-            broker.approve(&pending.request_id, 5).unwrap().items,
-            vec![selected(7), selected(9)]
+            broker.take_resolution(&pending.request_id, 5),
+            Some(Err(BrokerError::ConfirmationMissing))
         );
+        let next = broker.request_history_list(&session, 1, 6).unwrap();
+        assert_eq!(next.count, 1);
+        assert!(broker.take_resolution(&next.request_id, 6).is_none());
+        broker.pending.get_mut(&next.request_id).unwrap().created -= CONFIRMATION_TTL;
         assert_eq!(
-            broker.request_history_list(&session, 1, 6).unwrap().items,
-            vec![selected(7)]
+            broker.take_resolution(&next.request_id, 7),
+            Some(Err(BrokerError::ConfirmationExpired))
         );
+        assert!(broker.approve(&next.request_id, 8).is_err());
     }
 
     #[test]

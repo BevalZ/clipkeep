@@ -460,7 +460,11 @@ fn start_mcp_listener(app: &AppHandle) -> CmdResult<()> {
             match listener.accept() {
                 Ok((stream, _)) => {
                     let app = handle.clone();
-                    std::thread::spawn(move || handle_mcp_connection(app, stream));
+                    std::thread::spawn(move || {
+                        handle_mcp_connection(&app.state::<Core>(), stream, |prompt| {
+                            app.emit("mcp-confirmation-request", prompt).is_ok()
+                        });
+                    });
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     std::thread::sleep(std::time::Duration::from_millis(30));
@@ -512,14 +516,6 @@ struct McpReadyFrame {
 }
 
 #[cfg(unix)]
-#[derive(serde::Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct McpConfirmationEvent {
-    request_id: String,
-    count: usize,
-}
-
-#[cfg(unix)]
 fn write_mcp_line<T: serde::Serialize>(
     stream: &mut std::os::unix::net::UnixStream,
     value: &T,
@@ -533,89 +529,84 @@ fn write_mcp_line<T: serde::Serialize>(
 }
 
 #[cfg(unix)]
-fn handle_mcp_connection(app: AppHandle, mut stream: std::os::unix::net::UnixStream) {
-    let verified = mcp::peer_is_current_user(&stream);
-    let (session_id, challenge) = {
-        let core = app.state::<Core>();
-        let Ok(mut broker) = core.mcp.lock() else {
-            return;
-        };
-        let Ok(result) = broker.open_session(verified) else {
-            return;
-        };
-        result
-    };
-    if write_mcp_line(
-        &mut stream,
-        &McpChallengeFrame {
-            kind: "challenge",
-            challenge: &challenge,
-        },
-    )
-    .is_err()
-    {
+fn handle_mcp_connection(
+    core: &Core,
+    stream: std::os::unix::net::UnixStream,
+    prompt: impl Fn(mcp::Prompt) -> bool,
+) {
+    if !mcp::peer_is_current_user(&stream) {
         return;
     }
-    let Ok(reader_stream) = stream.try_clone() else {
+    let Some((session_id, challenge)) = core
+        .mcp
+        .lock()
+        .ok()
+        .and_then(|mut broker| broker.open_session(true).ok())
+    else {
         return;
     };
-    let mut reader = io::BufReader::new(reader_stream);
-    let mut line = Vec::new();
-    if !matches!(mcp::read_frame(&mut reader, &mut line), Ok(true)) {
-        return;
-    }
-    let auth: Result<McpAuthFrame, _> = serde_json::from_slice(&line);
-    let authenticated = auth.is_ok_and(|auth| auth.kind == "auth" && auth.challenge == challenge);
-    if !authenticated {
-        let _ = write_mcp_line(
-            &mut stream,
-            &McpReadyFrame {
-                kind: "ready",
-                ok: false,
-            },
-        );
-        return;
-    }
-    {
-        let core = app.state::<Core>();
-        let Ok(mut broker) = core.mcp.lock() else {
-            return;
-        };
-        if broker.authenticate(&session_id, &challenge).is_err() {
-            let _ = write_mcp_line(
-                &mut stream,
-                &McpReadyFrame {
-                    kind: "ready",
-                    ok: false,
-                },
-            );
-            return;
-        }
-    }
-    if write_mcp_line(
-        &mut stream,
-        &McpReadyFrame {
-            kind: "ready",
-            ok: true,
-        },
-    )
-    .is_err()
-    {
-        return;
-    }
-    while let Ok(true) = mcp::read_frame(&mut reader, &mut line) {
-        let response = handle_mcp_rpc(&app, &session_id, &line[..line.len() - 1]);
-        if write_mcp_line(&mut stream, &response).is_err() {
-            break;
-        }
-    }
-    if let Ok(mut broker) = app.state::<Core>().mcp.lock() {
+    let _ = serve_mcp_session(core, stream, &session_id, &challenge, prompt);
+    if let Ok(mut broker) = core.mcp.lock() {
         broker.revoke_session(&session_id, db::now_ms());
     }
 }
 
 #[cfg(unix)]
-fn handle_mcp_rpc(app: &AppHandle, session_id: &str, line: &[u8]) -> mcp::RpcResponse {
+fn serve_mcp_session(
+    core: &Core,
+    mut stream: std::os::unix::net::UnixStream,
+    session_id: &str,
+    challenge: &str,
+    prompt: impl Fn(mcp::Prompt) -> bool,
+) -> io::Result<()> {
+    let handshake_timeout = Some(std::time::Duration::from_secs(5));
+    stream.set_read_timeout(handshake_timeout)?;
+    stream.set_write_timeout(handshake_timeout)?;
+    write_mcp_line(
+        &mut stream,
+        &McpChallengeFrame {
+            kind: "challenge",
+            challenge,
+        },
+    )?;
+    let mut reader = io::BufReader::new(stream.try_clone()?);
+    let mut line = Vec::new();
+    if !mcp::read_frame(&mut reader, &mut line)? {
+        return Ok(());
+    }
+    let ok = serde_json::from_slice::<McpAuthFrame>(&line).is_ok_and(|auth| {
+        auth.kind == "auth"
+            && core
+                .mcp
+                .lock()
+                .is_ok_and(|mut broker| broker.authenticate(session_id, &auth.challenge).is_ok())
+    });
+    write_mcp_line(&mut stream, &McpReadyFrame { kind: "ready", ok })?;
+    if !ok {
+        return Ok(());
+    }
+    stream.set_read_timeout(None)?;
+    while mcp::read_frame(&mut reader, &mut line)? {
+        let response = handle_mcp_rpc(core, session_id, &line[..line.len() - 1], &prompt);
+        write_mcp_line(&mut stream, &response)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn handle_mcp_rpc(
+    core: &Core,
+    session_id: &str,
+    line: &[u8],
+    prompt: &impl Fn(mcp::Prompt) -> bool,
+) -> mcp::RpcResponse {
+    if !core
+        .mcp
+        .lock()
+        .is_ok_and(|broker| broker.require_authenticated(session_id).is_ok())
+    {
+        return mcp::rpc_error(serde_json::Value::Null, -32000, "mcp_unavailable");
+    }
     let request = match mcp::parse_rpc_request(line) {
         Ok(request) => request,
         Err(error) => return mcp::rpc_error(serde_json::Value::Null, -32600, error),
@@ -630,62 +621,50 @@ fn handle_mcp_rpc(app: &AppHandle, session_id: &str, line: &[u8]) -> mcp::RpcRes
                 "serverInfo": { "name": "clipferry-mcp", "version": env!("CARGO_PKG_VERSION") }
             }),
         ),
-        mcp::RpcMethod::ListTools => {
-            let enabled = app
-                .state::<Core>()
-                .mcp
-                .lock()
-                .is_ok_and(|broker| broker.enabled());
-            if !enabled {
-                return mcp::rpc_error(id, -32000, "mcp_disabled");
-            }
-            mcp::rpc_result(id, mcp::advertised_tools())
+        mcp::RpcMethod::ListTools => mcp::rpc_result(id, mcp::advertised_tools()),
+        mcp::RpcMethod::ReadSelected(limit) => {
+            handle_mcp_tool_call(core, session_id, id, limit, prompt)
         }
-        mcp::RpcMethod::ReadSelected(limit) => handle_mcp_tool_call(app, session_id, id, limit),
     }
 }
 
 #[cfg(unix)]
 fn handle_mcp_tool_call(
-    app: &AppHandle,
+    core: &Core,
     session_id: &str,
     id: serde_json::Value,
     limit: usize,
+    prompt: &impl Fn(mcp::Prompt) -> bool,
 ) -> mcp::RpcResponse {
-    let confirmation = {
-        let core = app.state::<Core>();
+    let request = {
         let Ok(mut broker) = core.mcp.lock() else {
             return mcp::rpc_error(id, -32000, "mcp_unavailable");
         };
         match broker.request_history_list(session_id, limit, db::now_ms()) {
-            Ok(confirmation) => confirmation,
+            Ok(request) => request,
             Err(error) => return mcp::rpc_error(id, -32000, error.public_code()),
         }
     };
-    let _ = app.emit(
-        "mcp-confirmation-request",
-        McpConfirmationEvent {
-            request_id: confirmation.request_id.clone(),
-            count: confirmation.items.len(),
-        },
-    );
-    let approved = loop {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        let core = app.state::<Core>();
-        let Ok(mut broker) = core.mcp.lock() else {
-            return mcp::rpc_error(id, -32000, "mcp_unavailable");
-        };
-        if let Some(result) = broker.take_resolution(&confirmation.request_id) {
-            break result;
+    let request_id = request.request_id.clone();
+    if !prompt(request) {
+        if let Ok(mut broker) = core.mcp.lock() {
+            let _ = broker.reject(&request_id, db::now_ms());
         }
-        if !broker.enabled() {
-            return mcp::rpc_error(id, -32000, "mcp_unavailable");
-        }
-    };
-    let Ok(confirmation) = approved else {
         return mcp::rpc_error(id, -32000, "mcp_unavailable");
-    };
-    app.state::<Core>().mcp_history_response(id, &confirmation)
+    }
+    loop {
+        let resolution = {
+            let Ok(mut broker) = core.mcp.lock() else {
+                return mcp::rpc_error(id, -32000, "mcp_unavailable");
+            };
+            broker.take_resolution(&request_id, db::now_ms())
+        };
+        match resolution {
+            Some(Ok(grant)) => return core.mcp_history_response(id, grant),
+            Some(Err(_)) => return mcp::rpc_error(id, -32000, "mcp_unavailable"),
+            None => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
 }
 
 fn scope_of(scope: &str, group_id: Option<i64>) -> Scope {
@@ -934,15 +913,11 @@ fn mcp_respond_confirmation(
     }
     let mut broker = core.mcp.lock().map_err(to_err)?;
     if approved {
-        broker
-            .approve(&request_id, db::now_ms())
-            .map(|_| ())
-            .map_err(|error| error.public_code().into())
+        broker.approve(&request_id, db::now_ms())
     } else {
-        broker
-            .reject(&request_id, db::now_ms())
-            .map_err(|error| error.public_code().into())
+        broker.reject(&request_id, db::now_ms())
     }
+    .map_err(|error| error.public_code().into())
 }
 
 #[tauri::command]
