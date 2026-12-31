@@ -1,11 +1,19 @@
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use crate::images::MAX_PIXELS;
 use crate::images::Rgba;
+#[cfg(any(target_os = "macos", test))]
+mod mac_policy;
+#[cfg(target_os = "macos")]
+pub mod macos;
 #[cfg(target_os = "linux")]
 mod x11;
+#[cfg(not(target_os = "macos"))]
 use arboard::ImageData;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use clipboard_master::{CallbackResult, ClipboardHandler, Master};
+#[cfg(target_os = "macos")]
+pub use macos::{start_monitor, write_image, write_text};
+#[cfg(not(target_os = "macos"))]
 use std::borrow::Cow;
 #[cfg(windows)]
 use std::ffi::OsString;
@@ -17,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+#[cfg(not(target_os = "macos"))]
 use std::thread;
 use std::time::{Duration, Instant};
 #[cfg(windows)]
@@ -208,7 +217,7 @@ pub struct Capture {
     pub app_name: Option<String>,
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 struct Handler<'a, F> {
     on_change: F,
     ignored: &'a dyn Fn(&str) -> bool,
@@ -222,7 +231,7 @@ fn consume_skip() -> bool {
         .is_ok()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl<F> Handler<'_, F> {
     fn read_allowed(&self) -> Option<Capture> {
         if capture_paused() || is_excluded() {
@@ -262,7 +271,7 @@ impl<F> Handler<'_, F> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl<F: FnMut(Option<Capture>)> ClipboardHandler for Handler<'_, F> {
     fn on_clipboard_change(&mut self) -> CallbackResult {
         #[cfg(windows)]
@@ -335,7 +344,7 @@ pub fn start_monitor(
 
 /// Runs for the life of the app; if the listener ever fails it is restarted rather than leaving
 /// the app silently not recording.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn start_monitor(
     ignored: impl Fn(&str) -> bool + Send + 'static,
     on_change: impl FnMut(Option<Capture>) + Send + 'static,
@@ -363,7 +372,7 @@ pub fn start_monitor(
     });
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl<F: FnMut(Option<Capture>)> ClipboardHandler for &mut Handler<'_, F> {
     fn on_clipboard_change(&mut self) -> CallbackResult {
         (**self).on_clipboard_change()
@@ -632,7 +641,7 @@ fn format_names() -> String {
 
 /// Retry delays for clipboard read operations (exponential backoff).
 /// Other clipboard listeners can briefly hold the clipboard open; we retry with increasing delays.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 const CLIPBOARD_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_millis(15),
     Duration::from_millis(35),
@@ -641,7 +650,7 @@ const CLIPBOARD_RETRY_DELAYS: [Duration; 3] = [
 
 /// A large bitmap may be rendered only when asked for (screenshot tools, OLE data objects), and
 /// can keep the clipboard busy longer than text does: allow about a second.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 const IMAGE_RETRY_DELAYS: [Duration; 5] = [
     Duration::from_millis(30),
     Duration::from_millis(60),
@@ -650,12 +659,12 @@ const IMAGE_RETRY_DELAYS: [Duration; 5] = [
     Duration::from_millis(500),
 ];
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn template_text(_: impl Fn(&str) -> bool) -> Result<String, String> {
-    Err("Linux 暂不支持读取剪贴板模板变量".into())
+    Err("当前平台暂不支持读取剪贴板模板变量".into())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn template_text(ignored: impl Fn(&str) -> bool) -> Result<String, String> {
     #[cfg(windows)]
     let sequence = unsafe { GetClipboardSequenceNumber() };
@@ -682,13 +691,13 @@ pub fn template_text(ignored: impl Fn(&str) -> bool) -> Result<String, String> {
 }
 
 /// Text wins when both exist (e.g. spreadsheet cells also carry a bitmap).
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn read() -> Option<Captured> {
     read_with_retry(&CLIPBOARD_RETRY_DELAYS)
 }
 
 /// Retry clipboard read with exponential backoff to handle concurrent access.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn read_with_retry(retry_delays: &[Duration]) -> Option<Captured> {
     // The source app may still hold the clipboard open right after the change notification.
     let max_attempts = retry_delays.len() + 1;
@@ -769,7 +778,7 @@ fn read_with_retry(retry_delays: &[Duration]) -> Option<Captured> {
 
 /// Reads the clipboard picture. Whatever arboard can't deliver (a bitmap it fails to decode, a
 /// clipboard that stays busy, a bitmap it doesn't look for) goes to our own DIB decoder.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn read_image() -> Option<Captured> {
     let mut last_error = String::new();
     for attempt in 0..=IMAGE_RETRY_DELAYS.len() {
@@ -852,10 +861,10 @@ fn is_paste_file(path: &Path) -> bool {
 }
 
 // X11 selections stay available only while the owner connection is alive.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 static WRITER: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn with_writer(
     write: impl FnOnce(&mut arboard::Clipboard) -> Result<(), arboard::Error>,
 ) -> Result<(), arboard::Error> {
@@ -868,7 +877,7 @@ fn with_writer(
     write(writer.as_mut().unwrap())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn write_text(text: &str) -> Result<(), arboard::Error> {
     #[cfg(target_os = "linux")]
     if crate::linux_desktop::backend() != crate::linux_desktop::Backend::X11 {
@@ -878,7 +887,7 @@ pub fn write_text(text: &str) -> Result<(), arboard::Error> {
     with_writer(|writer| writer.set_text(text.to_owned()))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn write_image(img: &Rgba) -> Result<(), arboard::Error> {
     #[cfg(target_os = "linux")]
     if crate::linux_desktop::backend() != crate::linux_desktop::Backend::X11 {
@@ -898,17 +907,17 @@ pub fn write_image(img: &Rgba) -> Result<(), arboard::Error> {
     })
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn is_excluded() -> bool {
     false
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn too_large() -> bool {
     false
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn has_bitmap() -> bool {
     false
 }

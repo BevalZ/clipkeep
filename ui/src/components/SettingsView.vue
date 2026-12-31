@@ -211,6 +211,16 @@ async function load(request?: number) {
   daysDraft.value = v.settings.retentionDays ?? 0;
 }
 
+async function checkClipboardAccess() {
+  try {
+    error.value = "";
+    if (view.value?.macClipboardAccess === "ask") await api.requestClipboardAccess();
+    await load();
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+
 async function save(patch: SettingsPatch) {
   if (!view.value) return;
   const request = ++settingsRequest;
@@ -581,6 +591,21 @@ onBeforeUnmount(() => {
             <div v-if="linux === 'x11'" class="desc">{{ view.linuxMonitor ? "监听已连接" : "监听暂不可用" }}。请切回目标窗口手动粘贴。</div>
             <div v-else class="desc">后台记录、全局快捷键和模拟粘贴不可用。可查看历史，从启动器重开。</div>
           </div>
+        </div>
+        <label v-if="s.macLocalCapture !== undefined" class="row">
+          <div class="label">
+            <div class="name">在本机记录 macOS 剪贴板</div>
+            <div class="desc">来源应用无法确认，仅存本机，不自动发送。有忽略应用时停止记录。受保护、文件及多项内容会跳过。</div>
+          </div>
+          <input class="switch" type="checkbox" :checked="s.macLocalCapture && !s.ignoredApps.length"
+                 :disabled="!!s.ignoredApps.length" @change="save({ macLocalCapture: !s.macLocalCapture })" />
+        </label>
+        <div v-if="s.macLocalCapture && !s.ignoredApps.length && view.macClipboardAccess !== 'allowed'" class="row">
+          <div class="label">
+            <div class="name">剪贴板读取已暂停</div>
+            <div class="desc">请在系统设置中允许拾贴始终读取剪贴板。检查时只请求当前项目列表，不保存内容。</div>
+          </div>
+          <button type="button" class="btn" @click="checkClipboardAccess">{{ view.macClipboardAccess === "ask" ? "请求读取" : "重新检查" }}</button>
         </div>
         <label v-if="linux === 'x11'" class="row">
           <div class="label">

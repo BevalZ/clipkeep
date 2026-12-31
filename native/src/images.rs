@@ -153,10 +153,15 @@ fn into_rgba(decoded: image::DynamicImage) -> Result<Rgba, String> {
 }
 
 pub fn decode_png(png: &[u8]) -> Result<Rgba, String> {
-    let header = ImageReader::with_format(Cursor::new(png), ImageFormat::Png);
+    decode_bytes(png, ImageFormat::Png)
+}
+
+pub fn decode_bytes(data: &[u8], format: ImageFormat) -> Result<Rgba, String> {
+    let mut header = ImageReader::with_format(Cursor::new(data), format);
+    header.limits(limits());
     let (width, height) = header.into_dimensions().map_err(|e| e.to_string())?;
     check_size(width, height)?;
-    let mut reader = ImageReader::with_format(Cursor::new(png), ImageFormat::Png);
+    let mut reader = ImageReader::with_format(Cursor::new(data), format);
     reader.limits(limits());
     into_rgba(reader.decode().map_err(|e| e.to_string())?)
 }

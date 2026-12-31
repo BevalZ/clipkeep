@@ -346,14 +346,14 @@ fn on_local_copy(app: &AppHandle, captured: clipboard::Capture) {
     let Ok(settings) = core.settings.read() else {
         return;
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if !settings.allow_unknown_capture() {
         return;
     }
     if app_name.is_some_and(|name| settings.ignores_app(name)) {
         return;
     }
-    let sync_allowed = !cfg!(target_os = "linux") || app_name.is_some();
+    let sync_allowed = !cfg!(any(target_os = "linux", target_os = "macos")) || app_name.is_some();
     let ignore_sensitive = settings.ignore_sensitive;
     let block_sync = settings.block_sensitive_sync;
     drop(settings);
@@ -2068,6 +2068,8 @@ struct HotkeyOption {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsView {
+    #[cfg(target_os = "macos")]
+    mac_clipboard_access: &'static str,
     #[cfg(target_os = "linux")]
     linux_backend: linux_desktop::Backend,
     #[cfg(target_os = "linux")]
@@ -2089,8 +2091,20 @@ struct StorageUsageView {
 }
 
 #[tauri::command]
+fn request_clipboard_access(_core: State<Core>) -> CmdResult<()> {
+    #[cfg(target_os = "macos")]
+    if _core.settings().allow_unknown_capture() && !clipboard::capture_paused() {
+        clipboard::macos::request_access();
+        return Ok(());
+    }
+    Err("请先开启本机记录并解除暂停".into())
+}
+
+#[tauri::command]
 fn get_settings(core: State<Core>) -> SettingsView {
     SettingsView {
+        #[cfg(target_os = "macos")]
+        mac_clipboard_access: clipboard::macos::access_status(),
         #[cfg(target_os = "linux")]
         linux_backend: linux_desktop::backend(),
         #[cfg(target_os = "linux")]
@@ -3442,9 +3456,9 @@ pub fn run() {
             app.manage(captures.clone());
             let filter_handle = handle.clone();
             let capture_handle = handle.clone();
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             let blocked = move || filter_handle.state::<Core>().settings.read().map_or(true, |s| !s.allow_unknown_capture());
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             let blocked = move |name: &str| {
                 filter_handle.state::<Core>().settings.read().map_or(true, |s| s.ignores_app(name))
             };
@@ -3581,6 +3595,7 @@ pub fn run() {
             get_autostart,
             set_autostart,
             get_settings,
+            request_clipboard_access,
             get_storage_usage,
             update_settings,
             export_data,

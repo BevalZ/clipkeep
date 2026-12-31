@@ -77,7 +77,7 @@ jobs:
       - name: Run focused tests and build the internal app without signing
         working-directory: native
         run: |
-          cargo test --locked --lib portable_flag_separates_history_and_pairings
+          cargo test --locked --lib --features tauri/custom-protocol -- portable_flag_separates_history_and_pairings macos_
           cargo build --locked --features tauri/custom-protocol
           node ../ui/node_modules/@tauri-apps/cli/tauri.js bundle --ci --debug --bundles app --no-sign --no-binary-patching
           git diff --exit-code -- Cargo.lock
