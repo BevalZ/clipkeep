@@ -494,6 +494,7 @@ with sync_playwright() as p:
     expect(page.locator('.settings-btn .update-dot')).to_be_visible()
 
     page.get_by_role('button', name='设置', exact=True).click()
+    expect(page.locator('.settings > .topbar')).to_have_css('background-color', 'rgb(251, 251, 252)')
     check_material(page, event)
     credits = page.locator('.row').filter(has_text='特别感谢')
     expect(page.locator('.update-row .name')).to_contain_text('拾贴 ClipFerry v0.4.2')

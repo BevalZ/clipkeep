@@ -932,7 +932,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 9px 10px 8px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface-2);
 }
 .title {
   font-weight: 600;
