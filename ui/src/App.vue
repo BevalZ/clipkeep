@@ -249,6 +249,7 @@ const templateDraft = ref(false);
 const templatePreviewResult = shallowRef<TemplatePreview | null>(null);
 const templatePreviewError = ref("");
 const templatePreviewBusy = ref(false);
+const templatePreviewButton = ref<HTMLButtonElement | null>(null);
 const noteInput = ref<HTMLInputElement | null>(null);
 const noteCancel = ref<HTMLButtonElement | null>(null);
 const detailsError = ref("");
@@ -1936,7 +1937,10 @@ async function previewSavedTemplate() {
   } catch (error) {
     if (details.value === clip) templatePreviewError.value = String(error);
   } finally {
-    if (details.value === clip) templatePreviewBusy.value = false;
+    if (details.value === clip) {
+      templatePreviewBusy.value = false;
+      nextTick(() => templatePreviewButton.value?.scrollIntoView({ block: "start" }));
+    }
   }
 }
 
@@ -3334,18 +3338,20 @@ onUnmounted(() => {
         <input id="note-input" ref="noteInput" class="group-editor-input" v-model="noteDraft" :maxlength="noteLimit" placeholder="例如 客户回复 #售后 #退款"
                :disabled="detailsState === 'loading' || detailsState === 'unavailable'" :readonly="detailsState === 'saving'"
                :aria-describedby="detailsError ? 'details-error' : undefined" @input="detailsError = ''" />
-        <p class="help">用空格分隔 #标签。直接搜关键词，或用 /note 只搜备注。留空保存可清除备注。</p>
-        <template v-if="details.kind === 'text'">
-          <label class="delete-modal-opt"><input type="checkbox" v-model="templateDraft" :disabled="detailsState !== 'ready'" @change="detailsError = ''" />作为文本模板</label>
-          <p class="help">启用时自动收藏。用「查看 / 编辑」修改正文，粘贴时展开变量，输入 /template 查找。</p>
-          <p v-if="templateDraft" class="help">{{ variables.join(' · ') }}<br />依次为日期、时间、日期时间、剪贴板文本和光标位置。</p>
-          <button v-if="details.template && templateDraft" type="button" class="btn" :disabled="templatePreviewBusy" @click="previewSavedTemplate">{{ templatePreviewBusy ? '正在展开…' : '预览展开结果' }}</button>
-          <p v-if="templatePreviewError" class="group-editor-error" role="alert">{{ templatePreviewError }}</p>
-          <div v-if="templatePreviewResult" class="template-preview-result" role="status">
-            <div class="template-preview-label">{{ templatePreviewResult.masked ? '剪贴板变量已遮罩' : '粘贴内容预览' }}<span v-if="templatePreviewResult.cursorMoves">光标将左移 {{ templatePreviewResult.cursorMoves }} 个字符</span></div>
-            <pre>{{ templatePreviewResult.text }}</pre>
-          </div>
-        </template>
+        <div class="details-body">
+          <p class="help">用空格分隔 #标签。直接搜关键词，或用 /note 只搜备注。留空保存可清除备注。</p>
+          <template v-if="details.kind === 'text'">
+            <label class="delete-modal-opt"><input type="checkbox" v-model="templateDraft" :disabled="detailsState !== 'ready'" @change="detailsError = ''" />作为文本模板</label>
+            <p class="help">启用时自动收藏。用「查看 / 编辑」修改正文，粘贴时展开变量，输入 /template 查找。</p>
+            <p v-if="templateDraft" class="help">{{ variables.join(' · ') }}<br />依次为日期、时间、日期时间、剪贴板文本和光标位置。</p>
+            <button v-if="details.template && templateDraft" ref="templatePreviewButton" type="button" class="preview-action secondary" :aria-disabled="templatePreviewBusy" @click="previewSavedTemplate">{{ templatePreviewBusy ? '正在展开…' : '预览展开结果' }}</button>
+            <p v-if="templatePreviewError" class="group-editor-error" role="alert">{{ templatePreviewError }}</p>
+            <div v-if="templatePreviewResult" class="template-preview-result" role="status" tabindex="0">
+              <div class="template-preview-label">{{ templatePreviewResult.masked ? '剪贴板变量已遮罩' : '粘贴内容预览' }}<span v-if="templatePreviewResult.cursorMoves">光标将左移 {{ templatePreviewResult.cursorMoves }} 个字符</span></div>
+              <pre>{{ templatePreviewResult.text }}</pre>
+            </div>
+          </template>
+        </div>
         <p v-if="detailsError" id="details-error" role="alert" class="group-editor-error">{{ detailsError }}</p>
         <div class="delete-modal-actions">
           <button ref="noteCancel" class="group-cancel" type="button" @click="closeDetails">取消</button>
@@ -3864,10 +3870,24 @@ onUnmounted(() => {
 }
 .undo { justify-content: space-between; }
 .undo button { color: var(--accent); font-weight: 600; }
-.details { max-height: calc(100vh - 32px); overflow-y: auto; }
+.details { max-height: calc(100vh - 32px); gap: 8px; }
+.details > :not(.details-body) { flex-shrink: 0; }
+.details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: -4px;
+  padding: 4px;
+}
+.details-body > * { flex-shrink: 0; }
+.details-body .preview-action { align-self: flex-start; padding-block: 4px; scroll-margin-top: 4px; font-size: var(--fs-sm); }
+.template-preview-result:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .template-preview-result { min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); }
 .template-preview-label { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--fs-xs); }
-.template-preview-result pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; font: inherit; line-height: 1.45; }
+.template-preview-result pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; font: inherit; line-height: 1.45; }
 .help { font-size: var(--fs-sm); color: var(--muted); line-height: 1.5; margin: 0; }
 .note { color: var(--accent); font-weight: 600; font-size: var(--fs-sm); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 20px; }
 .note span { margin-right: 6px; padding: 1px 4px; border-radius: 4px; background: var(--accent-soft); }

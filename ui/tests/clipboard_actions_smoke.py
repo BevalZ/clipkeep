@@ -47,7 +47,7 @@ mockIPC(async (cmd, args = {}) => {
     qa.delayCommand = null;
     await new Promise(resolve => { qa.resumeCommand = resolve; });
   }
-  if (cmd === 'preview_template') return {text:'您好，申请已于 2026-12-22 受理。', cursorMoves:0, masked:false};
+  if (cmd === 'preview_template') return {text:'您好，申请已于 2026-12-22 受理。\n'.repeat(20), cursorMoves:0, masked:false};
   if (cmd === 'get_note' && qa.noteError) throw qa.noteError;
   if (cmd === 'get_note') return qa.details?.[args.id]?.note ?? null;
   if (cmd === 'set_details') {
@@ -428,8 +428,18 @@ with sync_playwright() as playwright:
     assert calls('set_details') == [{'id': 1, 'note': '常用回复 #售后 #退款', 'template': True}]
     rows.first.click(button='right')
     page.get_by_text('备注与模板', exact=True).click()
-    page.get_by_text('预览展开结果', exact=True).click()
-    expect(page.locator('.template-preview-result')).to_contain_text('2026-12-22')
+    expand = details.get_by_role('button', name='预览展开结果')
+    expand.click()
+    result = details.get_by_role('status')
+    expect(result).to_contain_text('2026-12-22')
+    expect(details.locator('.template-preview-label')).to_be_in_viewport(ratio=1)
+    expect(note).to_be_in_viewport(ratio=1)
+    expect(details.get_by_text('保存', exact=True)).to_be_in_viewport(ratio=1)
+    expect(expand).to_be_focused()
+    page.keyboard.press('Tab')
+    expect(result).to_be_focused()
+    assert details.locator('.details-body').evaluate('el=>el.scrollHeight>el.clientHeight && el.scrollWidth<=el.clientWidth')
+    expect(details.get_by_text('取消', exact=True)).to_be_in_viewport(ratio=1)
     assert calls('preview_template') == [{'id': 1}]
     page.get_by_role('dialog').get_by_text('取消', exact=True).click()
     expect(search).to_be_focused()
