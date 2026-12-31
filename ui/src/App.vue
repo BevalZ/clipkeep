@@ -2794,19 +2794,21 @@ onUnmounted(() => {
         </nav>
         <div class="spacer" @mousedown.left="startWindowDrag"></div>
         <div class="actions">
-          <button class="icon-btn" :class="{ on: paused }" :title="paused ? '调整暂停时间' : '暂停记录'" :aria-expanded="pauseMenu.open" @click.stop="openPauseMenu">
+          <button class="icon-btn" :class="{ on: paused }" :title="paused ? '调整暂停时间' : '暂停记录'" :aria-label="paused ? '调整暂停时间' : '暂停记录'" aria-haspopup="menu" :aria-expanded="pauseMenu.open" @click.stop="openPauseMenu">
             <ClipIcon name="pause" />
           </button>
           <button
             class="icon-btn"
             :class="{ on: pinnedWindow }"
             :title="pinnedWindow ? '已固定（失焦不隐藏）' : '固定窗口'"
+            :aria-label="pinnedWindow ? '取消固定窗口' : '固定窗口'"
+            :aria-pressed="pinnedWindow ? 'true' : 'false'"
             @click="togglePinnedWindow"
           >
             <ClipIcon name="pin" />
           </button>
           <button class="icon-btn settings-btn" title="设置" aria-label="设置" @click="openSettings()"><ClipIcon name="settings" /><span v-if="newerVersion" class="update-dot" aria-label="有新版本"></span></button>
-          <button class="icon-btn" title="隐藏 (Esc)" @click="hideWindow"><ClipIcon name="close" /></button>
+          <button class="icon-btn" title="隐藏 (Esc)" aria-label="隐藏窗口" @click="hideWindow"><ClipIcon name="close" /></button>
         </div>
       </header>
 

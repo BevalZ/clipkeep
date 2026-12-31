@@ -236,6 +236,10 @@ with sync_playwright() as p:
     rows = page.locator('.item')
     press = page.keyboard.press
 
+    expect(page.get_by_role('button', name='暂停记录')).to_have_attribute('aria-haspopup', 'menu')
+    expect(page.get_by_role('button', name='固定窗口')).to_have_attribute('aria-pressed', 'false')
+    expect(page.get_by_role('button', name='隐藏窗口')).to_be_visible()
+
     def cycle_scope(back=False):
         # Tab in the search area now follows its native controls. Focus a tab
         # before invoking the app's scope shortcut so this check stays isolated
