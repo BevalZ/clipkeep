@@ -123,19 +123,21 @@ P3 和 P5 使用隔离的 Windows 桌面，以 [QA 分支的 `9e87600`](https://
 
 ### 5.2 桌面适配与 MCP
 
-2026-12-31，负责人新增三项需求。基线 [`58f5404`](https://github.com/BevalZ/clipkeep/tree/58f54041b33b3cfd2cdccf12aa589514915f527e)。负责人已确定顺序为 LIN → MAC → MCP。Linux 本轮开发和隔离短验已收尾，详见[交接记录](HANDOFF.md#linux-接续点--2026-12-31-utc)。负责人已确认进入 macOS，[本轮记录](HANDOFF.md#macos-接续点--2026-12-31-utc)区分内部验证与待实机项目。§5.1 的状态保持不变。
+2026-12-31，负责人新增三项需求。基线 [`58f5404`](https://github.com/BevalZ/clipkeep/tree/58f54041b33b3cfd2cdccf12aa589514915f527e)。负责人已确定顺序为 LIN → MAC → MCP。Linux 本轮开发和隔离短验已收尾，详见[交接记录](HANDOFF.md#linux-接续点--2026-12-31-utc)。[macOS 记录](HANDOFF.md#macos-接续点--2026-12-31-utc)区分内部验证与待实机项目。MCP 六项授权均选 A，[只读试点记录](HANDOFF.md#mcp-只读试点--2026-12-31-utc)列出代码、短验和 CI。§5.1 的状态保持不变。
 
 | 块 | 目标与范围 | 关键验收及风险 | release | 状态 |
 |---|---|---|---|---|
 | MAC | [Apple Silicon 内部适配](DESKTOP_PLATFORMS.md#mac-适配-macos)。本机采集与辅助功能分开开启，默认仅复制，支持已保存图片文字，更新按 arm64 DMG 和摘要匹配 | [MAC-1 至 MAC-6](HANDOFF.md#macos-接续点--2026-12-31-utc)。CI 验证构建、应用重开及内部包。待实机验证授权撤销、双编辑器切焦、登录项和跨版保留。12.0 实机、Intel 和新识别引擎未覆盖 | 不发布，签名公证仅准备 | 本轮实现完成，最终 CI 待返回，实机待验 |
 | LIN | [Linux 适配](DESKTOP_PLATFORMS.md#linux-建议拆分与验收)。X11 支持原生托盘、启动器重开、受限本地采集与手动复制。Wayland 和 XWayland 仅提供前台复制。Linux x64 内部包为 deb 与 AppImage | [LIN-1 至 LIN-6 实测与边界](HANDOFF.md#linux-接续点--2026-12-31-utc)。两包在隔离 X11 下实窗各 5/5，同版往返保留历史。Weston 原生前台文本已回读。未验 GNOME/KDE、硬件 GPU、目标发行版完整安装及跨版本回退 | 不发布，Linux 构建默认关闭 | 本轮完成 |
-| MCP | [本机 AI 客户端接入](MCP_SERVER.md)。stdio 桥接到桌面受限接口，先实现手选历史只读试点 | [6 小步](MCP_SERVER.md#建议拆分与验收)。六项授权均选 A，初装零权限，验证用户确认、全文过滤、撤权和无正文审计。剪贴板写入、置顶、分组、联网和批量历史读取保持关闭 | 不发布 | 进行中 |
+| MCP | [Linux 与 macOS 本机只读试点](MCP_SERVER.md)。初装关闭、零权限，仅允许逐次确认的手选历史文本 | [MCP-1 至 MCP-6](MCP_SERVER.md#试点验收)。只读快照、全文过滤、一次性确认、撤权和最近 100 条内存审计。无剪贴板写入、置顶分组、联网或桌面命令转发 | 不发布 | 内部实现和短验已完成，真实客户端互通未验 |
 
-**MAC 收口**　[上一轮 CI](https://github.com/BevalZ/clipkeep/actions/runs/52947802232) 5/5。[本轮 CI](https://github.com/BevalZ/clipkeep/actions/runs/52949229730) 其余四项通过，macOS 因托管容量不足取消，执行 0 步。单项重试排队超过约 5 分钟仍未启动，依指令停止跟看。含空状态提示和交接文档的最终 main CI 待返回。停在 MAC，等待负责人确认进入 MCP。
+**MCP 收口**　Linux 隔离资料下 Rust 定向测试 14/14，真实 stdio 桥与合成服务 7/7，浏览器使用模拟 IPC 验证入口和确认。只核验本机同用户，无法保证接收程序后续不联网。客户端离线策略、系统锁屏撤权和完整协议互通尚未验证。最新 push CI 按 [main 对应提交](https://github.com/BevalZ/clipkeep/actions/workflows/ci.yml?query=branch%3Amain) 单独核对，排队不计通过。
+
+**MAC 收口**　[上一轮 CI](https://github.com/BevalZ/clipkeep/actions/runs/52947802232) 5/5。[本轮 CI](https://github.com/BevalZ/clipkeep/actions/runs/52949229730) 其余四项通过，macOS 因托管容量不足取消，执行 0 步。单项重试排队超过约 5 分钟仍未启动，依指令停止跟看。以上为 MAC 阶段记录。负责人随后已确认进入 MCP。
 
 **当前边界**　macOS 首批仅 arm64，允许用户单独开启模拟粘贴，无法确认接收时禁止粘贴后删除。Linux 来源未知时默认不采集，可显式选择仅存本机。未启用 Wayland 后台读取、模拟粘贴或粘贴后删除。更新提示需要与当前包型匹配的 x64 资产、有效下载地址、大小和 SHA256 元数据。用户手动到发布页更新。
 
-**后续单独决策**　如需扩大范围，由负责人选择[来源未知时的处理与模拟粘贴策略](DESKTOP_PLATFORMS.md#两端共用的隐私选择)、[Mac 的架构与辅助功能](DESKTOP_PLATFORMS.md#mac-建议拆分与验收)、[Linux 的桌面与后台采集范围](DESKTOP_PLATFORMS.md#linux-建议拆分与验收)，并逐项选定 [MCP 的读取范围、时长、写入、整理、接收客户端与审计留存](MCP_SERVER.md#待负责人选择)。同意排期不代表授予系统权限、允许传出正文或批准发布。实测按[交接约定](HANDOFF.md#后续会话的开发与验证方式)使用隔离资料和定向短样本。
+**后续单独决策**　如需扩大范围，由负责人选择[来源未知时的处理与模拟粘贴策略](DESKTOP_PLATFORMS.md#两端共用的隐私选择)、[Mac 的架构与辅助功能](DESKTOP_PLATFORMS.md#mac-建议拆分与验收)、[Linux 的桌面与后台采集范围](DESKTOP_PLATFORMS.md#linux-建议拆分与验收)。MCP 继续遵守[六项授权](MCP_SERVER.md#六项授权)，扩大权限前先停下汇报。同意排期不代表授予系统权限、允许传出正文或批准发布。实测按[交接约定](HANDOFF.md#后续会话的开发与验证方式)使用隔离资料和定向短样本。
 
 ## 6. 每块执行约定（clip-13）
 

@@ -10,6 +10,33 @@
 
 仓内已记录的长测命令仅供追溯。P4 阶段 1 的五场景百轮长测已按负责人指令提前终止，保留已采集数据，不续跑或补齐。文本、图片、已保存图片文字、设置各有两组完整对照，托盘仅有一组。托盘第二组基线只记录到第 10 轮，候选未测。
 
+## MCP 只读试点 · 2026-12-31 UTC
+
+**内部验证已收口。** [SPEC §5.2](SPEC.md#52-桌面适配与-mcp) · [六项授权](MCP_SERVER.md#六项授权) · [协议及验收](MCP_SERVER.md#试点验收)。后文各阶段的「MCP 未启动」和待决策描述均为当时状态。本轮只推 main，保留 0.22.0，未发版、未改标签或客户端配置。仅使用合成内容、临时数据库和本机 Unix 套接字。
+
+**权限边界**　初装关闭，零权限。仅 Linux 与 macOS 显示开关。用户显式启用后在历史列表多选文本，点击「提供给本机 MCP」。只有 `history_read_selected` 可以申请正文。每次都要在可见面板确认，60 秒超时，内存审计仅留最近 100 条，退出清空。关闭开关清除会话、选集和待确认请求。无当前剪贴板读取、剪贴板写入、置顶分组、联网或桌面命令转发。遇到扩大权限、写入或联网需求先停下汇报。
+
+**接续证据**　上一阶段从 `023b429` 的决策和 `d4bd9c3` 的设置开始，已推送 broker、手选入口、确认与桥接，`a8854cb` 标明 Unix 试点范围。接手时远端已到 `47abfdf`，含 `d4d069a` 的界面条件和 libc 锁定。保留并完成上轮未提交的两处 Rust 修正。
+
+| 本轮提交与 push CI | 结果和验证范围 |
+|---|---|
+| [`da591fa`](https://github.com/BevalZ/clipkeep/actions/runs/52966976944) | 修复编译与旧测试的选集路径，Rust 6/6。Windows 通过，浏览器仍因启动监听数变化超时 |
+| [`ff35753`](https://github.com/BevalZ/clipkeep/actions/runs/52967222270) | 限制开关和手选入口，显式启用后才监听确认。前端构建、Chromium 焦点 14/14、MCP 界面定向场景通过，浏览器 CI 恢复 |
+| [`8fadafe`](https://github.com/BevalZ/clipkeep/actions/runs/52967555053) | 使用独立只读快照核对内容版本。敏感标记位于 400 字预览之后时整批拒绝，包含正常文本的前半段也不返回。覆盖换选、编辑、待删除和超限 |
+| [`954b397`](https://github.com/BevalZ/clipkeep/actions/runs/52967963827) | 限制消息帧和嵌套参数，拒绝数组、重复字段、越界值及非白名单工具。独立 stdio 桥接冒烟 7/7 |
+| [`28d825a`](https://github.com/BevalZ/clipkeep/actions/runs/52968298222) | 桌面端临时套接字联验目录 0700、套接字 0600、同用户、逐次确认及撤权。另用单测推进待确认时间，验证过期拒绝 |
+| [`944edfc`](https://github.com/BevalZ/clipkeep/actions/runs/52968587855) | 显式开启后重启同步监听和 broker，独立只读连接或绑定不可用时保持关闭。Rust 14/14，fmt、Clippy 通过，重建桥后 stdio 7/7 |
+
+**复核方法**　仓根运行以下定向命令。Linux 本机缺少 `cc`，本次使用临时连接脚本调用 Rust 随附的 LLD 和已有依赖，未更改仓库工具链。前端短验用模拟 IPC，未接入真实客户端。
+
+```sh
+cargo test --locked --offline --manifest-path native/Cargo.toml --lib mcp
+cargo build --locked --offline --manifest-path native/Cargo.toml --bin clipferry-mcp
+python3 -B native/tests/mcp_stdio_smoke.py native/target/debug/clipferry-mcp
+```
+
+**CI 与未验项目**　以 [main 的 push CI](https://github.com/BevalZ/clipkeep/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush) 对照最新 SHA，逐项看作业状态。写入交接时 `ff35753`、`8fadafe`、`954b397` 的浏览器、Windows、存储、Android 已通过，macOS 排队。后续提交及本交接的运行结果须按 SHA 核对，未启动或运行中均不计通过。当前只验证了 Linux 的本地传输和合成客户端，未验 macOS 实机、真实客户端安装及卸载、完整版本协商、锁屏撤权或客户端断网。对端用户相同不能证明客户端身份或其处理策略。确认接收端始终离线之前不要交出真实正文。
+
 ## UI 小步接续点 · 2026-12-31 UTC
 
 截至 `033637e`，本会话工具调用估算约 75–80 轮，按约定先写交接。只用合成内容，每步只改一个 UI 点，短验后立即单独提交、推送 main，逐项核对远端 SHA 和该提交的 push CI。已触发或排队均不计为通过。遇重大决策停下汇报。保留 0.22.0，不发版、不改标签、不启动 MCP。
@@ -96,7 +123,7 @@
 |---|---|---|
 | LIN | [依赖与桌面差异](DESKTOP_PLATFORMS.md#linux-依赖与桌面差异)。P4 直接调用弹窗入口，实际托盘点击未覆盖。现有监听、读写、全局快捷键和模拟输入依赖 X11 | 首批发行版与包型，Wayland 是否只提供已验证的前台操作。后台采集和模拟输入分别决定 |
 | MAC | [Mac 现状](DESKTOP_PLATFORMS.md#mac-现状)。已有最低 12.0 和 DMG 配置、粘贴板轮询和菜单栏代码。未取得本版在 Mac 上构建、签名、公证及实窗结果 | Apple Silicon 或同时支持 Intel，先只复制或按需授权回贴。直装分发和签名凭据另行审批 |
-| MCP | [工具与接口](MCP_SERVER.md#工具契约)及[配置示例](MCP_SERVER.md#客户端配置示例)。当前未提供可执行程序。桌面列表遮罩不能替代全文过滤，置顶翻转、移动多组和写回自动发送都有副作用 | 按[六项选择](MCP_SERVER.md#待负责人选择)逐项拍板。未决定前服务关闭，读、写及整理权限均为零 |
+| MCP | [工具与接口](MCP_SERVER.md#工具契约)及[配置示例](MCP_SERVER.md#客户端配置示例)。当前未提供可执行程序。桌面列表遮罩不能替代全文过滤，置顶翻转、移动多组和写回自动发送都有副作用 | 审计时六项待定。现已确认[六项授权](MCP_SERVER.md#六项授权)，进展见本页上方试点记录 |
 
 **审计依据**　对照 [Tauri 配置及发布链路](DESKTOP_PLATFORMS.md#两端共用的代码和缺口)、锁定依赖源码和离线 Cargo 特性树，核对当时 27 个公开发布的资产名。另查 [MCP 与 Core 的边界](MCP_SERVER.md#与桌面数据层的关系)及平台权限资料。后续先记录获批的小步和环境，再用合成内容验证。未实测的系统、桌面、客户端及权限路径继续单列。
 
