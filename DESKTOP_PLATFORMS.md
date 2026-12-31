@@ -1,6 +1,6 @@
 # macOS 与 Linux 桌面适配审计
 
-基线为 2026-12-31 的 [`58f5404`](https://github.com/BevalZ/clipkeep/tree/58f54041b33b3cfd2cdccf12aa589514915f527e)，桌面版本 0.22.0。下文区分现有代码、已测路径和拟议验收。实现顺序与授权范围以 [SPEC 分块表](SPEC.md#52-桌面适配与-mcp)为准。本轮没有构建安装包或启动新的桌面测试。
+基线为 2026-12-31 的 [`58f5404`](https://github.com/BevalZ/clipkeep/tree/58f54041b33b3cfd2cdccf12aa589514915f527e)，桌面版本 0.22.0。下文区分现有代码、已测路径和拟议验收。实现顺序与授权范围以 [SPEC 分块表](SPEC.md#52-桌面适配与-mcp)为准。原始审计时没有构建安装包或启动桌面测试。后续实现及短验以 [HANDOFF](HANDOFF.md) 为准。
 
 ## 两端共用的代码和缺口
 
@@ -31,7 +31,7 @@ gh api --paginate 'repos/BevalZ/clipkeep/releases?per_page=100' --jq '.[] | sele
 
 目标是在选定架构的 Mac 上安装、打开、采集、查找并复制文本和图片。建议先做 Apple Silicon 直装版。Intel、通用包、Mac App Store 和新 OCR 引擎单列决策。最低系统版本以可运行的实测组合为准。
 
-### Mac 现状
+### Mac 审计基线
 
 - [平台配置](native/tauri.macos.conf.json)已指定 `dmg` 和最低系统 12.0，仓内有 [ICNS 图标](native/icons/icon.icns)。主配置开启 `macOSPrivateApi`，[Cargo](native/Cargo.toml)也启用了对应特性。[锁定版本](native/Cargo.lock#L4249-L4250)为 Tauri 2.12.3。[2.12.1 变更说明](https://v2.tauri.app/release/tauri/v2.12.1/)已取消透明窗口对此开关的依赖。需检查实际打包产物、WKWebView 兼容性和商店要求，配置本身不能证明支持范围。
 - [监听依赖](https://docs.rs/crate/clipboard-master/4.0.0/source/src/master/mac.rs)轮询 `NSPasteboard.changeCount`，[读写依赖](https://docs.rs/crate/arboard/3.6.1/source/src/platform/osx.rs)使用系统粘贴板。要用外部应用核对连续复制、中文、截图、混合格式、保密标记和系统拒绝读取。仅监听变化与实际读取内容分开记录。
@@ -49,7 +49,12 @@ gh api --paginate 'repos/BevalZ/clipkeep/releases?per_page=100' --jq '.[] | sele
 | MAC-5 | 补平台资产识别和内部 DMG 安装验证 | 安装到 Applications 后可离线启动。升级、回退和卸载保留约定数据。缺少同架构包时不报可安装。记录每个包的架构、大小和摘要 |
 | MAC-6 | 经单独许可再做 [Developer ID 签名](https://v2.tauri.app/distribute/sign/macos/)和 [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)演练 | 核对最小 entitlement、Hardened Runtime、时间戳及嵌套程序签名。用 `notarytool` 核对受理结果，装订票据并验证。对下载带隔离属性的副本查 `codesign`、`spctl`、`stapler validate` 和首次启动。签名或公证失败即停，不绕过 Gatekeeper |
 
-**待拍板**　直装首批选 Apple Silicon 或同时支持 Intel。若选择模拟粘贴 B，只在用户主动操作时单独请求[辅助功能权限](https://support.apple.com/guide/mac-help/mh43185/mac)。采集授权与模拟输入分开，不预授输入监控、录屏或完全磁盘访问。签名身份、受保护的 CI 凭据环境和是否向 Apple 提交公证均需确认。本次未检查任何私钥或账号。
+### MAC-6 仅做离线准备
+
+2026-12-31 负责人确认 MAC。首批选择 Apple Silicon。默认关闭未知来源采集及模拟粘贴。开启后只在本机保留记录，用户主动操作才打开[辅助功能设置](https://support.apple.com/guide/mac-help/mh43185/mac)。不申请输入监控、录屏或完全磁盘访问。[本轮实现与待验项](HANDOFF.md#macos-接续点--2026-12-31-utc)独立于上表的完整验收标准。
+
+- **当前可做**　在仓根用 `python3 -B scripts/check_macos_bundle.py` 检查配置，带内部 .app 路径时另核对 Info.plist 和嵌套程序。内部构建固定使用 `--no-sign`，不配置签名身份或额外 entitlement，不上传包。配置中的 Hardened Runtime 仅表示将来的签名选项。
+- **另行授权后**　先复核最小 entitlement 与嵌套可执行文件清单，逐层核对 Developer ID、Hardened Runtime、可信时间戳和签名有效性。使用经批准的受保护环境独立完成公证，核对 Apple 受理记录、装订与票据验证。再以带隔离属性的全新下载验证 Gatekeeper 和首次启动。任一步失败均停止分发，不清除隔离属性或绕过系统策略。
 
 ## LIN 适配 Linux
 
