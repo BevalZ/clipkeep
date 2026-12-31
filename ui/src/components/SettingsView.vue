@@ -1088,6 +1088,13 @@ h3.danger-heading { color: var(--danger); }
 label.row {
   cursor: pointer;
 }
+label.row:has(input:disabled),
+.switch:disabled {
+  cursor: not-allowed;
+}
+.switch:disabled {
+  opacity: 0.55;
+}
 .label {
   flex: 1;
   min-width: 0;
