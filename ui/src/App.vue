@@ -766,12 +766,17 @@ async function reloadGroups() {
   if (scope.value === "group" && !groups.value.some((g) => g.id === activeGroup.value)) selectScope("all");
 }
 
+function clearSearch() {
+  query.value = "";
+  searchEl.value?.focus({ preventScroll: true });
+}
+
 function recoverSearch(action: "retry" | "all" | "clear") {
   if (!windowShown.value || resultsPending.value || clips.value.length) return;
   if (action === "retry") void reload();
   else if (!searchState.value.clean) {
     if (action === "all") selectScope("all");
-    else query.value = "";
+    else return clearSearch();
   }
   searchEl.value?.focus({ preventScroll: true });
 }
@@ -2483,7 +2488,7 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   let handled = true;
-  if (e.key === "Escape") query.value ? (query.value = "") : hideWindow();
+  if (e.key === "Escape") query.value ? clearSearch() : hideWindow();
   else if (back && searchOrigin.value) {
     if (!e.repeat) void returnToResults();
   } else if (!ctrl && !e.shiftKey && (e.key === "F2" || e.key === "F4") && current?.kind === "text" &&
@@ -2905,7 +2910,7 @@ onUnmounted(() => {
             @blur="searchFocused = false"
           />
           <span v-if="windowShown && resultCountLabel" class="search-count" aria-live="polite">{{ resultCountLabel }}</span>
-          <button v-if="windowShown && query" class="icon-btn clear" title="清除" aria-label="清除搜索" @click="query = ''"><ClipIcon name="close" /></button>
+          <button v-if="windowShown && query" class="icon-btn clear" title="清除" aria-label="清除搜索" @click="clearSearch"><ClipIcon name="close" /></button>
           <button v-if="showBackToTop && clips.length" class="icon-btn back-to-top" type="button"
             title="回到顶部" aria-label="回到列表顶部" @click="backToTop"><ClipIcon name="back-to-top" /></button>
           <button v-if="windowShown" type="button" class="filter-trigger"

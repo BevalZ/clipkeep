@@ -272,6 +272,20 @@ with sync_playwright() as p:
     press('Enter')
     assert page.evaluate('qa.calls.filter(c=>c.cmd==="hide_window").length') == 1
     assert not pastes()
+    clear = page.get_by_role('button', name='清除搜索')
+    for action in ('click', 'Enter', 'Space', 'Escape'):
+        search.fill('收据')
+        if action == 'click':
+            clear.click()
+        else:
+            press('Tab')
+            expect(clear).to_be_focused()
+            press(action)
+        expect(search).to_have_value('')
+        expect(search).to_be_focused()
+        page.keyboard.insert_text('发票')
+        expect(search).to_have_value('发票')
+    assert not pastes()
     search.fill('长列表')
     expect(rows.first).to_contain_text('记录-1001')
     expect(page.get_by_role('button', name='清除搜索')).to_be_visible()
