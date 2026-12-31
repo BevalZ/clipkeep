@@ -285,6 +285,7 @@ export type UpdateState =
   | { kind: "idle" }
   | { kind: "checking" }
   | { kind: "upToDate" }
+  | { kind: "noPackage" }
   | { kind: "available"; version: string; size: number; portable: boolean }
   | { kind: "downloading"; version: string; received: number; total: number }
   | { kind: "ready"; version: string }

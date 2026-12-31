@@ -23,6 +23,7 @@ const updateLabel = computed(() => {
   switch (s.kind) {
     case "checking": return "正在检查…";
     case "upToDate": return "已是最新版";
+    case "noPackage": return "新版本暂未提供适用于本机且可核验的 DMG";
     case "downloading": return `正在下载 v${s.version}`;
     case "ready": return `v${s.version} 已下载，点击安装`;
     case "available": return `发现新版本 v${s.version}`;

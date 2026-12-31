@@ -81,6 +81,7 @@ const updateDesc = computed(() => {
   switch (s.kind) {
     case "checking": return "正在检查最新版本…";
     case "upToDate": return "已是最新版";
+    case "noPackage": return "新版本暂未提供适用于本机且可核验的 DMG";
     case "available":
       return s.portable
         ? `发现新版本 v${s.version}。请前往发布页下载适合当前平台的版本`

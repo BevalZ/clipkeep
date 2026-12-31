@@ -1,6 +1,6 @@
 //! Update check, download and install.
 //!
-//! Linux needs a matching package on GitHub. Other builds also ask jsDelivr in parallel;
+//! Linux and macOS need matching packages on GitHub. Other builds also ask jsDelivr in parallel;
 //! jsDelivr only stands in when GitHub can't be reached (it is often slow or blocked from
 //! mainland China). Downloads come from GitHub Releases and are
 //! verified against the SHA-256 digest GitHub publishes for the asset; nothing is installed
@@ -47,6 +47,8 @@ pub enum State {
     Idle,
     Checking,
     UpToDate,
+    #[cfg(target_os = "macos")]
+    NoPackage,
     /// `portable`: this copy wasn't installed by the installer, so it can only be replaced by hand.
     Available {
         version: String,
@@ -164,9 +166,19 @@ fn is_portable() -> bool {
     true
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn installer_file_name(version: &str) -> String {
     format!("clipkeep-{version}-windows-x64-setup.exe")
+}
+
+#[cfg(target_os = "macos")]
+fn installer_file_name(version: &str) -> String {
+    macos_package_name(version, std::env::consts::ARCH).unwrap_or_default()
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn macos_package_name(version: &str, arch: &str) -> Option<String> {
+    (arch == "aarch64").then(|| format!("clipkeep-{version}-macos-arm64.dmg"))
 }
 
 #[cfg(target_os = "linux")]
@@ -206,10 +218,10 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-async fn get_json(url: &str) -> Result<serde_json::Value, String> {
+async fn get_metadata(url: &str, accept: &str, limit: usize) -> Result<Vec<u8>, String> {
     let mut resp = client()?
         .get(url)
-        .header("Accept", "application/vnd.github+json")
+        .header("Accept", accept)
         .timeout(CHECK_TIMEOUT)
         .send()
         .await
@@ -218,11 +230,16 @@ async fn get_json(url: &str) -> Result<serde_json::Value, String> {
         .map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
-        if bytes.len() + chunk.len() > 1024 * 1024 {
+        if bytes.len() + chunk.len() > limit {
             return Err("更新元数据过大".into());
         }
         bytes.extend_from_slice(&chunk);
     }
+    Ok(bytes)
+}
+
+async fn get_json(url: &str) -> Result<serde_json::Value, String> {
+    let bytes = get_metadata(url, "application/vnd.github+json", 1024 * 1024).await?;
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
@@ -231,10 +248,62 @@ async fn github_latest() -> Result<Release, String> {
         "https://api.github.com/repos/{REPO}/releases/latest"
     ))
     .await?;
-    parse_release(&v)
+    let release = parse_release(&v)?;
+    #[cfg(target_os = "macos")]
+    if release.url.is_some() && release.sha256.is_some() && release.size > 0 {
+        let manifest = parse_asset(&v, |_| "SHA256SUMS".into())?;
+        let bytes = match manifest.url.as_deref() {
+            Some(url) if (1..=65536).contains(&manifest.size) && manifest.sha256.is_some() => {
+                get_metadata(url, "application/octet-stream", 65536).await?
+            }
+            _ => Vec::new(),
+        };
+        if !macos_manifest_matches(&release, &manifest, &bytes) {
+            return Ok(Release {
+                url: None,
+                ..release
+            });
+        }
+    }
+    Ok(release)
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn macos_manifest_matches(release: &Release, manifest: &Release, bytes: &[u8]) -> bool {
+    let Some(name) = macos_package_name(&release.version, "aarch64") else {
+        return false;
+    };
+    let (Some(digest), Some(expected), Ok(text)) = (
+        &release.sha256,
+        &manifest.sha256,
+        std::str::from_utf8(bytes),
+    ) else {
+        return false;
+    };
+    if release.url.is_none()
+        || release.size == 0
+        || manifest.url.is_none()
+        || manifest.version != release.version
+        || bytes.len() as u64 != manifest.size
+        || format!("{:x}", Sha256::digest(bytes)) != *expected
+    {
+        return false;
+    }
+    let mut entries = text
+        .lines()
+        .filter_map(|line| line.split_once("  "))
+        .filter(|(_, file)| *file == name);
+    entries.next() == Some((digest.as_str(), name.as_str())) && entries.next().is_none()
 }
 
 fn parse_release(v: &serde_json::Value) -> Result<Release, String> {
+    parse_asset(v, installer_file_name)
+}
+
+fn parse_asset(
+    v: &serde_json::Value,
+    file_name: impl FnOnce(&str) -> String,
+) -> Result<Release, String> {
     if v["draft"].as_bool().unwrap_or(false) || v["prerelease"].as_bool().unwrap_or(false) {
         return Err("未发布的稳定版本".into());
     }
@@ -248,11 +317,13 @@ fn parse_release(v: &serde_json::Value) -> Result<Release, String> {
     if !parsed.pre.is_empty() {
         return Err("不是稳定版本".into());
     }
-    let name = installer_file_name(&version);
+    let name = file_name(&version);
     let setup = v["assets"].as_array().and_then(|assets| {
-        assets
+        let mut matching = assets
             .iter()
-            .find(|a| a["name"].as_str().is_some_and(|n| n == name))
+            .filter(|a| !name.is_empty() && a["name"].as_str() == Some(name.as_str()));
+        let asset = matching.next()?;
+        matching.next().is_none().then_some(asset)
     });
     let expected_url = format!(
         "https://github.com/{REPO}/releases/download/{}/{}",
@@ -291,10 +362,11 @@ async fn jsdelivr_latest() -> Result<String, String> {
 /// lists git tags behind a cache: it can still name a tag that was withdrawn, or one whose
 /// release isn't published yet, so it is only believed when GitHub didn't answer.
 fn remote_version(github: Option<&Release>, jsdelivr: Option<String>) -> Option<String> {
-    if cfg!(target_os = "linux") {
-        // Linux packages are optional on every release. A bare tag proves nothing.
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        // Desktop packages are optional on every release. A bare tag proves nothing.
         let release = github?;
-        if !cfg!(target_arch = "x86_64")
+        if cfg!(all(target_os = "linux", not(target_arch = "x86_64")))
+            || cfg!(all(target_os = "macos", not(target_arch = "aarch64")))
             || release.url.is_none()
             || release.size == 0
             || release.sha256.is_none()
@@ -323,8 +395,8 @@ pub async fn check(app: &AppHandle, quiet: bool) {
     }
     let local = app.package_info().version.to_string();
     let github = tauri::async_runtime::spawn(github_latest());
-    let jsdelivr =
-        (!cfg!(target_os = "linux")).then(|| tauri::async_runtime::spawn(jsdelivr_latest()));
+    let jsdelivr = (!cfg!(any(target_os = "linux", target_os = "macos")))
+        .then(|| tauri::async_runtime::spawn(jsdelivr_latest()));
     let github = github.await.ok().and_then(Result::ok);
     let jsdelivr = match (github.as_ref(), jsdelivr) {
         (None, Some(task)) => task.await.ok().and_then(Result::ok),
@@ -348,6 +420,8 @@ pub async fn check(app: &AppHandle, quiet: bool) {
         Some(_) if quiet => return,
         Some(_) => State::UpToDate,
         None if quiet => return,
+        #[cfg(target_os = "macos")]
+        None if github.as_ref().is_some_and(|r| newer(&r.version, &local)) => State::NoPackage,
         None if github.is_some() => State::UpToDate,
         None => State::Error {
             message: "无法连接更新服务器，请检查网络后重试".into(),
@@ -719,7 +793,7 @@ mod tests {
         assert!(super::Operation::claim().is_some());
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     #[test]
     fn github_decides_and_jsdelivr_only_fills_in() {
         let github = super::parse_release(&serde_json::json!({"tag_name":"v0.2.2"})).unwrap();
@@ -733,6 +807,52 @@ mod tests {
         );
         assert_eq!(remote_version(Some(&github), None), Some("0.2.2".into()));
         assert_eq!(remote_version(None, None), None);
+    }
+
+    #[test]
+    fn macos_requires_one_arm_dmg_and_a_matching_manifest() {
+        use super::{Digest, Sha256, macos_manifest_matches, macos_package_name, parse_asset};
+        let name = macos_package_name("0.4.3", "aarch64").unwrap();
+        assert_eq!(name, "clipkeep-0.4.3-macos-arm64.dmg");
+        assert!(macos_package_name("0.4.3", "x86_64").is_none());
+        let asset = |name: &str, bytes: &[u8]| {
+            serde_json::json!({
+                "name":name, "size":bytes.len(), "digest":format!("sha256:{:x}", Sha256::digest(bytes)),
+                "browser_download_url":format!("https://github.com/BevalZ/clipkeep/releases/download/v0.4.3/{name}")
+            })
+        };
+        let dmg = asset(&name, b"mock");
+        let line = format!("{:x}  {name}\n", Sha256::digest(b"mock"));
+        let verify = |packages: Vec<serde_json::Value>, list: &str| {
+            let mut assets = packages;
+            assets.push(asset("SHA256SUMS", list.as_bytes()));
+            let metadata = serde_json::json!({"tag_name":"v0.4.3","assets":assets});
+            let package = parse_asset(&metadata, |_| name.clone()).unwrap();
+            let sums = parse_asset(&metadata, |_| "SHA256SUMS".into()).unwrap();
+            assert!(!macos_manifest_matches(&package, &sums, b"tampered"));
+            macos_manifest_matches(&package, &sums, list.as_bytes())
+        };
+        assert!(verify(vec![dmg.clone()], &line));
+        assert!(!verify(vec![dmg.clone()], &line.repeat(2)));
+        assert!(!verify(vec![dmg.clone()], &line.replace("arm64", "x64")));
+        assert!(!verify(vec![dmg.clone(), dmg.clone()], &line));
+        for field in ["size", "digest", "browser_download_url"] {
+            let mut invalid = dmg.clone();
+            invalid[field] = serde_json::Value::Null;
+            assert!(!verify(vec![invalid], &line));
+        }
+        for other in ["windows-x64-setup.exe", "macos-x64.dmg", "linux-x64.deb"] {
+            assert!(!verify(
+                vec![asset(&format!("clipkeep-0.4.3-{other}"), b"mock")],
+                &line
+            ));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert!(super::is_portable());
+            assert_eq!(remote_version(None, Some("1.0.0".into())), None);
+            assert_eq!(super::installer_file_name("0.4.3"), name);
+        }
     }
 
     #[cfg(target_os = "linux")]
