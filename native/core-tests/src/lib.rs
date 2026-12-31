@@ -28,3 +28,6 @@ mod paste_files;
 
 #[path = "../../src/history.rs"]
 pub mod history;
+
+#[cfg(test)]
+mod image_upgrade;
