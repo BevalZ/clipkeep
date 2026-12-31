@@ -1,6 +1,32 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-30（UTC）。Windows x64 [v0.21.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.21.0) 已正式发布，公开下载与同次构建产物核验通过。[Windows 便携版实窗及两种发行包的升级与回退](#v0210-公开版-windows-实窗与回退)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[按 Alt 拆分文字](README.md#windows-v0210--按-alt-拆分文字) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+更新于 2026-12-31（UTC）。Windows x64 [v0.21.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.21.0) 已正式发布，公开下载与同次构建产物核验通过。[Windows 便携版实窗及两种发行包的升级与回退](#v0210-公开版-windows-实窗与回退)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[按 Alt 拆分文字](README.md#windows-v0210--按-alt-拆分文字) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+
+## P1 图片与已保存文字的升级回退
+
+v0.20.0 和 v0.21.0 的存储模块能相互读回图片和已保存的 OCR 文字。此前 [Windows 换版演练](#v0210-公开版-windows-实窗与回退)只写入文本。[启动清理](native/src/lib.rs#L3306-L3316)会删除数据库未引用的图片，因此本轮先核对磁盘文件和实际搜索结果。其余五项按收益排序，见 [SPEC §5.1](SPEC.md#51-发布后改进清单2026-12-31)。
+
+- **commit**　[`be02bde`](https://github.com/BevalZ/clipkeep/commit/be02bde1b304e64e44df5a33af9a5c687725af59) 登记审计清单。[`b5e5637`](https://github.com/BevalZ/clipkeep/commit/b5e563779805a7e66cbf0c2dd77f9d0bd9e2ef4a) 增加[共享用例](native/core-tests/src/image_upgrade.rs)和[跨版本脚本](scripts/verify_image_upgrade.sh)。未改产品代码、版本、协议或 schema，未发布。
+- **命令**　在含两个发布提交的仓库运行 `bash scripts/verify_image_upgrade.sh`。脚本对 `f982309` 和 `ac3b786` 分别执行 `git archive` 和 `cargo build --locked`，四个进程依次使用同一临时目录。当前代码可单跑 `cargo test --locked --manifest-path native/core-tests/Cargo.toml --lib image_upgrade -- --nocapture`，无需历史提交。
+- **环境**　Manjaro Linux x86_64，Rust 1.101.0，GCC 16.2.1，使用合成 RGBA 图和预先给定的文字。两版 `native/src`、核心测试库源码、清单及锁文件相同，均为 schema 6。
+- **报告**　[`b5e5637` 的主分支 CI 52875500922](https://github.com/BevalZ/clipkeep/actions/runs/52875500922) 四项通过。[storage](https://github.com/BevalZ/clipkeep/actions/runs/52875500922/job/163691157918) 运行当前代码的完整核心测试。[Windows](https://github.com/BevalZ/clipkeep/actions/runs/52875500922/job/163691157868) 通过 172 项，默认忽略 1 项。
+
+本地跨版本验证每次开库先运行启动清理，写入前核对上一版留下的数据。四次开库均无恢复归档，`integrity_check` 为 `ok`，`foreign_key_check` 无结果。
+
+| 进程 | 操作及检查结果 | 入库图片 | 已存文字 | 清理文件 |
+|---|---|---:|---:|---:|
+| v0.20.0 初次写入 | 收藏第一张图，保存带首尾空格和换行的中文原稿。另写一张未入库的图 | 1 | 1 | 0 |
+| v0.21.0 升级 | 只删除未入库的原图及缩略图。校正原稿，新增第二张普通图片 | 2 | 1 | 2 |
+| v0.20.0 回退 | 读回校正稿，给第二张图补录文字 | 2 | 2 | 0 |
+| v0.21.0 再升级 | 校正稿和补录文字仍各自关联原图 | 2 | 2 | 0 |
+
+每张图均核对 ID、文件名、哈希、收藏状态、800×300 原图和 640×240 缩略图的像素。普通和受保护容量按各自的 PNG 字节数加 OCR 的 UTF-8 字节数核对。普通搜索、`/img` 和 `/ocr` 分别查询「原稿」「校正」「补录」，逐项核对命中 ID，校正后旧词不再命中。
+
+**故障对照**　在回退后的临时副本分别移除原图、移除缩略图、用另一张图替换原图或缩略图、把「校正」改成等字节的「误改」、删除第二份 OCR、将普通容量加 1 字节。七次 SQLite 完整性及外键检查均正常，七次再升级均被对应断言拦下。每次恢复干净副本，最后复跑通过。这组人为故障只在本地执行。
+
+**本地回归**　核心测试 124 项通过。桌面库默认运行的 160 项通过，另用 JDK 21 和 Android SDK 的 `android.jar` 单独运行 `cargo test --locked --manifest-path native/Cargo.toml --lib android_015_loopback -- --ignored`，与 v0.15.0 的双向回环通过。两套 Rust 格式检查、严格 Clippy 和品牌检查均通过。将 `b5e5637` 的源码导出至无 Git 历史的目录后，日常用例的四步输出与跨版本脚本一致。
+
+**范围**　本轮验证现有 schema 下的存储兼容性，未调用 Windows 系统 OCR。P3 留待实测公开 EXE 携带图片与已保存文字的换版、设置页更新和运行中覆盖安装。
 
 ## v0.21.0 正式发布核验
 
