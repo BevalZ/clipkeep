@@ -503,6 +503,26 @@ with sync_playwright() as p:
 
     # The menu must not compete with slash/tag completion or perform a row action.
     button('剪贴板').click()
+    search.fill('/img /fav 票')
+    expect(page.locator('.item.selected')).to_be_visible()
+    trigger.focus()
+    press('Tab')
+    expect(button('移除 /img')).to_be_focused()
+    press('Tab')
+    expect(button('移除 /fav')).to_be_focused()
+    press('Shift+Tab')
+    expect(button('移除 /img')).to_be_focused()
+    press('Enter')
+    check_closed('/fav 票')
+    expect(page.locator('.item.selected')).to_be_visible()
+    trigger.focus()
+    press('Tab')
+    expect(button('移除 /fav')).to_be_focused()
+    press('Space')
+    check_closed('票')
+    expect(page.locator('.preview-panel')).to_have_count(0)
+    assert not pastes()
+
     # Wrapped filters leave less room for suggestions in the minimum-size panel.
     for suffix, name in [('/', '搜索指令'), ('#标签', '标签建议')]:
         search.fill('/fav /pin /14d /app:edge /large /note ' + suffix)

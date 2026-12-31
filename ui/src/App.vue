@@ -2309,8 +2309,8 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault();
     return;
   }
-  if (e.target instanceof HTMLButtonElement && e.target.matches(".filter-trigger, .back-to-top, .clear") &&
-      (e.key === "Enter" || e.key === " ")) return;
+  const inSearch = e.target instanceof HTMLElement && e.target.closest(".search-wrap");
+  if (inSearch && e.target instanceof HTMLButtonElement && (e.key === "Enter" || space)) return;
   if (ctrl && key === "f" && !picked.value.length && !preserveExplorerRename.value) {
     e.preventDefault();
     if (e.shiftKey) {
@@ -2417,7 +2417,7 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === "PageDown") move(8);
   else if (e.key === "PageUp") move(-8);
   else if (e.key === "Enter" && !ctrl) e.shiftKey ? copyOnly(current) : paste(current);
-  else if (e.key === "Tab" && !ctrl && !(e.target instanceof HTMLElement && e.target.closest(".search"))) {
+  else if (e.key === "Tab" && !ctrl && !inSearch) {
     e.preventDefault();
     cycleTab(e.shiftKey ? -1 : 1);
     return;
@@ -3530,6 +3530,8 @@ onUnmounted(() => {
   opacity: 0.72;
   transition: background 0.12s var(--ease), opacity 0.12s var(--ease);
 }
+.filter-chip-remove:focus-visible { outline-offset: 0; }
+.filter-chip-remove:focus-visible,
 .filter-chip-remove:hover {
   background: var(--accent-soft);
   opacity: 1;
