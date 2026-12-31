@@ -13,6 +13,7 @@ IMAGE_PAGES = tuple(f"page{offset}" for offset in range(80, 641, 80))
 # probe.js issues these serially, one list read per query, before the scroll test.
 QUERIES = ("search", "images", *IMAGE_PAGES, "ocr")
 LOOPS = ("text", "image", "ocr", "settings", "tray")
+P2_ORDER = {"forward": ("before", "final"), "reverse": ("final", "before")}
 
 
 def peaks(run):
@@ -86,13 +87,19 @@ def summary_rows(paths):
                 hidden, = run["hidden"]
                 assert hidden["listeners"] == 12 and hidden["windows"] == 1
                 assert len(run["native_reads"]) == hidden["reads"] + 1
+                if "db_reads" in run:
+                    assert len(run["db_reads"]) == len(run["native_reads"])
+                    row.update(first_sample=run["samples"][0][0], last_sample=run["samples"][-1][0])
+                    if "shared_db" in run:
+                        row["shared_db"] = run["shared_db"]
                 # Startup and wake precede the fixed query sequence. The trailing
                 # reads come from scrolling and do not belong to any query.
-                reads = run["native_reads"][2:2 + len(QUERIES)]
-                for name, read in zip(QUERIES, reads, strict=True):
+                for index, name in enumerate(QUERIES, start=2):
                     result = run["results"][name]
                     row.update((name + "_" + key, result[key]) for key in ("total", "ipc", "render"))
-                    row[name + "_read"] = read
+                    row[name + "_read"] = run["native_reads"][index]
+                    if "db_reads" in run:
+                        row[name + "_db"] = run["db_reads"][index]
                 row.update(run["results"]["scroll"])
                 row.update(peaks(run))
                 row.update(snapshot(run, hidden))
@@ -111,9 +118,12 @@ def write_csv(dest, rows):
             writer.writerow({k: round(v, 4) if isinstance(v, float) else v for k, v in row.items()})
 
 
+def percentile(values, q):
+    return sorted(values)[math.ceil(q * len(values)) - 1]
+
+
 def quantiles(values):
-    data = sorted(values)
-    return "/".join(f"{data[math.ceil(q * len(data))-1]:.2f}" for q in (.5, .95))
+    return "/".join(f"{percentile(values, q):.2f}" for q in (.5, .95))
 
 
 def compare(rows, base, candidate):
@@ -126,16 +136,23 @@ def compare(rows, base, candidate):
 
     left, right = samples(base), samples(candidate)
     print(f"\n{left[0]['series']}   {base} -> {candidate}")
-    print("metric                   first A/B       A p50/p95       B p50/p95   B-A p50/p95   B<A")
+    segmented = bool(left[0].get("search_db"))
+    print("metric                   first A/B       A p50/p95       B p50/p95   B-A p50/p95   B<A"
+          + ("   p95 change" if segmented else ""))
     for key in left[0]:
-        if key in ("series", "scene", "run", "variant", "revision", "material"):
+        if key in ("series", "scene", "run", "variant", "revision", "material",
+                   "first_sample", "last_sample", "shared_db"):
             continue
         if left[0][key] == "":
             continue
         a, b = ([float(row[key]) for row in group] for group in (left, right))
         diff = [y - x for x, y in zip(a[1:], b[1:])]
+        change = ""
+        if segmented and key.endswith("_total") and (base_tail := percentile(a[1:], .95)) > 0:
+            # Compare the two tails, independently of the paired B-A percentile.
+            change = f"   {percentile(b[1:], .95) / base_tail - 1:+9.2%}"
         print(f"{key:18s} {a[0]:7.2f}/{b[0]:7.2f} {quantiles(a[1:]):>15s} "
-              f"{quantiles(b[1:]):>15s} {quantiles(diff):>13s} {sum(d < 0 for d in diff):5d}")
+              f"{quantiles(b[1:]):>15s} {quantiles(diff):>13s} {sum(d < 0 for d in diff):5d}{change}")
 
 
 def check_samples(rows, revisions):
@@ -155,24 +172,53 @@ def check_samples(rows, revisions):
             assert abs(total - components) < .001
 
 
+def check_order(rows):
+    # Use the observed sampling windows, independent of JSON filenames or CSV order.
+    expected = []
+    for series, pair in P2_ORDER.items():
+        if "shared_db" in rows[0]:
+            files = {row["shared_db"] for row in rows if row["series"] == series}
+            assert len(files) == 1 and all(files), (series, files)
+        for n in range(22):
+            expected.extend((series, n, build) for build in (pair if n % 2 else pair[::-1]))
+    observed = sorted(rows, key=lambda r: float(r["first_sample"]))
+    assert [(r["series"], int(r["run"]), r["variant"]) for r in observed] == expected, "wrong P2 run order"
+    last = 0
+    for row in observed:
+        assert row["scene"] == "full" and row["material"] == "classic"
+        assert last < float(row["first_sample"]) < float(row["last_sample"]), "overlapping samples"
+        last = float(row["last_sample"])
+
+
 def report(folder):
     with (folder / "timings.csv").open() as f:
         rows = list(csv.DictReader(f))
     assert rows
     revisions = {}
     check_samples(rows, revisions)
+    series_names = {row["series"] for row in rows}
+    p2 = series_names == P2_ORDER.keys()
+    if p2:
+        check_order(rows)
     for row in rows:
         assert row["scene"] in ("quick", "full")
         if row["scene"] == "full":
             assert int(row["frames"]) > 0 and int(row["reads"]) >= 2 + len(QUERIES)
             for name in QUERIES:
-                read, ipc, total = (float(row[name + "_" + k]) for k in ("read", "ipc", "total"))
+                read, ipc, total, render = (float(row[name + "_" + k]) for k in ("read", "ipc", "total", "render"))
                 # The JS clock has coarser resolution than the native timer.
                 assert 0 <= read <= ipc + 1 and 0 <= ipc <= total, (row["series"], row["run"], name)
+                if p2 or row.get(name + "_db"):
+                    db = float(row[name + "_db"])
+                    assert 0 <= db <= read and 0 <= render <= total - ipc
+                    row[name + "_wait"] = total - ipc - render
+                    row[name + "_preview"] = read - db
+                    row[name + "_ipc_other"] = ipc - read
             # Compute per-run sums and residuals before sorting for percentiles.
             row["pages_total"] = sum(float(row[name + "_total"]) for name in IMAGE_PAGES)
-            row["page640_ipc_other"] = float(row["page640_ipc"]) - float(row["page640_read"])
-    for series in sorted({r["series"] for r in rows}):
+            if not row.get("page640_db"):
+                row["page640_ipc_other"] = float(row["page640_ipc"]) - float(row["page640_read"])
+    for series in sorted(series_names):
         group = [r for r in rows if r["series"] == series]
         variants = sorted({r["variant"] for r in group})
         base, = [v for v in variants if v in ("original", "before")]
@@ -182,6 +228,8 @@ def report(folder):
         for v in variants:
             if "-" in v:
                 compare(group, v.split("-")[0], v)
+    if p2 and not (folder / "hidden.csv").exists():
+        return
     with (folder / "hidden.csv").open() as f:
         rows = list(csv.DictReader(f))
     check_samples(rows, revisions)
@@ -212,5 +260,6 @@ if __name__ == "__main__":
         timings, cycles = summary_rows(args.collect)
         args.folder.mkdir()
         write_csv(args.folder / "timings.csv", timings)
-        write_csv(args.folder / "hidden.csv", cycles)
+        if cycles:
+            write_csv(args.folder / "hidden.csv", cycles)
     report(args.folder)

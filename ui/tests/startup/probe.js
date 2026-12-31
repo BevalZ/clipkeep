@@ -19,12 +19,14 @@ export async function listen(...args) {
 
 const report = (stage, data) => invoke("qa_report", { stage, data: { ...data, listeners } });
 const calls = [];
+let currentRows;
 const read = api.listClips;
 api.listClips = async (...args) => {
   const start = now();
   const rows = await read(...args);
   const end = now();
-  calls.push({ query: args[2], offset: args[3], first: rows[0]?.id, rows: rows.length, start, end });
+  calls.push({ query: args[2], offset: args[3], first: rows[0]?.id, rows: rows.length, start, end,
+    ids: rows.map(row => row.id) });
   return rows;
 };
 
@@ -72,8 +74,15 @@ async function queryPage(name, query, id, offset = 0) {
   }
   await until(() => visible(id, id !== 18), name + " visible");
   await frame();
+  const end = now();
   check(calls.length === index + 1 && focused(), name + " duplicate read or lost focus");
-  return { total: now() - start, ipc: call.end - call.start, render: now() - call.end };
+  // Check the lookahead row too, then the complete ordered list after deduplication.
+  const model = currentRows();
+  const count = id === 18 ? 1 : offset + 80;
+  check(call.ids.every((value, i) => value === id - i * 10), name + " response order");
+  check(model.length === count && model.every((row, i) => row.id === id + (offset - i) * 10),
+    name + " list order");
+  return { total: end - start, ipc: call.end - call.start, render: end - call.end };
 }
 
 async function scroll() {
@@ -149,7 +158,8 @@ window.qa = {
   begin() { start = now(); },
   registered() { registered = now(); },
   visibility() { visibility = now(); },
-  shown(openImageText) {
+  shown(openImageText, rows) {
+    currentRows = rows;
     run(openImageText).catch(error => report("failed", { error: String(error), calls,
       focus: !!focused(), text: document.body.innerText.slice(0, 150) }));
   },

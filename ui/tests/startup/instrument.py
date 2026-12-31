@@ -52,8 +52,9 @@ def instrument(src):
         let qa_read = std::time::Instant::now();
         let mut clips = core.read_history(request,""")
     code = replace(code, "prepare_clip_previews(&core, &mut clips)?;", """
+        let qa_db = qa_read.elapsed().as_secs_f64()*1000.;
         prepare_clip_previews(&core, &mut clips)?;
-        println!("P2 read {}", qa_read.elapsed().as_secs_f64()*1000.);""")
+        println!("P2 read {}\\nP2 db {}", qa_read.elapsed().as_secs_f64()*1000., qa_db);""")
     code = replace(code, ".invoke_handler(tauri::generate_handler![",
                    ".invoke_handler(tauri::generate_handler![\n            qa_report,")
     code = replace(code, "let to_tray = std::env::args()", """
@@ -99,7 +100,7 @@ fn qa_report(app: AppHandle, stage: String, data: serde_json::Value) -> String {
         ("const initialGeneration = visibilityGeneration;", "window.qa.begin();"),
         ("const [visible, rename] =", "window.qa.registered();"),
         ("// Startup is a fallback", "window.qa.visibility();"),
-        ("refreshUndo();\n  const generation = ++visibilityGeneration;", "window.qa.shown(openImageText);"),
+        ("refreshUndo();\n  const generation = ++visibilityGeneration;", "window.qa.shown(openImageText, () => clips.value);"),
     ]:
         code = replace(code, anchor, before + "\n  " + anchor)
     code = replace(code, "\n}\n\nasync function hideWindow() {", """

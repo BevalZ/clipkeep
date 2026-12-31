@@ -22,6 +22,13 @@ mockIPC(async (cmd, args={}) => {
   if (cmd === 'get_clip_text') return '文本全文';
   if (cmd === 'list_clips') {
     const {query, scope, offset, limit} = args;
+    if (query === '/img ') {
+      const images = Array.from({length:limit}, (_, i) => ({
+        ...historyRows[1], id:99991 - 10 * (offset+i), kind:'image', preview:'', source:'图片.png'
+      }));
+      if (offset === 640) return new Promise(resolve => { qa.finishPage = () => resolve(images); });
+      return images;
+    }
     if (query === '持续刷新') return new Promise(resolve => {
       qa.wake ??= [];
       const index = qa.snapshots = (qa.snapshots || 0) + 1;
@@ -131,6 +138,41 @@ def check_neighbor_reads(page, search, rows):
         expect(rows.first).to_have_attribute('data-id', '7000')
     page.evaluate('qa.calls=[]')
     assert not unexpected, unexpected
+
+
+def check_cancelled_image_page(page, search, history):
+    """A delayed eighth page must not append to a replacement query."""
+    page.mouse.move(1, 1)
+    page.evaluate('qa.calls=[]')
+    search.fill('/img ')
+    for count in range(80, 641, 80):
+        expect(page.locator('.search-count')).to_have_text(f'{count}+ 条')
+        history.evaluate('list => list.scrollTop = list.scrollHeight')
+    page.wait_for_function('!!qa.finishPage')
+    search.fill('早期')
+    rows = page.locator('.item')
+    expect(rows).to_have_count(2)
+    *pages, cancel, replacement = page.evaluate(
+        'qa.calls.filter(c => ["list_clips", "cancel_history_read"].includes(c.cmd))')
+    assert all(c['cmd'] == 'list_clips' and c['args']['query'] == '/img ' for c in pages)
+    assert [(c['args']['offset'], c['args']['limit']) for c in pages] == [(i, 81) for i in range(0, 641, 80)]
+    assert cancel['cmd'] == 'cancel_history_read' and cancel['args']['request'] == pages[-1]['args']['request']
+    assert replacement['cmd'] == 'list_clips' and replacement['args']['query'] == '早期'
+    assert len({c['args']['request'] for c in [*pages, replacement]}) == len(pages) + 1
+    page.keyboard.press('ArrowDown')
+    expect(page.locator('.item.selected')).to_have_attribute('data-id', '5101')
+    page.evaluate('''() => {
+        qa.finishPage();
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }''')
+    assert rows.evaluate_all('items => items.map(el => el.dataset.id)') == ['5200', '5101']
+    expect(search).to_have_value('早期')
+    expect(page.locator('.search-count')).to_have_text('2 条')
+    expect(page.locator('.item.selected')).to_have_attribute('data-id', '5101')
+    expect(search).to_be_focused()
+    search.fill('')
+    expect(page.locator('.item').first).to_have_attribute('data-id', '7000')
+    page.evaluate('qa.calls=[]')
 
 
 def check_hint_and_reflow(page, search, rows):
@@ -312,6 +354,7 @@ with sync_playwright() as p:
         assert rows.count() < 24
 
     check_neighbor_reads(page, search, rows)
+    check_cancelled_image_page(page, search, history)
     check_hint_and_reflow(page, search, rows)
     check_card_layout(page, history, rows)
     expect(rows.first).to_contain_text('记录-0')

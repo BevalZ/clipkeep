@@ -193,20 +193,34 @@ def guard(work, build, target):
         return result
 
 
-def run(folder, target, scene, material, cycles):
+def run(folder, target, scene, material, cycles, shared=None):
     settings = {"theme": "light", "material": material, "panelOpacity": 88,
                 "checkUpdateOnStart": False, "density": "standard"}
-    assert (folder / "portable.flag").exists() and (folder / "revision").is_file()
-    (folder / "data/settings.json").write_text(json.dumps(settings))
+    portable = shared or folder
+    exe = folder / "clipkeep"
+    assert (portable / "portable.flag").exists() and (folder / "revision").is_file()
+    if shared and shared != folder:
+        # Keep one real data directory and WAL. Link only the executable.
+        linked = shared / ("clipkeep-" + folder.name)
+        if not linked.exists():
+            linked.hardlink_to(exe)
+        assert not linked.is_symlink() and linked.samefile(exe)
+        exe = linked
+    (portable / "data/settings.json").write_text(json.dumps(settings))
     samples, children, messages = [], set(), queue.Queue()
     result = {"revision": (folder / "revision").read_text().strip(), "material": material,
-              "scene": scene, "native": {}, "native_reads": [], "samples": samples, "hidden": [], "ready": []}
+              "scene": scene, "native": {}, "native_reads": [], "db_reads": [],
+              "samples": samples, "hidden": [], "ready": []}
+    if shared:
+        database = portable / "data/clipkeep.db"
+        identity = database.stat()
+        result["shared_db"] = f"{identity.st_dev}:{identity.st_ino}"
     stop = threading.Event()
     wait_focus(target)
     # Do not use a different material's cached appearance during a warm start.
     env = dict(os.environ, P2_SCENE=scene, XDG_DATA_HOME=str(Path.home() / (folder.name + "-" + material)))
     start = time.time()
-    proc = subprocess.Popen([folder / "clipkeep"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    proc = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             text=True, env=env)
     watcher = threading.Thread(target=monitor, args=(proc, samples, stop, children))
     watcher.start()
@@ -223,6 +237,8 @@ def run(folder, target, scene, material, cycles):
                 return data
             if label == "read":
                 result["native_reads"].append(data)
+            elif label == "db":
+                result["db_reads"].append(data)
             elif isinstance(data, (float, int)) and label not in ("menu", "windows"):
                 result["native"][label] = data
             else:
@@ -299,6 +315,8 @@ def run(folder, target, scene, material, cycles):
         _, alive = psutil.wait_procs(list(children), timeout=3)
         assert not [p for p in alive if p.status() != psutil.STATUS_ZOMBIE], alive
     wait_focus(target)
+    if shared:
+        assert os.path.samestat(identity, database.stat())
     return result
 
 
@@ -315,10 +333,16 @@ def main():
     parser.add_argument("--start-run", type=int, default=0,
                         help="first round to collect after an interruption (use a new output directory)")
     parser.add_argument("--cycles", type=int, default=100)
+    parser.add_argument("--shared-data", metavar="BUILD",
+                        help="run full comparisons beside one build's portable database on the same filesystem")
     args = parser.parse_args()
     if not 0 <= args.start_run <= args.rounds:
         parser.error("start-run must be between zero and rounds")
     args.work = args.work.resolve()
+    if args.shared_data is not None and (args.scenes != ["full"] or not args.shared_data.isalnum()
+                                         or args.shared_data not in args.builds):
+        parser.error("--shared-data requires a listed build and --scenes full")
+    shared = args.work / args.shared_data if args.shared_data else None
     dest = args.work / args.out
     dest.mkdir()
     wm = subprocess.Popen(["xfwm4", "--compositor=off"])
@@ -337,7 +361,7 @@ def main():
                     if scene == "guard":
                         data = guard(args.work, build, (target, edit))
                     else:
-                        data = run(args.work / build, (target, edit), scene, theme or "classic", cycles)
+                        data = run(args.work / build, (target, edit), scene, theme or "classic", cycles, shared)
                     path = dest / f"{scene}_{n:02}_{variant}.json"
                     path.write_text(json.dumps(data, ensure_ascii=False))
                     if scene == "guard":
