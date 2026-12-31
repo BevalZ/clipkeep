@@ -34,6 +34,10 @@ class Preflight(unittest.TestCase):
                 "LSMinimumSystemVersion": "12.0",
             }))
             check_app(app, self.common)
+            bridge = binary.with_name("clipferry-mcp")
+            bridge.touch()
+            bridge.chmod(0o755)
+            check_app(app, self.common)
             for extra in ["portable.flag", "More.app", "Library.dylib", "helper"]:
                 item = binary.with_name(extra)
                 item.touch()
@@ -42,6 +46,15 @@ class Preflight(unittest.TestCase):
                 with self.subTest(extra=extra), self.assertRaises(ValueError):
                     check_app(app, self.common)
                 item.unlink()
+            misplaced = contents / "Resources" / bridge.name
+            misplaced.parent.mkdir()
+            bridge.rename(misplaced)
+            with self.assertRaisesRegex(ValueError, "additional executable"):
+                check_app(app, self.common)
+            misplaced.unlink()
+            bridge.symlink_to(binary)
+            with self.assertRaisesRegex(ValueError, "symbolic links"):
+                check_app(app, self.common)
 
 
 if __name__ == "__main__":

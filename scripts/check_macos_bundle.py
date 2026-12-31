@@ -32,12 +32,13 @@ def check_app(app, common):
     require(info["LSMinimumSystemVersion"] == "12.0", "Bundle deployment target mismatch")
     main = contents / "MacOS" / info["CFBundleExecutable"]
     require(main.is_file() and main.parent == contents / "MacOS", "Missing main executable")
+    bridge = contents / "MacOS" / "clipferry-mcp"
     for entry in contents.rglob("*"):
         require(not entry.is_symlink(), "Review nested symbolic links")
         require(entry.name != "portable.flag", "Portable mode must not travel in the app")
         require(entry.suffix.lower() not in {".app", ".xpc", ".appex", ".framework", ".dylib", ".bundle"},
                 "Review nested code and signing order")
-        if entry.is_file() and entry != main:
+        if entry.is_file() and entry not in (main, bridge):
             require(not entry.stat().st_mode & 0o111, "Review additional executable files")
 
 
