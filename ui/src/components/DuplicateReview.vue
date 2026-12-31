@@ -167,7 +167,12 @@ article {
 footer { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--divider); }
 button { padding: 6px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); }
 button:hover:not(:disabled) { background: var(--hover); }
-button.danger { color: var(--text); background: var(--danger-soft); border-color: var(--danger); }
-button.danger:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--danger); }
+button.danger {
+  color: var(--surface);
+  background: var(--danger-fill);
+  border-color: var(--danger-fill);
+  font-weight: 600;
+}
+button.danger:hover:not(:disabled) { filter: brightness(0.93); }
 button:disabled { opacity: 0.55; cursor: default; }
 </style>
