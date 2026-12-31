@@ -163,7 +163,7 @@ def build(root, revision=None, probe=MOCK):
 
 def open_page(browser, dist, errors, tray=False):
     page = browser.new_page(viewport={"width": 400, "height": 600}, user_agent="Windows NT 10.0")
-    page.on("pageerror", errors.append)
+    page.on("pageerror", lambda error: errors.append(error))
 
     def serve(route):
         name = route.request.url.removeprefix("http://localhost/").split("?")[0] or "index.html"
