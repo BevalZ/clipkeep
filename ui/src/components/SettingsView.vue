@@ -1171,7 +1171,6 @@ select,
   border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
   padding: 5px 9px;
-  outline: none;
 }
 .lan-code-row,
 .lan-form { flex-direction: column; align-items: stretch; }
@@ -1183,7 +1182,6 @@ select,
   padding: 7px 9px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
-  outline: none;
   background: var(--surface);
   color: var(--text);
 }
