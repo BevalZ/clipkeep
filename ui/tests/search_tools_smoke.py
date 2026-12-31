@@ -8,7 +8,7 @@ import {emit} from '/node_modules/@tauri-apps/api/event.js';
 mockWindows('main');
 window.qa = {emit, calls: [], theme: 'light'};
 const row = id => ({id, kind:'text', preview:'记录-' + id, favorite:false, pinned:false,
-    note:id===1?'#项目 #标签1 #标签2 #标签3 #标签4 #标签5 #标签6 #标签7 #标签8':null,
+    note:id===1?'#项目 #标签1 #标签2 #标签3 #标签4 #标签5 #标签6 #标签7 #标签8 #' + '超长标题'.repeat(15):null,
     size:100, updatedAt:Date.now(), groupId:null, truncated:false});
 mockIPC(async (cmd,args={}) => {
   qa.calls.push({cmd,args});
@@ -532,6 +532,12 @@ with sync_playwright() as p:
     expect(tags).to_be_visible()
     press('Enter')
     check_closed('/note #项目 ')
+    long_tag = '#' + '超长标题' * 15
+    search.fill('#超')
+    expect(tags.get_by_role('option', name=long_tag, exact=True)).to_have_attribute('title', long_tag)
+    assert tags.evaluate('el => el.scrollWidth === el.clientWidth')
+    press('Enter')
+    check_closed(long_tag + ' ')
     search.fill('票')
     expect(rows.first).to_be_visible()
     trigger.focus()

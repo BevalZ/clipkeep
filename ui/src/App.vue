@@ -2862,6 +2862,7 @@ onUnmounted(() => {
           <button
             v-for="(tag, idx) in tagSuggestions"
             :key="tag"
+            :title="tag"
             type="button"
             class="menu-row palette-row"
             :class="{ active: idx === paletteIndex }"
@@ -2871,7 +2872,7 @@ onUnmounted(() => {
             @mousedown.prevent="pickTag(tag)"
           >
             <ClipIcon name="file-text" />
-            <code class="palette-cmd">{{ tag }}</code>
+            <code class="palette-cmd menu-text">{{ tag }}</code>
           </button>
         </div>
 
@@ -3562,7 +3563,6 @@ onUnmounted(() => {
   color: var(--accent);
 }
 .palette-cmd {
-  flex: none;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--fs-xs);
   font-weight: 600;
