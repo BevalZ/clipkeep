@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { splitPreview, type PreviewPart } from "../previewParts";
 import ClipIcon from "./ClipIcon.vue";
 
@@ -26,6 +26,12 @@ function select(index: number) {
 }
 
 onMounted(() => select(0));
+
+// A wrapped error shrinks the list. Keep the focused row above the footer.
+watch(() => props.error, () => {
+  const row = list.value?.children[active.value];
+  if (row?.contains(document.activeElement)) row.scrollIntoView({ block: "nearest" });
+}, { flush: "post" });
 
 function transfer(index: number, paste: boolean) {
   if (!props.busy && parts[index]) emit("transfer", parts[index], paste && !props.copyOnly);
@@ -133,6 +139,10 @@ bdi { overflow-wrap: anywhere; white-space: pre-wrap; }
 .empty-parts span, .parts-foot { color: var(--muted); font-size: var(--fs-xs); }
 .parts-foot { padding: 0 12px 10px; line-height: 1.6; overflow-wrap: anywhere; }
 .parts-foot span { display: block; }
-[role="alert"] { color: var(--danger); }
+[role="alert"] {
+  max-height: 6.4em; /* Four lines at the footer's line height. */
+  overflow-y: auto;
+  color: var(--danger);
+}
 [role="status"]:not(.empty-parts) { color: var(--accent); }
 </style>

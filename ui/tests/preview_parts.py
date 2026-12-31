@@ -178,6 +178,22 @@ def check_preview_parts(page, calls):
     press('Alt')
     expect(pick).to_have_count(80)
     expect(panel).to_contain_text('仅显示前 80 项')
+    # A long paste failure leaves the last row visible, focused and usable.
+    press('End')
+    expect(pick.last).to_be_focused()
+    page.evaluate('qa.hold=true;qa.reject=null')
+    press('Enter')
+    page.wait_for_function('!!qa.reject')
+    page.evaluate("qa.hold=false;qa.reject('目标窗口已关闭 ' + 'x'.repeat(1200))")
+    error = panel.get_by_role('alert')
+    expect(error).to_contain_text('目标窗口已关闭')
+    assert error.evaluate('el=>el.scrollHeight>el.clientHeight && el.scrollWidth===el.clientWidth')
+    assert panel.evaluate('el=>el.scrollHeight===el.clientHeight')
+    expect(pick.last).to_be_focused()
+    expect(pick.last).to_be_in_viewport(ratio=1)
+    press('Control+c')
+    expect(error).to_have_count(0)
+    assert calls('write_clipboard_text')[-1] == {'text':'条目79'}
     press('Alt')
     expect(content).to_be_visible()
     assert content.evaluate('el=>el.scrollTop') == original > 0
