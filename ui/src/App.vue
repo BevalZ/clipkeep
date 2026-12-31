@@ -1853,7 +1853,7 @@ function dismissMenuBeforeItemClick(e: MouseEvent) {
   if (!quickFiltersOpen.value && !batchMenu.open && !pauseMenu.open && !paletteOpen.value && !clipMenu.open && !moveMenu.open && !sendMenu.open && !groupMenu.open && !groupEditor.open && !groupPicker.open) return;
   e.preventDefault();
   e.stopImmediatePropagation();
-  if (quickFiltersOpen.value) searchEl.value?.focus({ preventScroll: true });
+  if (quickFiltersOpen.value || pauseMenu.open) searchEl.value?.focus({ preventScroll: true });
   closeMenus();
 }
 
@@ -1906,6 +1906,20 @@ function placeMenu(menu: { x: number; y: number }, x: number, y: number, selecto
   fitMenu(menu, selector, fromPointer);
 }
 
+function focusPauseAction() {
+  document.querySelector<HTMLButtonElement>(".pause-menu .menu-row")?.focus({ preventScroll: true });
+}
+
+// A timer or a tray action may remove the focused resume button or banner.
+watch(paused, async () => {
+  const active = document.activeElement;
+  if (!active?.matches(".pause-menu .menu-row, .pause-banner")) return;
+  await nextTick();
+  if (active.isConnected || !windowShown.value || document.activeElement !== document.body) return;
+  if (pauseMenu.open) focusPauseAction();
+  else searchEl.value?.focus({ preventScroll: true });
+});
+
 function openPauseMenu(e: MouseEvent) {
   const open = !pauseMenu.open;
   closeMenus();
@@ -1913,7 +1927,7 @@ function openPauseMenu(e: MouseEvent) {
   pauseMenu.open = true;
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
   placeMenu(pauseMenu, r.right - 158, r.bottom + 4, ".pause-menu");
-  nextTick(() => document.querySelector<HTMLButtonElement>(".pause-menu .menu-row")?.focus());
+  nextTick(focusPauseAction);
 }
 
 function navigatePauseMenu(e: KeyboardEvent) {
@@ -1935,6 +1949,7 @@ function navigatePauseMenu(e: KeyboardEvent) {
 
 function setPause(minutes: number) {
   closeMenus();
+  searchEl.value?.focus({ preventScroll: true });
   void api.setCapturePause(minutes).catch(reportFocusError);
 }
 
