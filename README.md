@@ -46,9 +46,15 @@
 
 Windows 需要 WebView2 Runtime，启动时会请求管理员权限，以便向管理员窗口粘贴。当前 Windows 发布包未做 Authenticode 签名。Android 的 `.aab` 用于商店分发，手机安装请选择 APK。两端分别发布，部分版本只包含 Windows。校验文件 `SHA256SUMS` 随安装包提供。[全部版本](https://github.com/BevalZ/clipkeep/releases) · [Android 签名指纹](RELEASE_NOTES.md#安装包)
 
-**校验 Windows 下载**　在下载目录打开 PowerShell，运行 `Get-FileHash .\clipkeep-0.21.0-windows-x64-setup.exe -Algorithm SHA256`。便携版请改用对应文件名。将结果与[同版 SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.21.0/SHA256SUMS) 中同名文件的摘要逐位比较，忽略大小写。若不一致，请勿运行。
+**校验 Windows 下载**　在下载目录打开 PowerShell，运行 `Get-FileHash .\clipkeep-0.22.0-windows-x64-setup.exe -Algorithm SHA256`。便携版请改用对应文件名。将结果与[同版 SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.22.0/SHA256SUMS) 中同名文件的摘要逐位比较，忽略大小写。若不一致，请勿运行。
 
 **退回 Windows v0.17.0 前请[另存原始备份](#数据备份与升级)。** 旧版重新导出的备份会丢失已保存的图片文字。
+
+## Windows v0.22.0 · 图片翻页与更新说明
+
+在 `Win+V` 面板输入 `/img`，用方向键选中图片，按空格打开或关闭原图。新版简化了卡片阴影，让长列表里的图片翻页更流畅。[查看实测对照](PERFORMANCE.md#p2-实测对照)
+
+升级后首次打开主面板时，拾贴会显示本版更新摘要。按 `Esc` 或点「知道了」即可继续搜索。全新安装和同版本重启时不会自动弹出。想回看摘要，打开「设置 → 关于与更新 → 更新说明」。点「完整说明」可在浏览器中查看对应版本的发布页。
 
 ## Windows v0.21.0 · 按 Alt 拆分文字
 

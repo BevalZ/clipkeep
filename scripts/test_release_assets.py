@@ -27,6 +27,14 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.repo = "example/project"
         self.version = "1.2.3"
         self.tag = "v" + self.version
+        self.heading = f"拾贴 ClipFerry {self.tag} · 本次更新（Windows x64）"
+        self.notes = self.root / "RELEASE_NOTES.md"
+        self.notes.write_text(f"## {self.heading}\n\n本次内容\n\n---\n\n旧版说明", encoding="utf-8")
+        self.summary = self.root / "ui/src/releaseNotes.json"
+        self.summary.parent.mkdir(parents=True)
+        self.summary.write_text(json.dumps({
+            "version": self.version, "highlights": [{"title": "功能", "body": "摘要"}]
+        }), encoding="utf-8")
         self.url = f"https://github.com/{self.repo}/releases/download/{self.tag}/"
         self.build(True)
 
@@ -69,9 +77,33 @@ class ReleaseAssetsTest(unittest.TestCase):
 
     def publish(self):
         with (patch.object(cli, "ASSETS", self.output),
+              patch.object(cli, "ROOT", self.root),
               patch.object(cli, "version", return_value=self.version),
               patch.dict(os.environ, {"GITHUB_SHA": "a" * 40}), redirect_stdout(StringIO())):
             cli.publish(windows_only=True)
+
+    def test_stale_notes_stop_before_creating_a_tag(self):
+        with patch("release.gh") as gh:
+            for version, highlights in [
+                ("1.2.2", [{"title": "标题", "body": "旧版"}]),
+                (self.version, []),
+                (self.version, [{"title": "标题", "body": " "}]),
+                (self.version, ["无标题"]),
+            ]:
+                self.summary.write_text(json.dumps({"version": version, "highlights": highlights}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "in-app"):
+                    self.publish()
+            self.notes.write_text("## 拾贴 ClipFerry v1.2.30\n内容", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "RELEASE_NOTES"):
+                self.publish()
+            gh.assert_not_called()
+            self.assertFalse((self.output / "SHA256SUMS").exists())
+
+    def test_missing_separator_cannot_publish_the_entire_history(self):
+        self.notes.write_text(f"## {self.heading}\n新版本\n\n## 拾贴 ClipFerry v1.2.2\n旧版本", encoding="utf-8")
+        with patch("release.gh") as gh, self.assertRaisesRegex(ValueError, "RELEASE_NOTES"):
+            self.publish()
+        gh.assert_not_called()
 
     def test_publish_stops_before_writes_for_existing_release_or_wrong_tag(self):
         ref = {"ref": "refs/tags/" + self.tag, "object": {"sha": "b" * 40}}
@@ -101,6 +133,7 @@ class ReleaseAssetsTest(unittest.TestCase):
             calls = [call.args for call in gh.call_args_list]
         self.assertIn("ref=refs/tags/" + self.tag, calls[2])
         self.assertEqual(calls[3][:5], ("release", "create", self.tag, "--verify-tag", "--draft"))
+        self.assertEqual(calls[3][5:9], ("--title", self.heading, "--notes", "本次内容"))
         self.assertEqual(calls[3][-3:], tuple(str(self.output / name) for name in sorted(self.files)))
         self.assertEqual((self.output / "SHA256SUMS").read_bytes(), self.files["SHA256SUMS"])
         self.assertEqual(calls[4], ("release", "edit", self.tag, "--draft=false", "--latest"))

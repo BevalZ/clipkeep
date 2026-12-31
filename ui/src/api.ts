@@ -371,6 +371,31 @@ export function initTheme() {
 
 // Navigation state belongs to the frontend, not backend settings.
 const UI_KEY = "clipkeep.ui";
+const RELEASE_KEY = "clipferry.lastRelease";
+
+// Check once in the main window, before its first settings read populates the theme cache.
+export function releaseNotesPending(version: string) {
+  try {
+    const previous = localStorage.getItem(RELEASE_KEY);
+    if (previous && /^\d+\.\d+\.\d+$/.test(previous)) {
+      return previous.localeCompare(version, "en", { numeric: true }) < 0;
+    }
+    // Older builds kept UI preferences but no version. A clean profile starts silently.
+    if ([THEME_KEY, APPEARANCE_KEY, UI_KEY].some(key => localStorage.getItem(key) !== null)) return true;
+    rememberRelease(version);
+  } catch {
+    // If storage is disabled, the notes remain available in Settings.
+  }
+  return false;
+}
+
+export function rememberRelease(version: string) {
+  try {
+    localStorage.setItem(RELEASE_KEY, version);
+  } catch {
+    // Local UI preferences are best effort.
+  }
+}
 
 export interface UiState {
   scope: Scope;

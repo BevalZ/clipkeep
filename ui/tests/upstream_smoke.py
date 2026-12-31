@@ -1,5 +1,7 @@
 """Appearance, updater, colour preview, delayed responses and tray readiness with mock IPC."""
+import json
 import os
+from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 MOCK = r'''
@@ -11,7 +13,8 @@ window.qa = {calls:[], holdRead:location.search.includes('holdRead'), settings:{
   update:{kind:'idle'}, holdGroups:false, holdUpdate:true, groupReplies:[], updateReplies:[]};
 mockIPC(async (cmd,args={}) => {
   qa.calls.push({cmd,args});
-  if(cmd==='plugin:window|is_visible') return true;
+  if(cmd==='plugin:window|is_visible') return !location.search.includes('hidden');
+  if(cmd==='open_external_url' && qa.failLink) throw 'offline';
   if(cmd==='plugin:app|version') return '0.4.2';
   if(cmd==='list_groups') {
     if(qa.holdGroups) return new Promise(resolve=>qa.groupReplies.push(resolve));
@@ -330,6 +333,96 @@ def luminance(rgb):
     return sum(weight * linear(c / 255) for weight, c in zip((.2126, .7152, .0722), rgb))
 
 
+def check_release_notes(page, event):
+    version = json.loads((Path(__file__).resolve().parents[1] / 'package.json').read_text())['version']
+    url = 'http://127.0.0.1:1420/'
+    dialog = page.get_by_role('dialog', name='更新说明')
+    done = dialog.get_by_role('button', name='知道了')
+    search = page.locator('.search input')
+    trigger = page.get_by_role('button', name='更新说明', exact=True)
+
+    def stored():
+        return page.evaluate("localStorage.getItem('clipferry.lastRelease')")
+
+    # Clean installs skip the announcement. A legacy profile has UI preferences only.
+    page.goto(url)
+    expect(search).to_be_focused()
+    expect(dialog).to_have_count(0)
+    assert stored() == version
+    page.evaluate("localStorage.removeItem('clipferry.lastRelease')")
+    page.goto(url + '?tray=1')
+    page.wait_for_function('qa.calls.some(c=>c.cmd==="tray_menu_ready")')
+    assert stored() is None
+    page.goto(url + '?hidden')
+    page.wait_for_function('qa.calls.some(c=>c.cmd==="get_settings")')
+    expect(dialog).to_have_count(0)
+    assert stored() is None
+    event('window-shown', True)  # Explorer rename
+    expect(search).to_be_disabled()
+    expect(dialog).to_have_count(0)
+    event('window-hidden')
+    search.fill('already typing')
+    event('window-shown')
+    expect(search).to_have_value('already typing')
+    expect(dialog).to_have_count(0)
+    assert stored() is None
+    event('window-hidden')
+    event('window-shown')
+    expect(done).to_be_focused()
+    expect(dialog).to_contain_text('v' + version)
+    assert stored() == version
+    assert dialog.evaluate("""el => el.matches(':modal') && el.scrollWidth <= el.clientWidth &&
+        el.getBoundingClientRect().bottom <= innerHeight && el.getBoundingClientRect().top >= 0""")
+    event('window-shown')  # A duplicate notification must not dismiss it.
+    for key in ['Control+1', 'Delete', 'F4', 'Alt', 'Control+Enter', 'Shift+Space']:
+        page.keyboard.press(key)
+    expect(done).to_be_focused()
+    assert not page.evaluate("""qa.calls.some(c=>['hide_window','paste_clip','delete_clip',
+        'open_external_url','install_update'].includes(c.cmd))""")
+    page.keyboard.press('Escape')
+    expect(dialog).to_have_count(0)
+    expect(search).to_be_focused()
+    event('window-hidden')
+    event('window-shown')
+    expect(search).to_be_focused()
+    page.goto(url)
+    expect(search).to_be_focused()
+    expect(dialog).to_have_count(0)
+
+    # The link is pinned to the installed release even when an update is pending.
+    page.get_by_role('button', name='设置', exact=True).click()
+    trigger.click()
+    event('update-state', {'kind': 'ready', 'version': '99.0.0'})
+    link = dialog.get_by_role('button', name='完整说明')
+    page.evaluate('qa.failLink=true')
+    link.click()
+    expect(dialog.get_by_role('alert')).to_be_visible()
+    page.evaluate('qa.failLink=false')
+    link.click()
+    expect(dialog.get_by_role('alert')).to_have_count(0)
+    assert page.evaluate('qa.calls.filter(c=>c.cmd==="open_external_url").map(c=>c.args.url)') == [
+        'https://github.com/BevalZ/clipkeep/releases/tag/v' + version] * 2
+    page.keyboard.press('Escape')
+    expect(trigger).to_be_focused()
+    trigger.click()
+    done.click()
+    expect(page.get_by_role('button', name='立即安装')).to_be_visible()
+
+    # A real version increment shows once. A downgrade preserves the newer marker.
+    page.evaluate("localStorage.setItem('clipferry.lastRelease', '0.9.0')")
+    page.reload()
+    expect(done).to_be_focused()
+    event('window-hidden')
+    event('window-shown')
+    expect(search).to_be_focused()
+    assert stored() == version
+    page.evaluate("localStorage.setItem('clipferry.lastRelease', '99.0.0')")
+    page.reload()
+    expect(search).to_be_focused()
+    expect(dialog).to_have_count(0)
+    assert stored() == '99.0.0'
+
+
 def check_material_startup(page):
     root = page.locator('html')
     # Delay the native read to observe the first frame independently.
@@ -358,6 +451,8 @@ def check_material_startup(page):
     page.add_init_script("Object.defineProperty(window, 'localStorage', {get(){throw Error('disabled')}})")
     page.goto('http://127.0.0.1:1420/')
     page.get_by_role('button', name='设置', exact=True).click()
+    page.get_by_role('button', name='更新说明', exact=True).click()
+    page.get_by_role('button', name='关闭更新说明').click()
     page.get_by_role('button', name='轻透').click()
     page.wait_for_function('qa.settings.material==="mist"')
     expect(root).to_have_attribute('data-material', 'mist')
@@ -478,6 +573,12 @@ with sync_playwright() as p:
     expect(page.locator('html')).to_have_attribute('data-material', 'pure')
     assert page.evaluate("qa.calls.filter(c=>c.cmd==='tray_menu_ready').length") == before + 2
     check_material_startup(page)
+    page.close()
+    page = browser.new_page(viewport={'width': 340, 'height': 380}, user_agent='Windows NT 10.0')
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.route('**/src/main.ts*', intercept)
+    check_release_notes(page, event)
+    print('PASS: upgrade notes, deferred first show, shortcuts, replay, offline link and downgrade')
     assert not errors, errors
     browser.close()
     print('PASS: material preview/cache/rollback, colour row, update ordering/download/cancel/install, settings patch, hidden replies, tray readiness')

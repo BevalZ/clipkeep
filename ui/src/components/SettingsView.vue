@@ -5,7 +5,7 @@ import { api, loadAppearanceSettings, minOpacity, opacityDraft, panel, panelOpac
 import { formatSize, useUpdate } from "../update";
 import ClipIcon from "./ClipIcon.vue";
 
-defineEmits<{ back: []; dedup: [] }>();
+defineEmits<{ back: []; dedup: []; notes: [] }>();
 
 const appearance = {
   theme: {
@@ -764,6 +764,7 @@ onUnmounted(() => {
           <div class="label">
             <div class="name">拾贴 ClipFerry <span v-if="appVersion" class="app-version">v{{ appVersion }}</span><span v-if="newer" class="update-dot" aria-label="有新版本"></span></div>
             <div class="desc update-desc" :class="update.kind" aria-live="polite">{{ updateDesc }}</div>
+            <button type="button" class="credit-link notes-trigger" aria-haspopup="dialog" @click="$emit('notes')">更新说明</button>
             <template v-if="update.kind === 'downloading'">
               <div class="storage-track" role="progressbar" aria-label="下载进度" :aria-valuenow="Math.round(updatePercent)" aria-valuemin="0" aria-valuemax="100">
                 <div class="storage-fill" :style="{ width: `${updatePercent}%` }"></div>
@@ -1224,6 +1225,7 @@ select:disabled {
 
 .update-row { align-items: flex-start; }
 .update-row .label { flex: 1; min-width: 0; }
+.notes-trigger { margin-top: 5px; }
 .update-actions { display: flex; gap: 6px; flex-shrink: 0; }
 .update-dot { display: inline-block; margin-left: 6px; width: 7px; height: 7px; border-radius: 50%; background: #e5484d; }
 .update-desc.error { color: var(--danger); }

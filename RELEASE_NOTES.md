@@ -1,3 +1,29 @@
+## 拾贴 ClipFerry v0.22.0 · 图片翻页提速与更新说明（Windows x64）
+
+**[下载安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.22.0/clipkeep-0.22.0-windows-x64-setup.exe)**　·　[下载便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.22.0/clipkeep-0.22.0-windows-x64-portable.exe)　·　[SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.22.0/SHA256SUMS)
+
+### 在长列表里找回一张截图
+
+按 `Win+V`，输入 `/img` 只看图片。用 `↑`、`↓` 选中一张，按空格看原图，再按一次空格继续翻。新版简化了卡片阴影，连续翻到较早的图片时，下一页能更快显示。图片顺序、搜索规则和原图质量保持不变。
+
+在十万条历史的两组测试里，连续翻八页的总耗时（p95）从约 **1.09 秒**降到 **0.68 秒**。数据来自 Linux WebKitGTK，Windows 上的实际耗时会随设备和历史内容变化。[查看测量方法与结果](https://github.com/BevalZ/clipkeep/blob/v0.22.0/PERFORMANCE.md#p2-实测对照)
+
+### 升级后，一眼看完本版变化
+
+升级后首次打开主面板，会出现一个小窗。按 `Esc` 或点「知道了」就能继续搜索。每个版本只自动显示一次，全新安装时不会弹出。
+
+- 从托盘启动时，小窗会等到你打开主面板。正在输入搜索词或给文件重命名时，提醒会顺延。
+- 想再看一次，打开「设置 → 关于与更新 → 更新说明」。摘要可以离线阅读，点「完整说明」会在浏览器中打开本版发布页。
+
+### 如何升级
+
+- **安装版**　打开「设置 → 关于与更新」，点「检查更新」，下载后点「立即安装」。
+- **便携版**　先从托盘退出拾贴，再替换程序文件。已启用便携数据的用户请保留 `portable.flag` 和整个 `data` 文件夹。
+
+本版沿用现有数据格式。Windows 程序未做 Authenticode 签名，手动下载后可按[校验步骤](https://github.com/BevalZ/clipkeep/blob/v0.22.0/README.md#开始使用)核对文件。Android 继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
+
+---
+
 ## 拾贴 ClipFerry v0.21.0（Windows x64）
 
 ### 按 Alt 拆分文字

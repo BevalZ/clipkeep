@@ -16,6 +16,24 @@ ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "release-assets"
 
 
+def release_notes(value):
+    # The repository retains the full history. GitHub shows only this release.
+    text = (ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+    heading, _, body = text.partition("\n---\n")[0].partition("\n")
+    prefix = f"## 拾贴 ClipFerry v{value}"
+    if (not re.match(re.escape(prefix) + r"(?: |（|$)", heading) or not body.strip()
+            or re.search(r"^## 拾贴 ClipFerry v", body, re.MULTILINE)):
+        raise ValueError(f"Missing release notes for v{value} at the top of RELEASE_NOTES.md")
+    notes = json.loads((ROOT / "ui/src/releaseNotes.json").read_text(encoding="utf-8"))
+    highlights = notes.get("highlights") if isinstance(notes, dict) else None
+    if not isinstance(highlights, list) or not highlights or notes.get("version") != value or not all(
+        isinstance(item, dict) and isinstance(item.get(key), str) and item[key].strip()
+        for item in highlights for key in ("title", "body")
+    ):
+        raise ValueError(f"Update the in-app release notes for v{value}")
+    return heading.removeprefix("## "), body.strip()
+
+
 def version(windows_only=False):
     value = json.loads((ROOT / "native/tauri.conf.json").read_text(encoding="utf-8"))["version"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", value), "Invalid release version"
@@ -51,6 +69,7 @@ def gh(*args):
 
 def publish(windows_only=False):
     value = version(windows_only=windows_only)
+    title, notes = release_notes(value)
     tag = f"v{value}"
     checksums = manifest(ASSETS, asset_names(value, windows_only))
     # Refuse to replace an already published version or move an existing tag.
@@ -67,8 +86,8 @@ def publish(windows_only=False):
         stream.write(checksums)
     if not existing:
         gh("api", "repos/{owner}/{repo}/git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}")
-    gh("release", "create", tag, "--verify-tag", "--draft", "--title", f"拾贴 ClipFerry {tag}",
-       "--notes-file", str(ROOT / "RELEASE_NOTES.md"), *[str(p) for p in sorted(ASSETS.iterdir())])
+    gh("release", "create", tag, "--verify-tag", "--draft", "--title", title,
+       "--notes", notes, *[str(p) for p in sorted(ASSETS.iterdir())])
     # Upload succeeds before making the release public.
     print(gh("release", "edit", tag, "--draft=false", "--latest"))
 
@@ -92,7 +111,9 @@ if __name__ == "__main__":
     parser.add_argument("--windows-only", action="store_true")
     args = parser.parse_args()
     if args.command == "version":
-        print(f"version={version(windows_only=args.windows_only)}")
+        value = version(windows_only=args.windows_only)
+        release_notes(value)
+        print(f"version={value}")
     elif args.command == "collect":
         collect(args.target, args.platform, windows_only=args.windows_only)
     elif args.command == "publish":

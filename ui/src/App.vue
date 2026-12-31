@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
-import { api, loadAppearanceSettings, loadUi, saveUi, type BatchAction, type CleanPreview, type Clip, type Density, type Group, type LanPeer, type OcrDraft, type Scope, type TemplatePreview } from "./api";
+import { api, loadAppearanceSettings, loadUi, releaseNotesPending, rememberRelease, saveUi, type BatchAction, type CleanPreview, type Clip, type Density, type Group, type LanPeer, type OcrDraft, type Scope, type TemplatePreview } from "./api";
 import {
   applySuggestion,
   DEDUP_COMMAND,
@@ -24,6 +24,8 @@ import { cardGap, isTextCard, rowAt, slotLimits, useCardLayout } from "./cardLay
 import { useCapturePause } from "./pause";
 import { textActions } from "./smartPaste";
 import { useUpdate } from "./update";
+import { version as releaseVersion } from "./releaseNotes.json";
+import ReleaseNotes from "./components/ReleaseNotes.vue";
 import EmptyHistory from "./components/EmptyHistory.vue";
 import HighlightText from "./components/HighlightText.vue";
 import QuickFilters from "./components/QuickFilters.vue";
@@ -35,6 +37,8 @@ const DuplicateReview = defineAsyncComponent(() => import("./components/Duplicat
 const reviewingDuplicates = ref(false);
 const SettingsView = defineAsyncComponent(() => import("./components/SettingsView.vue"));
 const { newer: newerVersion } = useUpdate();
+const notesOpen = ref(false);
+let notesPending = releaseNotesPending(releaseVersion);
 const focusAbout = ref(false);
 const preserveExplorerRename = ref(false);
 const transferBusy = ref(false);
@@ -2031,6 +2035,10 @@ function onKey(e: KeyboardEvent) {
   }
   // IME confirmation/navigation belongs to the input method, including WebView's 229 fallback.
   if (e.isComposing || e.keyCode === 229 || composingSearch.value) return;
+  if (notesOpen.value) {
+    if (e.key === "Alt" && windows) e.preventDefault();
+    return;
+  }
   const key = e.key.toLowerCase();
   const back = e.altKey && !ctrl && !e.shiftKey && e.key === "ArrowLeft";
   if (e.key === "Alt" && !ctrl && !e.shiftKey && !e.getModifierState("AltGraph") && !preserveExplorerRename.value) {
@@ -2393,6 +2401,7 @@ function backToTop() {
 }
 
 function onHidden() {
+  notesOpen.value = false;
   reviewingDuplicates.value = false;
   historyError.value = "";
   browsedId = null;
@@ -2484,6 +2493,19 @@ function itemHint(c: Clip, index: number) {
   ].filter(Boolean).join(" · ");
 }
 
+function notesShown() {
+  if (!notesPending) return;
+  notesPending = false;
+  rememberRelease(releaseVersion);
+}
+
+function closeNotes() {
+  notesOpen.value = false;
+  nextTick(() => {
+    if (windowShown.value && page.value === "list") searchEl.value?.focus({ preventScroll: true });
+  });
+}
+
 function openSettings(about = false) {
   clearSelection();
   closeMenus();
@@ -2506,6 +2528,7 @@ function backToList() {
 }
 
 async function onShown(renameSafeMode = false) {
+  if (windowShown.value && notesOpen.value && !renameSafeMode) return;
   // A normal show can already have received text in the prepared input.
   // Keep that same DOM node (including its IME composition and caret).
   if (windowShown.value || renameSafeMode) onHidden();
@@ -2516,8 +2539,11 @@ async function onShown(renameSafeMode = false) {
   windowShown.value = true;
   resultsPending.value = true;
   preserveExplorerRename.value = renameSafeMode;
+  if (notesPending && !renameSafeMode && !query.value && !composingSearch.value && !pendingFocusError && page.value === "list") {
+    notesOpen.value = true;
+  }
   if (pendingFocusError) { flash(pendingFocusError); pendingFocusError = ""; }
-  if (!renameSafeMode) nextTick(() => {
+  if (!renameSafeMode && !notesOpen.value) nextTick(() => {
     if (windowShown.value && generation === visibilityGeneration) searchEl.value?.focus();
   });
   const ui = loadUi();
@@ -2641,7 +2667,8 @@ onUnmounted(() => {
 
 <template>
   <div v-if="windows || windowShown" class="shell" :class="[density, { preparing: !windowShown }]" :style="{ '--slot-limit': slotLimit + 'px', '--card-gap': cardGap + 'px' }">
-    <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" @dedup="reviewingDuplicates = true" />
+    <ReleaseNotes v-if="notesOpen" @shown="notesShown" @close="closeNotes" />
+    <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" @dedup="reviewingDuplicates = true" @notes="notesOpen = true" />
 
     <template v-else>
       <header v-if="windowShown" class="topbar" @mousedown.self.left="startWindowDrag">
