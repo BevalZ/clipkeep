@@ -17,7 +17,7 @@
 
 ## 3. 当前状态（证据，统一格式：commit/命令/环境/报告，clip-16）
 
-- **Windows x64 [v0.21.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.21.0) 已正式发布**　2026-12-30 17:25:06 UTC，公开下载与同次构建核验通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。第 5 节的 16 块均已完成。
+- **Windows x64 [v0.21.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.21.0) 已正式发布**　2026-12-30 17:25:06 UTC，公开下载与同次构建核验通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。发布时第 5 节原有的 16 块均已完成。
   - **commit**　标签 `v0.21.0` 指向主分支 [`ac3b786`](https://github.com/BevalZ/clipkeep/commit/ac3b786a2f8e2ed32dd4a39d107698323b2e05bc)，包含 Alt 拆分、快捷键防误触和列表滚动边界调整。原有 25 个标签指向未变。
   - **命令**　`git ls-remote --tags --refs origin`、`sha256sum --strict --check SHA256SUMS`、`unzip -t release-windows-x64.zip`、`cmp`。三份公开文件和 Actions ZIP 的大小与 SHA-256 均匹配 GitHub 记录，两项严格校验均为 `OK`，两份 EXE 和重算清单逐字节一致。
   - **环境**　Manjaro Linux x86_64 核对下载、升级回退和 Android 双向回环。用公开包内嵌资源完成 Chromium 161 模拟 IPC 回归和 WebKitGTK 2.54.5 实窗检查。[Windows Server 2025 发布前实窗](https://github.com/BevalZ/clipkeep/actions/runs/52800334262)使用候选版，公开版补测见下。
@@ -79,6 +79,30 @@
 | 性能第二轮 | 启动、唤起和隐藏内存 | [首屏分段与五组隐藏循环](PERFORMANCE.md#性能第二轮)、[事件顺序和焦点回归](HANDOFF.md#第二轮验证)完成。首屏达标，常规内存与搜索翻页未达标，[深页尾延迟风险](PERFORMANCE.md#深页核对)保留 | 不发布 | 已完成 |
 
 按当前阶段顺序，N1 完成后领取 N2，N2 验收后领取 N3。C1、C2 随 N3，先测 C2 再到 G-C1。其后按表依次处理可靠性块。阻塞项的前置条件见目标及验收列，同块独占领取。
+
+### 5.1 发布后改进清单（2026-12-31）
+
+按数据损失后果、使用频率、现有证据和验证成本排序。各块独立，本轮只执行 P1。沿用 G-C1 的扫描方案，不改 schema、协议或版本。验证命令在仓根执行。后续 Windows 实窗作业须使用隔离桌面，表中列出起点和验收条件。
+
+| 块 | 目标 | 交付与验收 | release | 状态 |
+|---|---|---|---|---|
+| P1 | 图片与已保存的 OCR 文字随库升级、回退。改 `native/core-tests` 和验证脚本 | 从 v0.20.0 写入，v0.21.0 修改，回退写入，再升级。核对原图、缩略图、识别文字、搜索命中、容量和完整性，验证启动清理。当前代码同场景纳入 storage CI | 不发布 | 进行中 |
+| P2 | 定位搜索与图片翻页尾延迟。检查 `db.rs`、`App.vue` 和桌面探针 | 固定十万条种子，正反序各 21 对热样本，分列原生读取、IPC 和可见帧。以搜索与偏移 640 的端到端 p95 降低 10% 为目标，八页 ID、顺序和取消语义一致。无稳定收益则保留原实现 | 不发布 | 待执行 |
+| P3 | 验证 Windows 设置页更新及运行中覆盖。扩展安装测试，复用公开安装包 | 先核两版摘要，旧版实窗点更新，另测运行中直接覆盖。核对旧进程退出、新版自动启动、唯一卸载项、原路径和 P1 数据，回退后复查。记录取消和校验失败时旧版仍可用 | 不发布 | 待执行 |
+| P4 | 定位隐藏后和峰值内存开销。检查窗口生命周期、列表及预览缓存 | 复测五种场景各 100 轮，分别核对进程数、对象留存和进程树 RSS、USS。常规隐藏与峰值 RSS p50 目标各降低至少 5%，首屏和唤起不退化。Windows 工作集与私有提交量单列 | 不发布 | 待执行 |
+| P5 | 补齐 Windows 主题实窗。检查设置、底色和预览焦点 | 三种材质、浅深色、100% 和 150% 缩放。用双色桌面对照 82%、88%、100% 轻透背景，正文和菜单不透，取消不写入、重启后值正确，输入法与预览焦点正常 | 不发布 | 待执行 |
+| P6 | 消除列表查询两份字段投影与位置映射漂移的风险。限 `db.rs` 与存储测试 | 先比较普通查询和正文匹配路径的 ID、备注、OCR 标记、分组和截断字段，再共用投影。正文只送给匹配器，搜索和清理语义不变 | 不发布 | 待执行 |
+
+#### 验证命令
+
+P3 和 P5 的 Windows 脚本以 [QA 分支的 `9e87600`](https://github.com/BevalZ/clipkeep/tree/9e87600632b7f1b156bb84d337900b5e6491238f/native/tests) 为起点。须先扩展相应用例，保留托管桌面限制和匿名下载校验。现有脚本未覆盖新增验收项。
+
+- **P1**　`bash scripts/verify_image_upgrade.sh` 和 `cargo test --locked --manifest-path native/core-tests/Cargo.toml --lib image_upgrade`。
+- **P2**　[第二轮复现](PERFORMANCE.md#第二轮复现)后运行 `python3 -B ui/tests/startup/report.py "$d/results"` 和 `cargo test --locked --manifest-path native/core-tests/Cargo.toml --test image_paging --test search_contract`。
+- **P3**　先用 `cargo test --locked --manifest-path native/Cargo.toml --lib update::tests`，再于隔离 Windows QA 扩展并执行 `python -Bu native/tests/upgrade_qa.py installer`，按进程和数据库日志验收。
+- **P4**　按[第二轮复现](PERFORMANCE.md#第二轮复现)准备候选和基线后运行 `sh ui/tests/startup/desktop.sh "$d" hidden before final --scenes text image ocr settings tray --cycles 100 --rounds 1` 及[Windows 抽测](PERFORMANCE.md#windows-复现与核对)。
+- **P5**　先按[浏览器回归](HANDOFF.md#第二轮验证)运行 `python3 -B ui/tests/upstream_smoke.py`，再于 Windows QA 扩展并执行 `python -Bu native/tests/preview_qa.py native/tests/window-fixture/target/debug/focus_probe.exe`，留存截图和设置差异。
+- **P6**　`cargo test --locked --manifest-path native/core-tests/Cargo.toml --test search_contract --test ocr_paging --test image_paging` 及 `cargo test --locked --manifest-path native/Cargo.toml --lib db::tests`。
 
 ## 6. 每块执行约定（clip-13）
 
