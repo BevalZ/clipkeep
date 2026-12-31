@@ -1218,9 +1218,7 @@ function cancelDeleteDialog() {
   deleteDialog.open = false;
   deleteDialog.clip = null;
   deleteDialog.busy = false;
-  if (!previewClip.value) {
-    nextTick(() => searchEl.value?.focus());
-  }
+  nextTick(() => (previewPanel.value ?? searchEl.value)?.focus({ preventScroll: true }));
 }
 
 async function confirmDeleteAction() {
