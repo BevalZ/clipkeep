@@ -129,7 +129,7 @@ P3 和 P5 使用隔离的 Windows 桌面，以 [QA 分支的 `9e87600`](https://
 |---|---|---|---|---|
 | MAC | [Apple Silicon 内部适配](DESKTOP_PLATFORMS.md#mac-适配-macos)。本机采集与辅助功能分开开启，默认仅复制，支持已保存图片文字，更新按 arm64 DMG 和摘要匹配 | [MAC-1 至 MAC-6](HANDOFF.md#macos-接续点--2026-12-31-utc)。CI 验证构建、应用重开及内部包。待实机验证授权撤销、双编辑器切焦、登录项和跨版保留。12.0 实机、Intel 和新识别引擎未覆盖 | 不发布，签名公证仅准备 | 本轮实现完成，最终 CI 待返回，实机待验 |
 | LIN | [Linux 适配](DESKTOP_PLATFORMS.md#linux-建议拆分与验收)。X11 支持原生托盘、启动器重开、受限本地采集与手动复制。Wayland 和 XWayland 仅提供前台复制。Linux x64 内部包为 deb 与 AppImage | [LIN-1 至 LIN-6 实测与边界](HANDOFF.md#linux-接续点--2026-12-31-utc)。两包在隔离 X11 下实窗各 5/5，同版往返保留历史。Weston 原生前台文本已回读。未验 GNOME/KDE、硬件 GPU、目标发行版完整安装及跨版本回退 | 不发布，Linux 构建默认关闭 | 本轮完成 |
-| MCP | [本机 AI 客户端接入](MCP_SERVER.md)。stdio 桥接到桌面受限接口，先评估手选历史，再独立评估实时剪贴板读写、置顶与分组 | [6 小步](MCP_SERVER.md#建议拆分与验收)。初装零权限，验证用户确认、全文过滤、撤权、幂等和无正文审计。客户端可能外发内容，写回可能触发自动发送。未批准的工具保持关闭 | 不发布 | 待决策 |
+| MCP | [本机 AI 客户端接入](MCP_SERVER.md)。stdio 桥接到桌面受限接口，先实现手选历史只读试点 | [6 小步](MCP_SERVER.md#建议拆分与验收)。六项授权均选 A，初装零权限，验证用户确认、全文过滤、撤权和无正文审计。剪贴板写入、置顶、分组、联网和批量历史读取保持关闭 | 不发布 | 进行中 |
 
 **MAC 收口**　[上一轮 CI](https://github.com/BevalZ/clipkeep/actions/runs/52947802232) 5/5。[本轮 CI](https://github.com/BevalZ/clipkeep/actions/runs/52949229730) 其余四项通过，macOS 因托管容量不足取消，执行 0 步。单项重试排队超过约 5 分钟仍未启动，依指令停止跟看。含空状态提示和交接文档的最终 main CI 待返回。停在 MAC，等待负责人确认进入 MCP。
 
