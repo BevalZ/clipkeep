@@ -81,6 +81,10 @@ jobs:
           cargo build --locked --features tauri/custom-protocol
           node ../ui/node_modules/@tauri-apps/cli/tauri.js bundle --ci --debug --bundles app --no-sign --no-binary-patching
           git diff --exit-code -- Cargo.lock
+      - name: Inspect bundle metadata and nested executables offline
+        run: |
+          python3 -B scripts/test_macos_bundle.py
+          python3 -B scripts/check_macos_bundle.py native/target/debug/bundle/macos/*.app
       - name: Check app lifecycle, internal DMG and same-version replacement
         run: bash native/tests/macos-smoke.sh native/target/debug/bundle/macos/*.app
 
