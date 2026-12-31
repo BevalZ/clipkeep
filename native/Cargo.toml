@@ -1,5 +1,6 @@
 [package]
 name = "clipkeep"
+default-run = "clipkeep"
 version = "0.22.0"
 description = "拾贴 ClipFerry - clipboard history and device transfer"
 authors = ["clipkeep contributors"]
