@@ -322,10 +322,10 @@ function confirmPanel(settings: Settings) {
 
 // Main window only. getSettings waits for already queued writes, but a
 // read in flight can return after a later preview or settings change.
-export async function loadAppearanceSettings() {
+export async function loadAppearanceSettings(signal?: AbortSignal) {
   const read = ++appearanceRead;
   const view = await api.getSettings();
-  if (read === appearanceRead) {
+  if (!signal?.aborted && read === appearanceRead) {
     currentTheme = view.settings.theme;
     paintTheme();
     try {

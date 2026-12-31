@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api, getVersion, type UpdateState } from "./api";
 
@@ -11,7 +11,11 @@ export function useUpdate() {
   let revision = 0;
 
   onMounted(async () => {
-    const off = await listen<UpdateState>("update-state", (e) => { revision++; state.value = e.payload; });
+    const off = await listen<UpdateState>("update-state", (e) => {
+      if (disposed) return;
+      revision++;
+      state.value = e.payload;
+    });
     if (disposed) return off();
     unlisten = off;
     const initialRevision = revision;
@@ -20,9 +24,10 @@ export function useUpdate() {
     version.value = v;
     if (revision === initialRevision) state.value = s;
   });
-  onUnmounted(() => {
+  onBeforeUnmount(() => {
     disposed = true;
     unlisten?.();
+    unlisten = undefined;
   });
 
   /** A newer release is known (announced, downloading, downloaded, or its download failed). */

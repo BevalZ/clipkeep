@@ -140,23 +140,29 @@ window.retained = () => Object.fromEntries(Object.entries(refs).map(([k,arr])=>
   [k, arr.filter(r=>r.deref()).length]));
 """
 
-def build(root, revision):
+def build(root, revision=None, probe=MOCK):
     # Vite's development build buffers component events for DevTools during
     # startup. Test a production bundle with a disposable mock instead.
-    archive = subprocess.check_output(["git", "archive", "--format=tar", revision + ":ui"])
-    with tarfile.open(fileobj=BytesIO(archive)) as tar:
-        tar.extractall(root, filter="data")
+    if revision is None:
+        import shutil
+        for name in ("index.html", "package.json", "vite.config.ts", "tsconfig.json", "tsconfig.node.json"):
+            shutil.copyfile(Path("ui") / name, root / name)
+        shutil.copytree("ui/src", root / "src")
+        shutil.copytree("ui/public", root / "public")
+    else:
+        archive = subprocess.check_output(["git", "archive", "--format=tar", revision + ":ui"])
+        with tarfile.open(fileobj=BytesIO(archive)) as tar:
+            tar.extractall(root, filter="data")
     (root / "node_modules").symlink_to(Path("ui/node_modules").resolve(), target_is_directory=True)
-    (root / "src/probe.js").write_text(MOCK)
+    (root / "src/probe.js").write_text(probe, encoding="utf-8")
     main = root / "src/main.ts"
     main.write_text('import "./probe.js";\n' + main.read_text())
     subprocess.run(["node", "node_modules/vite/bin/vite.js", "build"], cwd=root, check=True)
     return root / "dist"
 
 
-def inspect(browser, dist, scene, check):
+def open_page(browser, dist, errors, tray=False):
     page = browser.new_page(viewport={"width": 400, "height": 600}, user_agent="Windows NT 10.0")
-    errors = []
     page.on("pageerror", errors.append)
 
     def serve(route):
@@ -170,8 +176,14 @@ def inspect(browser, dist, scene, check):
     page.route("http://localhost/**", serve)
     page.route("**/test.svg", lambda route: route.fulfill(content_type="image/svg+xml",
                body='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"/>'))
-    page.goto("http://localhost/" + ("?tray=1" if scene == "tray" else ""))
-    page.wait_for_function("n => window.__TAURI_INTERNALS__.callbacks.size === n", arg=5 if scene == "tray" else 12)
+    page.goto("http://localhost/" + ("?tray=1" if tray else ""))
+    page.wait_for_function("n => window.__TAURI_INTERNALS__.callbacks.size === n", arg=5 if tray else 12)
+    return page
+
+
+def inspect(browser, dist, scene, check):
+    errors = []
+    page = open_page(browser, dist, errors, tray=scene == "tray")
     for n in range(10, 101, 10):
         page.evaluate("s=>batch(s)", scene)
         page.request_gc()

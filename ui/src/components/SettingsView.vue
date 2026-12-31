@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { listen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
 import { api, loadAppearanceSettings, minOpacity, opacityDraft, panel, panelOpacity, type CleanSummary, type ImportPreview, type LanState, type Settings, type SettingsPatch, type SettingsView, type StorageUsage } from "../api";
 import { formatSize, useUpdate } from "../update";
 import ClipIcon from "./ClipIcon.vue";
@@ -24,6 +24,8 @@ const appearance = {
   [K in "theme" | "material" | "density"]: { name: string; desc: string; options: Record<Settings[K], string> }
 };
 
+const lifetime = new AbortController();
+const { signal } = lifetime;
 const view = ref<SettingsView | null>(null);
 const s = computed(() => view.value?.settings);
 const selectedAppearance = computed(() => ({
@@ -110,19 +112,23 @@ const updateActions = computed<UpdateAction[]>(() => {
   }
 });
 
+function showError(cause: unknown, prefix = "") {
+  if (!signal.aborted) error.value = prefix + String(cause);
+}
+
 async function runUpdateAction(action: UpdateAction) {
-  try { await action.run(); } catch (e) { error.value = `更新失败：${e}`; }
+  try { await action.run(); } catch (e) { showError(e, "更新失败："); }
 }
 
 async function openCredit(url: string) {
-  try { await api.openExternalUrl(url); } catch (e) { error.value = `打开链接失败：${e}`; }
+  try { await api.openExternalUrl(url); } catch (e) { showError(e, "打开链接失败："); }
 }
 
 async function install() {
   try {
     await api.installUpdate();
   } catch (e) {
-    error.value = `安装失败：${e}`;
+    showError(e, "安装失败：");
   }
 }
 
@@ -131,7 +137,9 @@ const props = defineProps<{ focusAbout?: boolean }>();
 watch(
   () => [props.focusAbout, aboutEl.value] as const,
   ([focus, el]) => {
-    if (focus && el) nextTick(() => el.scrollIntoView({ block: "center" }));
+    if (focus && el) nextTick(() => {
+      if (!signal.aborted && aboutEl.value === el) el.scrollIntoView({ block: "center" });
+    });
   },
   { immediate: true },
 );
@@ -142,8 +150,17 @@ let importExpiryTimer: number | undefined;
 let storageRequest = 0;
 let settingsRequest = 0;
 const panelRequests = { material: 0, panelOpacity: 0 };
-let disposed = false;
 const unlisteners: UnlistenFn[] = [];
+
+async function subscribe<T>(event: string, handler: EventCallback<T>) {
+  if (signal.aborted) return;
+  const off = await listen<T>(event, (e) => {
+    if (!signal.aborted) handler(e);
+  });
+  // The native listener can be active before its acknowledgement arrives.
+  if (signal.aborted) off();
+  else unlisteners.push(off);
+}
 
 const storageLimitBytes = computed(() => (s.value?.maxStorageMb ?? 0) * 1024 * 1024);
 const storagePercent = computed(() => storageUsage.value && storageLimitBytes.value > 0
@@ -169,11 +186,11 @@ async function refreshStorageUsage() {
   const request = ++storageRequest;
   try {
     const usage = await api.getStorageUsage();
-    if (disposed || request !== storageRequest) return;
+    if (signal.aborted || request !== storageRequest) return;
     storageUsage.value = usage;
     storageError.value = "";
   } catch (e) {
-    if (disposed || request !== storageRequest) return;
+    if (signal.aborted || request !== storageRequest) return;
     storageUsage.value = null;
     storageError.value = `读取存储用量失败：${String(e)}`;
   }
@@ -186,8 +203,8 @@ function queueStorageRefresh() {
 }
 
 async function load(request?: number) {
-  const v = await loadAppearanceSettings();
-  if (disposed || (request !== undefined && request !== settingsRequest)) return;
+  const v = await loadAppearanceSettings(signal);
+  if (signal.aborted || (request !== undefined && request !== settingsRequest)) return;
   view.value = v;
   storageDraft.value = v.settings.maxStorageMb;
   daysDraft.value = v.settings.retentionDays ?? 0;
@@ -202,17 +219,17 @@ async function save(patch: SettingsPatch) {
   error.value = "";
   try {
     const saved = await api.updateSettings(patch);
-    if (disposed || request !== settingsRequest) return;
+    if (signal.aborted || request !== settingsRequest) return;
     view.value.settings = saved;
     storageDraft.value = view.value.settings.maxStorageMb;
   } catch (e) {
-    if (disposed || (key && request !== panelRequests[key])) return;
+    if (signal.aborted || (key && request !== panelRequests[key])) return;
     error.value = String(e);
     if (request !== settingsRequest) return;
     try {
       await load(request);
     } catch (reloadError) {
-      if (!disposed && request === settingsRequest) error.value += `；重新读取设置失败：${String(reloadError)}`;
+      if (!signal.aborted && request === settingsRequest) error.value += `；重新读取设置失败：${String(reloadError)}`;
     }
   }
 }
@@ -267,9 +284,10 @@ function saveStorage() {
 async function toggleAutostart() {
   error.value = "";
   try {
-    autostart.value = await api.setAutostart(!autostart.value);
+    const enabled = await api.setAutostart(!autostart.value);
+    if (!signal.aborted) autostart.value = enabled;
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   }
 }
 
@@ -277,18 +295,20 @@ async function lanAction(action: () => Promise<LanState>, success?: string) {
   lanBusy.value = true;
   error.value = "";
   try {
-    lan.value = await action();
+    const next = await action();
+    if (signal.aborted) return;
+    lan.value = next;
     if (success) flash(success);
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
-    lanBusy.value = false;
+    if (!signal.aborted) lanBusy.value = false;
   }
 }
 
 async function addPeer() {
   await lanAction(() => api.addLanPeer(peerName.value, peerCode.value), "设备已添加");
-  if (!error.value) { peerName.value = ""; peerCode.value = ""; }
+  if (!signal.aborted && !error.value) { peerName.value = ""; peerCode.value = ""; }
 }
 
 function changeAutoSend(event: Event) {
@@ -314,11 +334,12 @@ async function copyCode(address: string) {
     await api.copyLanCode(address);
     flash("配对码已复制，请通过可信方式交给另一台设备");
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   }
 }
 
 function flash(msg: string) {
+  if (signal.aborted) return;
   notice.value = msg;
   window.clearTimeout(noticeTimer);
   noticeTimer = window.setTimeout(() => (notice.value = ""), 6000);
@@ -331,9 +352,9 @@ async function run(fn: () => Promise<string | null>) {
     const msg = await fn();
     if (msg) flash(msg);
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
-    busy.value = false;
+    if (!signal.aborted) busy.value = false;
   }
 }
 
@@ -350,7 +371,7 @@ async function previewBackupImport() {
   error.value = "";
   try {
     const preview = await api.previewImport();
-    if (preview && !disposed) {
+    if (preview && !signal.aborted) {
       importPreview.value = preview;
       importExpiryTimer = window.setTimeout(() => {
         importPreview.value = null;
@@ -358,12 +379,12 @@ async function previewBackupImport() {
         void api.cancelImport().catch(() => {});
       }, 300_000);
       await nextTick();
-      importPreviewEl.value?.scrollIntoView({ block: "nearest" });
+      if (!signal.aborted) importPreviewEl.value?.scrollIntoView({ block: "nearest" });
     }
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
-    importBusy.value = false;
+    if (!signal.aborted) importBusy.value = false;
   }
 }
 
@@ -372,11 +393,11 @@ async function cancelBackupImport() {
   importBusy.value = true;
   try {
     await api.cancelImport();
-    importPreview.value = null;
+    if (!signal.aborted) importPreview.value = null;
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
-    importBusy.value = false;
+    if (!signal.aborted) importBusy.value = false;
   }
 }
 
@@ -386,14 +407,16 @@ async function confirmBackupImport() {
   error.value = "";
   try {
     const msg = await api.confirmImport();
+    if (signal.aborted) return;
     importPreview.value = null;
     if (msg) flash(msg);
   } catch (e) {
+    if (signal.aborted) return;
     const message = String(e);
     if (message.includes("已过期")) importPreview.value = null;
     error.value = message;
   } finally {
-    importBusy.value = false;
+    if (!signal.aborted) importBusy.value = false;
   }
 }
 
@@ -412,11 +435,12 @@ async function confirmClear() {
   clearArmed.value = false;
   try {
     await api.clearData(clearFlags.pinned, clearFlags.grouped, clearFlags.all);
+    if (signal.aborted) return;
     clearOpen.value = false;
     clearFlags.pinned = clearFlags.grouped = clearFlags.all = false;
     flash("已清空");
   } catch (e) {
-    error.value = `清空失败：${String(e)}`;
+    showError(e, "清空失败：");
   }
 }
 
@@ -425,9 +449,9 @@ const hotkeyLabel = computed(() => view.value?.hotkeys.find((h) => h.id === s.va
 async function refreshLan() {
   try {
     const state = await api.getLanState();
-    if (!disposed) lan.value = state;
+    if (!signal.aborted) lan.value = state;
   } catch (e) {
-    if (!disposed) error.value = `读取局域网状态失败：${String(e)}`;
+    showError(e, "读取局域网状态失败：");
   }
 }
 
@@ -437,27 +461,24 @@ onMounted(() => {
     const [settingsResult, autostartResult, lanResult] = await Promise.allSettled([
       load(), api.getAutostart(), api.getLanState(),
     ]);
-    if (disposed) return;
+    if (signal.aborted) return;
     if (settingsResult.status === "rejected") error.value = `读取设置失败：${String(settingsResult.reason)}`;
     if (autostartResult.status === "fulfilled") autostart.value = autostartResult.value;
     else error.value = `读取开机自启状态失败：${String(autostartResult.reason)}`;
     if (lanResult.status === "fulfilled") lan.value = lanResult.value;
     else error.value = `读取局域网状态失败：${String(lanResult.reason)}`;
     try {
-      const onAutostart = await listen<boolean>("autostart-changed", (e) => (autostart.value = e.payload));
-      if (disposed) onAutostart(); else unlisteners.push(onAutostart);
-      const onLan = await listen("lan-state-changed", () => { void refreshLan(); });
-      if (disposed) onLan(); else unlisteners.push(onLan);
-      const onClips = await listen("clips-changed", queueStorageRefresh);
-      if (disposed) onClips(); else unlisteners.push(onClips);
+      await subscribe<boolean>("autostart-changed", (e) => (autostart.value = e.payload));
+      await subscribe("lan-state-changed", refreshLan);
+      await subscribe("clips-changed", queueStorageRefresh);
     } catch (e) {
-      if (!disposed) error.value = `监听设置变化失败：${String(e)}`;
+      showError(e, "监听设置变化失败：");
     }
   })();
 });
 
-onUnmounted(() => {
-  disposed = true;
+onBeforeUnmount(() => {
+  lifetime.abort();
   cancelOpacity();
   clearImportExpiryTimer();
   if (importPreview.value || importBusy.value) void api.cancelImport().catch(() => {});
@@ -465,7 +486,7 @@ onUnmounted(() => {
   window.clearTimeout(noticeTimer);
   window.clearTimeout(storageTimer);
   storageRequest++;
-  unlisteners.forEach((u) => u());
+  for (const off of unlisteners.splice(0)) off();
 });
 </script>
 

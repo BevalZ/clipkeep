@@ -1361,15 +1361,20 @@ function transferOcrResult(paste: boolean, selection?: "copy" | "cut") {
   const generation = previewGeneration;
   ocrCopyStatus.value = "";
   ocrError.value = "";
+  // Keep only the IPC promise across the wait. The panel may be hidden
+  // while the native clipboard operation is still pending.
+  const transfer = api.transferOcrText(target.id, payload, paste);
   void runTransfer(async () => {
     try {
-      await api.transferOcrText(target.id, payload, paste);
+      await transfer;
       if (generation !== previewGeneration) return;
       if (paste) discardPreview();
       else {
         if (selection === "cut") {
-          editor.setRangeText("", start, end, "start");
-          draft.text = editor.value;
+          const current = editorEl.value;
+          if (!current || !ocrDraft.value) return;
+          current.setRangeText("", start, end, "start");
+          ocrDraft.value.text = current.value;
         }
         ocrCopyStatus.value = selection === "cut" ? "已剪切选区" : selection ? "已复制选区" : "已复制 OCR 结果";
       }
