@@ -2,7 +2,9 @@
 
 #[cfg(unix)]
 fn main() {
-    use clipkeep_lib::mcp::{parse_rpc_request, peer_is_current_user, read_frame};
+    use clipkeep_lib::mcp::{
+        RpcMethod, parse_rpc_request, peer_is_current_user, protocol_error, read_frame,
+    };
     use serde::Deserialize;
     use std::env;
     use std::io::{self, BufReader, Write};
@@ -90,28 +92,64 @@ fn main() {
 
     let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
+    let mut standard = false;
     loop {
         match read_frame(&mut stdin, &mut line) {
             Ok(false) => break,
-            Ok(true) if parse_rpc_request(&line[..line.len() - 1]).is_ok() => {}
-            _ => {
-                eprintln!("clipferry-mcp: invalid message");
-                std::process::exit(2);
+            Ok(true) => {}
+            Err(_) => invalid_message(),
+        }
+        let body = &line[..line.len() - 1];
+        let Ok(request) = parse_rpc_request(body) else {
+            let Some(error) = protocol_error(body) else {
+                continue;
+            };
+            // A discovery probe can precede initialize. Let newer clients
+            // fall back to the supported handshake on this same stream.
+            if !standard && !is_handshake_probe(body) {
+                invalid_message();
             }
+            line = serde_json::to_vec(&error).unwrap();
+            line.push(b'\n');
+            output(&mut stdout, &line);
+            continue;
+        };
+        standard |= matches!(request.method, RpcMethod::Initialize(Some(_)));
+        if writer.write_all(&line).is_err() {
+            disconnected();
         }
-        if writer.write_all(&line).is_err()
-            || !matches!(read_frame(&mut reader, &mut line), Ok(true))
-        {
-            eprintln!("clipferry-mcp: local service disconnected");
+        if request.method == RpcMethod::Initialized {
+            continue;
+        }
+        if !matches!(read_frame(&mut reader, &mut line), Ok(true)) {
+            disconnected();
+        }
+        output(&mut stdout, &line);
+    }
+
+    fn output(stdout: &mut impl Write, line: &[u8]) {
+        if stdout.write_all(line).and_then(|_| stdout.flush()).is_err() {
             std::process::exit(3);
         }
-        if stdout
-            .write_all(&line)
-            .and_then(|_| stdout.flush())
-            .is_err()
-        {
-            std::process::exit(3);
-        }
+    }
+
+    fn invalid_message() -> ! {
+        eprintln!("clipferry-mcp: invalid message");
+        std::process::exit(2);
+    }
+
+    fn disconnected() -> ! {
+        eprintln!("clipferry-mcp: local service disconnected");
+        std::process::exit(3);
+    }
+
+    fn is_handshake_probe(body: &[u8]) -> bool {
+        serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|request| {
+            matches!(
+                request["method"].as_str(),
+                Some("server/discover" | "initialize")
+            )
+        })
     }
 }
 

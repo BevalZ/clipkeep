@@ -606,46 +606,114 @@ fn serve_mcp_session(
         return Ok(());
     }
     stream.set_read_timeout(None)?;
+    let mut phase = McpPhase::New;
     while mcp::read_frame(&mut reader, &mut line)? {
-        let response = handle_mcp_rpc(core, session_id, &line[..line.len() - 1], &prompt);
-        write_mcp_line(&mut stream, &response)?;
+        let Some(response) = handle_mcp_rpc(
+            core,
+            session_id,
+            &mut phase,
+            &line[..line.len() - 1],
+            &prompt,
+        ) else {
+            continue;
+        };
+        match write_mcp_line(&mut stream, &response) {
+            // A page can fit the per-item cap but exceed the wire cap after JSON escaping.
+            // Fail atomically and keep the connection usable.
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                let error = if phase == McpPhase::Ready
+                    && response
+                        .result
+                        .as_ref()
+                        .is_some_and(|r| r.get("content").is_some())
+                {
+                    mcp::tool_unavailable(response.id)
+                } else {
+                    mcp::rpc_error(response.id, -32000, "mcp_unavailable")
+                };
+                write_mcp_line(&mut stream, &error)?;
+            }
+            result => result?,
+        }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum McpPhase {
+    New,
+    Simple,
+    AwaitingNotification,
+    Ready,
 }
 
 #[cfg(unix)]
 fn handle_mcp_rpc(
     core: &Core,
     session_id: &str,
+    phase: &mut McpPhase,
     line: &[u8],
     prompt: &impl Fn(mcp::Prompt) -> bool,
-) -> mcp::RpcResponse {
-    if !core
-        .mcp
-        .lock()
-        .is_ok_and(|broker| broker.require_authenticated(session_id).is_ok())
-    {
-        return mcp::rpc_error(serde_json::Value::Null, -32000, "mcp_unavailable");
-    }
-    let request = match mcp::parse_rpc_request(line) {
-        Ok(request) => request,
-        Err(error) => return mcp::rpc_error(serde_json::Value::Null, -32600, error),
+) -> Option<mcp::RpcResponse> {
+    use mcp::RpcMethod;
+    let Ok(request) = mcp::parse_rpc_request(line) else {
+        return mcp::protocol_error(line);
     };
     let id = request.id;
-    match request.method {
-        mcp::RpcMethod::Initialize => mcp::rpc_result(
-            id,
-            serde_json::json!({
-                "protocolVersion": mcp::PROTOCOL_VERSION,
-                "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "clipferry-mcp", "version": env!("CARGO_PKG_VERSION") }
-            }),
-        ),
-        mcp::RpcMethod::ListTools => mcp::rpc_result(id, mcp::advertised_tools()),
-        mcp::RpcMethod::ReadSelected(limit) => {
-            handle_mcp_tool_call(core, session_id, id, limit, prompt)
+    let authenticated = core
+        .mcp
+        .lock()
+        .is_ok_and(|broker| broker.require_authenticated(session_id).is_ok());
+    if request.method == RpcMethod::Initialized {
+        if authenticated && *phase == McpPhase::AwaitingNotification {
+            *phase = McpPhase::Ready;
         }
+        return None;
     }
+    if !authenticated {
+        return Some(mcp::rpc_error(id, -32000, "mcp_unavailable"));
+    }
+    Some(match request.method {
+        RpcMethod::Initialize(version) if *phase == McpPhase::New => {
+            *phase = if version.is_some() {
+                McpPhase::AwaitingNotification
+            } else {
+                McpPhase::Simple
+            };
+            mcp::rpc_result(
+                id,
+                serde_json::json!({
+                    "protocolVersion": version.unwrap_or(mcp::PROTOCOL_VERSION),
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": { "name": "clipferry-mcp", "version": env!("CARGO_PKG_VERSION") }
+                }),
+            )
+        }
+        RpcMethod::Ping => mcp::rpc_result(id, serde_json::json!({})),
+        RpcMethod::Initialize(_) | RpcMethod::Initialized => {
+            mcp::rpc_error(id, -32600, "invalid_request")
+        }
+        _ if matches!(phase, McpPhase::New | McpPhase::AwaitingNotification) => {
+            mcp::rpc_error(id, -32000, "not_initialized")
+        }
+        RpcMethod::ListTools => {
+            let tools = if *phase == McpPhase::Simple {
+                mcp::advertised_tools()
+            } else {
+                mcp::standard_tools()
+            };
+            mcp::rpc_result(id, tools)
+        }
+        RpcMethod::ReadSelected(limit) => {
+            let response = handle_mcp_tool_call(core, session_id, id, limit, prompt);
+            if *phase == McpPhase::Simple {
+                response
+            } else {
+                mcp::tool_result(response)
+            }
+        }
+    })
 }
 
 #[cfg(unix)]

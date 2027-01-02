@@ -358,6 +358,7 @@ fn nonce(prefix: &str) -> String {
     value
 }
 
+// Compatibility marker for the original empty-params client only.
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
 
 #[cfg(unix)]
@@ -457,7 +458,9 @@ pub fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<b
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum RpcMethod {
-    Initialize,
+    Initialize(Option<&'static str>),
+    Initialized,
+    Ping,
     ListTools,
     ReadSelected(usize),
 }
@@ -468,64 +471,165 @@ pub struct RpcRequest {
     pub method: RpcMethod,
 }
 
-// Serde can also decode structs from positional arrays. MCP only accepts objects.
-fn object<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    struct Object<T>(std::marker::PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Object<T> {
-        type Value = T;
+// Reject duplicate keys even inside opaque capabilities and metadata. Decoding
+// straight into serde_json::Value would silently keep the last occurrence.
+struct Unique(Value);
 
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("a JSON object")
+impl<'de> Deserialize<'de> for Unique {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Unique;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("JSON without duplicate keys")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Unique, M::Error> {
+                let mut fields = serde_json::Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if fields.contains_key(&key) {
+                        return Err(serde::de::Error::custom("duplicate field"));
+                    }
+                    fields.insert(key, map.next_value::<Unique>()?.0);
+                }
+                Ok(Unique(Value::Object(fields)))
+            }
+
+            fn visit_seq<S: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: S,
+            ) -> Result<Unique, S::Error> {
+                let mut entries = Vec::new();
+                while let Some(value) = seq.next_element::<Unique>()? {
+                    entries.push(value.0);
+                }
+                Ok(Unique(Value::Array(entries)))
+            }
+
+            fn visit_str<E>(self, s: &str) -> Result<Unique, E> {
+                Ok(Unique(s.into()))
+            }
+            fn visit_bool<E>(self, b: bool) -> Result<Unique, E> {
+                Ok(Unique(b.into()))
+            }
+            fn visit_i64<E>(self, n: i64) -> Result<Unique, E> {
+                Ok(Unique(n.into()))
+            }
+            fn visit_u64<E>(self, n: u64) -> Result<Unique, E> {
+                Ok(Unique(n.into()))
+            }
+            fn visit_f64<E>(self, n: f64) -> Result<Unique, E> {
+                Ok(Unique(n.into()))
+            }
+            fn visit_unit<E>(self) -> Result<Unique, E> {
+                Ok(Unique(Value::Null))
+            }
         }
+        d.deserialize_any(Visitor)
+    }
+}
 
-        fn visit_map<M: serde::de::MapAccess<'de>>(self, map: M) -> Result<T, M::Error> {
-            T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+fn only(value: &Value, keys: &[&str]) -> bool {
+    value
+        .as_object()
+        .is_some_and(|map| map.keys().all(|key| keys.contains(&key.as_str())))
+}
+
+fn valid_id(id: &Value) -> bool {
+    id.is_string() || id.is_i64() || id.is_u64()
+}
+
+fn nonempty(value: &Value) -> bool {
+    value.as_str().is_some_and(|s| !s.trim().is_empty())
+}
+
+fn negotiate(params: &Value) -> Result<&'static str, &'static str> {
+    let client = &params["clientInfo"];
+    if !only(
+        params,
+        &["protocolVersion", "capabilities", "clientInfo", "_meta"],
+    ) || !nonempty(&params["protocolVersion"])
+        || !params["capabilities"].is_object()
+        || !only(client, &["name", "version", "title", "websiteUrl", "icons"])
+        || !nonempty(&client["name"])
+        || !nonempty(&client["version"])
+        || ["title", "websiteUrl"]
+            .iter()
+            .any(|k| client.get(k).is_some_and(|v| !v.is_string()))
+        || client.get("icons").is_some_and(|v| !v.is_array())
+    {
+        return Err("invalid_request");
+    }
+    // Only the handshake revisions with structured tool results. Never trust
+    // clientInfo or capabilities for identity, authorization or audit data.
+    Ok(match params["protocolVersion"].as_str() {
+        Some("2025-06-18") => "2025-06-18",
+        _ => "2025-11-25",
+    })
+}
+
+pub fn parse_rpc_request(line: &[u8]) -> Result<RpcRequest, &'static str> {
+    if line.len() > MAX_MESSAGE_BYTES {
+        return Err("message_too_large");
+    }
+    let Unique(mut request) = serde_json::from_slice(line).map_err(|_| "invalid_request")?;
+    if !only(&request, &["jsonrpc", "id", "method", "params"]) || request["jsonrpc"] != "2.0" {
+        return Err("invalid_request");
+    }
+    let empty = Value::Object(Default::default());
+    let params = request.get("params").unwrap_or(&empty);
+    if !params.is_object() || params.get("_meta").is_some_and(|v| !v.is_object()) {
+        return Err("invalid_request");
+    }
+    let method = request["method"].as_str().ok_or("invalid_request")?;
+    if method == "notifications/initialized"
+        && request.get("id").is_none()
+        && only(params, &["_meta"])
+    {
+        return Ok(RpcRequest {
+            id: Value::Null,
+            method: RpcMethod::Initialized,
+        });
+    }
+    if !valid_id(&request["id"]) {
+        return Err("invalid_request");
+    }
+    let method = match method {
+        "initialize" if params == &empty => RpcMethod::Initialize(None),
+        "initialize" => RpcMethod::Initialize(Some(negotiate(params)?)),
+        "ping" if only(params, &["_meta"]) => RpcMethod::Ping,
+        "tools/list" if only(params, &["_meta"]) => RpcMethod::ListTools,
+        "tools/call"
+            if only(params, &["name", "arguments", "_meta"])
+                && params["name"] == "history_read_selected" =>
+        {
+            let args = params.get("arguments").unwrap_or(&empty);
+            if !only(args, &["limit"]) {
+                return Err("invalid_request");
+            }
+            let limit = match args.get("limit") {
+                None => MAX_PAGE,
+                Some(v) => v
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| (1..=MAX_PAGE).contains(n))
+                    .ok_or("invalid_request")?,
+            };
+            RpcMethod::ReadSelected(limit)
         }
-    }
-    deserializer.deserialize_map(Object(std::marker::PhantomData))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireRequest {
-    jsonrpc: String,
-    id: Value,
-    method: String,
-    #[serde(default, deserialize_with = "object")]
-    params: Params,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-enum Params {
-    Empty {},
-    Call {
-        name: String,
-        #[serde(default, deserialize_with = "object")]
-        arguments: HistoryArgs,
-    },
-}
-
-impl Default for Params {
-    fn default() -> Self {
-        Self::Empty {}
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct HistoryArgs {
-    limit: usize,
-}
-
-impl Default for HistoryArgs {
-    fn default() -> Self {
-        Self { limit: MAX_PAGE }
-    }
+        "" | "ping" | "notifications/initialized" | "tools/list" | "tools/call" => {
+            return Err("invalid_request");
+        }
+        _ => return Err("method_not_found"),
+    };
+    Ok(RpcRequest {
+        id: request["id"].take(),
+        method,
+    })
 }
 
 #[derive(Debug, Serialize)]
@@ -544,29 +648,26 @@ pub struct RpcError {
     pub message: &'static str,
 }
 
-pub fn parse_rpc_request(line: &[u8]) -> Result<RpcRequest, &'static str> {
-    if line.len() > MAX_MESSAGE_BYTES {
-        return Err("message_too_large");
-    }
-    let mut decoder = serde_json::Deserializer::from_slice(line);
-    let request: WireRequest = object(&mut decoder).map_err(|_| "invalid_request")?;
-    decoder.end().map_err(|_| "invalid_request")?;
-    let id = request.id;
-    if request.jsonrpc != "2.0" || !(id.is_string() || id.is_i64() || id.is_u64()) {
-        return Err("invalid_request");
-    }
-    let method = match (request.method.as_str(), request.params) {
-        ("initialize", Params::Empty {}) => RpcMethod::Initialize,
-        ("tools/list", Params::Empty {}) => RpcMethod::ListTools,
-        ("tools/call", Params::Call { name, arguments })
-            if name == "history_read_selected" && (1..=MAX_PAGE).contains(&arguments.limit) =>
-        {
-            RpcMethod::ReadSelected(arguments.limit)
-        }
-        ("" | "initialize" | "tools/list" | "tools/call", _) => return Err("invalid_request"),
-        _ => return Err("method_not_found"),
+// Recover only the correlation ID from an invalid message. Never forward or
+// reflect invalid parameters. Notifications have no corresponding response.
+pub fn protocol_error(line: &[u8]) -> Option<RpcResponse> {
+    let Ok(mut value) = serde_json::from_slice::<Value>(line) else {
+        return Some(rpc_error(Value::Null, -32700, "parse_error"));
     };
-    Ok(RpcRequest { id, method })
+    if value["jsonrpc"] != "2.0" || !nonempty(&value["method"]) {
+        return Some(rpc_error(Value::Null, -32600, "invalid_request"));
+    }
+    value.get("id")?;
+    if !valid_id(&value["id"]) || !only(&value, &["jsonrpc", "id", "method", "params"]) {
+        return Some(rpc_error(Value::Null, -32600, "invalid_request"));
+    }
+    let id = value["id"].take();
+    Some(match value["method"].as_str() {
+        Some("initialize" | "ping" | "tools/list" | "tools/call") => {
+            rpc_error(id, -32602, "invalid_params")
+        }
+        _ => rpc_error(id, -32601, "method_not_found"),
+    })
 }
 
 pub fn rpc_error(id: Value, code: i32, message: &'static str) -> RpcResponse {
@@ -603,6 +704,58 @@ pub fn advertised_tools() -> Value {
             }
         }]
     })
+}
+
+pub fn standard_tools() -> Value {
+    let mut list = advertised_tools();
+    let tool = &mut list["tools"][0];
+    tool["annotations"] = serde_json::json!({ "readOnlyHint": true, "openWorldHint": false });
+    tool["outputSchema"] = serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["items"],
+        "properties": {
+            "items": {
+                "type": "array", "minItems": 1, "maxItems": MAX_PAGE,
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["itemRef", "text"],
+                    "properties": {
+                        "itemRef": { "type": "string" },
+                        "text": { "type": "string" }
+                    }
+                }
+            }
+        }
+    });
+    list
+}
+
+pub fn tool_unavailable(id: Value) -> RpcResponse {
+    rpc_result(
+        id,
+        serde_json::json!({
+            "content": [{ "type": "text", "text": "mcp_unavailable" }],
+            "isError": true
+        }),
+    )
+}
+
+// The old client consumes the raw items object. Negotiated clients get the
+// same snapshot in both MCP representations, never a second database read.
+pub fn tool_result(response: RpcResponse) -> RpcResponse {
+    let Some(data) = response.result else {
+        return tool_unavailable(response.id);
+    };
+    rpc_result(
+        response.id,
+        serde_json::json!({
+            "content": [{ "type": "text", "text": data.to_string() }],
+            "structuredContent": data,
+            "isError": false
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -713,6 +866,77 @@ mod tests {
         }
         assert_eq!(log.records().count(), AUDIT_CAPACITY);
         assert_eq!(log.records().next().unwrap().at_ms, 7);
+    }
+
+    #[test]
+    fn handshake_ignores_untrusted_capabilities_and_negotiates_supported_versions() {
+        for (requested, selected) in [
+            ("2025-06-18", "2025-06-18"),
+            ("2025-11-25", "2025-11-25"),
+            ("2026-07-28", "2025-11-25"),
+        ] {
+            let frame = serde_json::json!({
+                "jsonrpc":"2.0", "id":"client-id", "method":"initialize",
+                "params":{"protocolVersion": requested, "clientInfo":{"name":"fixture","version":"1","title":"Local"},
+                    "capabilities":{"roots":{"listChanged":true},"experimental":{"test":{"approved":true}}},
+                    "_meta":{"progressToken":123}}
+            });
+            let request = parse_rpc_request(&serde_json::to_vec(&frame).unwrap()).unwrap();
+            assert_eq!(request.method, RpcMethod::Initialize(Some(selected)));
+            assert_eq!(request.id, "client-id");
+        }
+        for params in [
+            r#"{"protocolVersion":"x","capabilities":{}}"#,
+            r#"{"protocolVersion":"x","capabilities":[],"clientInfo":{"name":"x","version":"1"}}"#,
+            r#"{"protocolVersion":1,"capabilities":{},"clientInfo":{"name":"x","version":"1"}}"#,
+            r#"{"protocolVersion":"x","capabilities":{},"clientInfo":{"name":true,"version":"1"}}"#,
+            r#"{"protocolVersion":"x","capabilities":{"x":{"key":1,"key":2}},"clientInfo":{"name":"x","version":"1"}}"#,
+            r#"{"protocolVersion":"x","capabilities":{},"clientInfo":{"name":"x","version":"1"},"approved":true}"#,
+        ] {
+            let frame =
+                format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{params}}}"#);
+            assert!(parse_rpc_request(frame.as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn notifications_are_idless_and_never_execute_tools() {
+        for notice in [
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}"#,
+        ] {
+            assert_eq!(
+                parse_rpc_request(notice.as_bytes()).unwrap().method,
+                RpcMethod::Initialized
+            );
+        }
+        for invalid in [
+            r#"{"jsonrpc":"2.0","id":null,"method":"notifications/initialized"}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"notifications/initialized"}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{"approved":true}}"#,
+            r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"history_read_selected"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"forged"}}"#,
+        ] {
+            assert!(parse_rpc_request(invalid.as_bytes()).is_err());
+        }
+        assert!(protocol_error(br#"{"jsonrpc":"2.0","method":"notifications/unknown"}"#).is_none());
+    }
+
+    #[test]
+    fn protocol_errors_preserve_ids_without_reflecting_input() {
+        for (message, code) in [
+            (r#"{"jsonrpc":"2.0","id":1,"method":"private"}"#, -32601),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"private"}}"#,
+                -32602,
+            ),
+        ] {
+            let reply = protocol_error(message.as_bytes()).unwrap();
+            assert_eq!(reply.id, 1);
+            assert_eq!(reply.error.as_ref().unwrap().code, code);
+            assert!(!serde_json::to_string(&reply).unwrap().contains("private"));
+        }
+        assert_eq!(protocol_error(b"{").unwrap().error.unwrap().code, -32700);
     }
 
     #[test]

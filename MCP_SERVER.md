@@ -14,7 +14,9 @@
 
 - [本地传输](native/src/lib.rs)使用数据目录下的 `mcp/clipferry.sock`。目录权限 `0700`，套接字权限 `0600`。Linux 通过 `SO_PEERCRED`、macOS 通过 `getpeereid` 核对两端的有效用户，随后进行一次连接挑战，每条请求检查会话。没有 TCP 监听，不复用 LAN。
 - 同用户核验无法证明具体客户端的来源或离线策略。确认框提示客户端可能继续处理数据。尚未验证程序签名、登录会话切换、锁屏自动撤权或第三方客户端断网。只用合成文本做内部验证。
-- [协议解析器](native/src/mcp.rs)接受每行一条 UTF-8 JSON-RPC 2.0 消息。当前子集只有无参数或空对象参数的 `initialize`、`tools/list` 和只读 `tools/call`。返回的版本标识为 `2026-07-28`。尚未实现完整版本协商、`server/discover` 或客户端初始化通知，不能据此推断与任一 SDK 互通。
+- [协议解析器](native/src/mcp.rs)接受每行一条 UTF-8 JSON-RPC 2.0 消息。按[握手流程](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)发送含 `protocolVersion`、`capabilities`、`clientInfo` 的 `initialize`。支持 `2025-11-25` 和 `2025-06-18`，其他请求版本回复 `2025-11-25`，由客户端决定是否继续。随后发送无 ID 的 `notifications/initialized`，不要等回复。支持 `ping`、`tools/list` 和只读 `tools/call`。客户端声明不参与授权。
+- 空参数或省略参数的旧 `initialize` 保留原标识 `2026-07-28`、免初始化通知、原始 `result.items` 和原错误行为。此标识仅用于兼容。尚未实现[无状态协议](https://modelcontextprotocol.io/specification/2026-07-28/changelog)，`server/discover` 探测返回 `-32601`，可在同一连接改用握手。
+- 协商后按[工具结果规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)返回 `isError: false`、`structuredContent.items` 和包含同一 JSON 的单个文本块。清单声明输入、输出 schema 和只读标记。无选集、拒绝、超时、版本失效、敏感及序列化后超限均整批返回 `isError: true` 与固定文本 `mcp_unavailable`，不含结构化正文。未完成握手及会话撤权分别返回 `-32000 not_initialized`、`-32000 mcp_unavailable`。解析、请求、方法、参数错误分别用 `-32700`、`-32600`、`-32601`、`-32602`。未知工具或非法参数不转发，协商后可继续调用。无端点时桥退出 3，输入帧超限或不完整退出 2。
 - 试点上限为手选 20 条、每次按手选顺序取前 1 至 10 条，省略 `limit` 时取至多 10 条。单条正文最多 8 KiB，单行协议内容最多 64 KiB，确认窗口为 60 秒。只返回随机 `itemRef` 与纯文本 `text`。无搜索、分页、二次按引用取值或自动续权。
 
 ### 客户端配置示例

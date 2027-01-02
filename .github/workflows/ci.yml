@@ -79,10 +79,11 @@ jobs:
       - name: Run focused tests and build the internal app without signing
         working-directory: native
         run: |
-          cargo test --locked --lib --features tauri/custom-protocol -- portable_flag_separates_history_and_pairings macos_ update::tests ocr::tests
+          cargo test --locked --lib --features tauri/custom-protocol -- portable_flag_separates_history_and_pairings macos_ update::tests ocr::tests mcp
           swiftc tests/macos-offer.swift -o "$RUNNER_TEMP/offer"
           cargo test --locked --lib --features tauri/custom-protocol private_board_cross_process -- --ignored --nocapture
           cargo build --locked --features tauri/custom-protocol
+          python3 tests/mcp_stdio_smoke.py target/debug/clipferry-mcp
           node ../ui/node_modules/@tauri-apps/cli/tauri.js bundle --ci --debug --bundles app --no-sign --no-binary-patching
           git diff --exit-code -- Cargo.lock
       - name: Inspect bundle metadata and nested executables offline

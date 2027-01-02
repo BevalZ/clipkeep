@@ -289,4 +289,99 @@ mod tests {
         });
         assert_eq!(prompts.into_inner(), 2);
     }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn negotiated_session_requires_notice_then_returns_atomic_tool_results() {
+        use std::io::BufReader;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let (dir, core, _) = fixture();
+        let text = "selected line\n\"quoted\"";
+        let selected = add(&core, text);
+        let _other = add(&core, "hidden text");
+        let listener = mcp::bind_local_listener(dir.path()).unwrap();
+        let mut stream = UnixStream::connect(dir.path().join("mcp/clipferry.sock")).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut read = || {
+            let mut frame = Vec::new();
+            assert!(mcp::read_frame(&mut reader, &mut frame).unwrap());
+            serde_json::from_slice::<serde_json::Value>(&frame).unwrap()
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                crate::handle_mcp_connection(&core, peer, |prompt| {
+                    core.mcp
+                        .lock()
+                        .unwrap()
+                        .approve(&prompt.request_id, 2)
+                        .unwrap();
+                    true
+                })
+            });
+            let auth = json!({"kind":"auth","challenge":read()["challenge"]});
+            crate::write_mcp_line(&mut stream, &auth).unwrap();
+            assert_eq!(read()["ok"], true);
+            let mut send = |message| crate::write_mcp_line(&mut stream, &message).unwrap();
+            let call = |id| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"history_read_selected"}});
+            send(call(0));
+            assert_eq!(read()["error"]["message"], "not_initialized");
+            send(
+                json!({"jsonrpc":"2.0","id":"init","method":"initialize","params":{
+                    "protocolVersion":"2025-11-25","clientInfo":{"name":"offline","version":"1"},"capabilities":{}
+                }}),
+            );
+            let init = read();
+            assert_eq!(init["id"], "init");
+            assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+            send(call(1));
+            assert_eq!(read()["error"]["message"], "not_initialized");
+            send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+            send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+            let list = read();
+            assert_eq!(list["id"], 2);
+            assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 1);
+            assert_eq!(
+                list["result"]["tools"][0]["annotations"]["readOnlyHint"],
+                true
+            );
+            send(call(3));
+            let unavailable = read();
+            assert_eq!(
+                unavailable["result"],
+                json!({"content":[{"type":"text","text":"mcp_unavailable"}],"isError":true})
+            );
+            core.select_mcp_history(vec![selected]).unwrap();
+            send(call(4));
+            let result = read()["result"].take();
+            assert_eq!(result["isError"], false);
+            let data = &result["structuredContent"];
+            let reference = data["items"][0]["itemRef"].as_str().unwrap();
+            assert!(reference.starts_with("item-"));
+            assert_eq!(data, &json!({"items":[{"itemRef":reference,"text":text}]}));
+            assert_eq!(
+                result["content"],
+                json!([{"type":"text","text":data.to_string()}])
+            );
+            let ids = (0..5)
+                .map(|i| {
+                    add(
+                        &core,
+                        &format!("{}{}", "x".repeat(mcp::MAX_TEXT_BYTES - 1), i),
+                    )
+                })
+                .collect();
+            core.select_mcp_history(ids).unwrap();
+            send(call(5));
+            assert_eq!(read()["result"], unavailable["result"]);
+            send(json!({"jsonrpc":"2.0","id":6,"method":"ping"}));
+            assert_eq!(read(), json!({"jsonrpc":"2.0","id":6,"result":{}}));
+            stream.shutdown(std::net::Shutdown::Both).unwrap();
+        });
+    }
 }

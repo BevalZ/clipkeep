@@ -102,11 +102,16 @@ function scan({api, native, db, store, activity, mcp, history}) {
     requireThat(!signatures[key], "Duplicate MCP tool " + key);
     signatures[key] = Object.keys(tool.inputSchema.properties).sort().join(" ");
   }
-  records.Protocol = [...block(native, /"protocolVersion":([\s\S]*?)\n            \}\),/)
-    .matchAll(/^                "(\w+)":/gm)].map(m => m[1]).concat(Object.keys(registry)).join(" ");
-  records.Protocol = "protocolVersion " + records.Protocol;
+  const init = block(native, /serde_json::json!\(\{\s*("protocolVersion":[\s\S]*?)\n\s*\}\),/);
+  records.Protocol = [...init.matchAll(/^\s*"(\w+)":/gm)].map(m => m[1]).concat(Object.keys(registry)).join(" ");
   records.SelectedText = [...block(history, /items\.push\(serde_json::json!\(\{([^}]+)\}/)
     .matchAll(/"(\w+)"\s*:/g)].map(m => m[1]).join(" ");
+  const output = block(mcp, /tool\["outputSchema"\] = serde_json::json!\(([\s\S]*?)\);/);
+  const schema = JSON.parse(output.replace(/\bMAX_PAGE\b/g, block(mcp, /const MAX_PAGE: usize = (\d+);/)));
+  const item = schema.properties.items.items;
+  signatures["tool.history_read_selected.output"] = sorted(Object.keys(item.properties)).join(" ");
+  requireThat(sorted(item.required).join(" ") === signatures["tool.history_read_selected.output"] &&
+    item.additionalProperties === false && schema.additionalProperties === false, "Review MCP output schema");
   signatures["mcp.methods"] = [...block(mcp, /pub enum RpcMethod \{([^}]+)/)
     .matchAll(/^\s*(\w+)/gm)].map(m => m[1]).join(" ");
   return {signatures, records};
@@ -147,6 +152,9 @@ if (process.argv.includes("--observed")) {
 
 const catalog = JSON.parse(read("ai-coverage.json"));
 const errors = [];
+if (observed.signatures["tool.history_read_selected.output"] !== sorted(words(observed.records.SelectedText)).join(" ")) {
+  errors.push("SelectedText differs from the advertised MCP output");
+}
 compare(catalog, observed, errors);
 const {signatures, records, protectedFields, tests, platforms, status} = catalog;
 const operations = [], fields = new Map(), classified = new Set();
