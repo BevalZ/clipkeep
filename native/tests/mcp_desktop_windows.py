@@ -89,7 +89,16 @@ def check_other_logon():
     # Use the exact live route so a missing marker cannot explain the denial.
     marker, = DATA.glob(".clipferry-mcp-*")
     key = marker.name.removeprefix(".clipferry-mcp-")
-    suffix = int.from_bytes(marker.read_bytes(), "little")
+    # Like the bridge, share the desktop's pending delete-on-close operation.
+    sharing = win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE | win32con.FILE_SHARE_DELETE
+    route = win32file.CreateFile(str(marker), win32con.GENERIC_READ, sharing, None,
+                                 win32con.OPEN_EXISTING, 0, None)
+    try:
+        status, data = win32file.ReadFile(route, 16)
+        assert status == 0 and len(data) == 16
+        suffix = int.from_bytes(data, "little")
+    finally:
+        route.Close()
     pipe = rf"\\.\pipe\ClipFerry-{key}-{suffix:032x}"
     account = "cf" + secrets.token_hex(6)
     password = "Aa1!" + secrets.token_urlsafe(24)
@@ -104,13 +113,7 @@ def check_other_logon():
             win32security.ImpersonateLoggedOnUser(token)
             try:
                 assert win32api.GetUserName() == account
-                handle = win32file.CreateFile(pipe, win32con.GENERIC_READ, 0, None,
-                                              win32con.OPEN_EXISTING, win32con.SECURITY_SQOS_PRESENT, None)
-            except win32file.error as exc:
-                assert exc.winerror == winerror.ERROR_ACCESS_DENIED, exc.winerror
-            else:
-                handle.Close()
-                raise AssertionError("another logon could open the live pipe")
+                expect_pipe_denied(pipe)
             finally:
                 win32security.RevertToSelf()
         finally:
@@ -118,6 +121,17 @@ def check_other_logon():
     finally:
         win32net.NetUserDel(None, account)
     print("PASS separate local user and logon denied at pipe open")
+
+
+def expect_pipe_denied(pipe):
+    try:
+        handle = win32file.CreateFile(pipe, win32con.GENERIC_READ, 0, None,
+                                      win32con.OPEN_EXISTING, win32con.SECURITY_SQOS_PRESENT, None)
+    except win32file.error as exc:
+        assert exc.winerror == winerror.ERROR_ACCESS_DENIED, exc.winerror
+    else:
+        handle.Close()
+        raise AssertionError("another logon could open the live pipe")
 
 
 async def toggle(enabled):
