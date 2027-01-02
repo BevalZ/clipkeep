@@ -9,6 +9,11 @@ pub const EGL_DIRS: &str = "__EGL_VENDOR_LIBRARY_DIRS";
 pub static SKIP_EGL: LazyLock<bool> = LazyLock::new(|| software_x11(|k| std::env::var_os(k)));
 
 fn software_x11(get: impl Fn(&str) -> Option<OsString>) -> bool {
+    // The WebKit shipped in an AppImage still needs an EGL display for
+    // software rendering. Let the vendor loader find Mesa in that process.
+    if get("APPIMAGE").is_some() || get("APPDIR").is_some() {
+        return false;
+    }
     let forced = get("LIBGL_ALWAYS_SOFTWARE").is_some_and(|value| {
         value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
     });
@@ -35,6 +40,8 @@ mod tests {
         let soft = ("LIBGL_ALWAYS_SOFTWARE", "1");
         let x = ("DISPLAY", ":1");
         assert!(check(&[soft, x]));
+        assert!(!check(&[soft, x, ("APPIMAGE", "/tmp/ClipFerry.AppImage")]));
+        assert!(!check(&[soft, x, ("APPDIR", "/tmp/squashfs-root")]));
         assert!(check(&[
             ("LIBGL_ALWAYS_SOFTWARE", "TRUE"),
             ("GDK_BACKEND", "x11")

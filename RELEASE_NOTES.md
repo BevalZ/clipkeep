@@ -21,7 +21,7 @@ APK 沿用原签名，覆盖升级时自动迁移旧数据库。分组只保存�
 
 Windows、Linux 和 macOS 共用分组目录，展开后可搜索，拖到高亮的目标分组后松开即可归组。Windows 保留 v0.24.0 的自定义 Combo。Windows 文件未作 Authenticode 签名。
 
-- **Linux**　在 X11 可从设置开启本机记录，选中内容复制后请手动粘贴。Wayland 和 XWayland 不支持后台记录、全局快捷键和模拟粘贴。
+- **Linux**　AppImage 在强制软件渲染的 X11 会话中保留 EGL 驱动发现，避免面板空白。在 X11 可从设置开启本机记录，选中内容复制后请手动粘贴。Wayland 和 XWayland 不支持后台记录、全局快捷键和模拟粘贴。
 - **macOS**　目标系统为 macOS 12 及以上的 Apple Silicon 机型。未使用 Developer ID 签名。默认关闭剪贴板记录和模拟粘贴，按需在设置中开启。模拟粘贴需要辅助功能权限。
 
 ---
