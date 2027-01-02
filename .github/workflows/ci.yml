@@ -3,6 +3,12 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      macos_26:
+        description: Use macOS 26 for the Apple Silicon checks (default macOS 15)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,7 +57,7 @@ jobs:
           python ui/tests/ocr_smoke.py
 
   macos:
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_26 && 'macos-26' || 'macos-15' }}
     timeout-minutes: 18
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
