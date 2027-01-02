@@ -1,6 +1,21 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2027-01-02（UTC）。Windows x64 [v0.23.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.23.0) 已正式发布。[公开下载与 Windows 实窗核验](#v0230-正式发布核验)通过，覆盖粘贴 Combo、多选删除和撤销。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[P4 Windows 短测](#p4-windows-短测)已完成，唤起仍有退化风险。[P6 列表查询与正文匹配](#p6-列表查询与正文匹配)已完成。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。[更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+更新于 2027-01-02（UTC）。Windows x64 [v0.24.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.24.0) 已正式发布。安装版和便携版均通过[分组目录拖放验收](#v0240-分组目录拖放验收)。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[P4 Windows 短测](#p4-windows-短测)已完成，唤起仍有退化风险。[P6 列表查询与正文匹配](#p6-列表查询与正文匹配)已完成。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。[更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+
+## v0.24.0 分组目录拖放验收
+
+2027-01-02 14:09 UTC，[Windows 实窗验收 53308142095](https://github.com/BevalZ/clipkeep/actions/runs/53308142095) 首轮通过 2/2。此前交接中待验的四项均已完成。[安装版](https://github.com/BevalZ/clipkeep/actions/runs/53308142095/job/165088971775)和[便携版](https://github.com/BevalZ/clipkeep/actions/runs/53308142095/job/165088971434)各用一台隔离的 GitHub 托管 Windows Server 2025 桌面，运行公开 v0.24.0 与 WebView2。[验收脚本 301b74f](https://github.com/BevalZ/clipkeep/blob/301b74f487e04f6cf406cd3d923499dce4d210a2/native/tests/groups_qa.py)仅在 QA 分支。应用未重新构建，发布和标签仍指向 [c18d87b](https://github.com/BevalZ/clipkeep/commit/c18d87b01de59d24e1687012a368cd3067748d20)。
+
+两台桌面分别从[公开发布页](https://github.com/BevalZ/clipkeep/releases/tag/v0.24.0)下载安装包、便携包及 `SHA256SUMS`，启动前核对[文件大小、摘要和安装后的程序](https://github.com/BevalZ/clipkeep/blob/301b74f487e04f6cf406cd3d923499dce4d210a2/native/tests/notes_inputs.json)。本机另行匿名下载，3 份文件与发布时留存的副本逐字节一致，严格校验通过 2/2。
+
+| 验收项 | 安装版与便携版的实测结果 |
+| --- | --- |
+| 卡片移入 | 从剪贴板拖入 3 张卡片，再将 `orbit atlas` 从 `inbox` 拖到 `project`。悬停时目标高亮，松手后仅该卡片换组。原组剩 1 张，目标组有 2 张，另 1 张仍未分组。重启后归属不变。 |
+| 取消不移动 | 拖到 `project` 后按 Esc，鼠标松开前目标栏已消失。另一次移出目标栏，在面板空白处松手。两种操作均保留原归属，列表区域与拖动前逐像素一致。 |
+| 展开与缩进 | 400×600 窗口内每组一行，收起后没有卡片。展开一组时另一组保持收起。目录名称按钮左缘在 x=13，卡片左缘在 x=34，右移 21 像素，首卡上缘距按钮底部 4 像素。 |
+| 组内搜索 | 目录输入 `proj` 只剩 `project`，展开后清空目录筛选。搜 `orbit` 只见 `orbit atlas`，保留查询切至 `inbox` 只见 `orbit cobalt`，全部记录另含未分组的 `orbit dune`。搜 `cedar` 在 `inbox` 为 0 条，切到全部记录只见 `cedar beacon`。 |
+
+**证据**　[安装版 ZIP](https://github.com/BevalZ/clipkeep/actions/runs/53308142095/artifacts/18470290566) 和[便携版 ZIP](https://github.com/BevalZ/clipkeep/actions/runs/53308142095/artifacts/18468954006) 的大小和 SHA-256 均匹配 Actions。52 张窗口截图均能解码，两份 `observations.json` 的 25 个步骤逐项一致。通过 Windows UI Automation 读取控件和坐标，只读核对 SQLite 中的卡片 ID、归属及额外分组。未触发粘贴，原生输入框内容和剪贴板序号均未变化。本机材料在 `artifacts/v0.24.0-qa/groups/53308142095/`。本次使用自动键鼠输入和 4 条合成文本，未覆盖物理键鼠、图片卡片或其他显示缩放比例。
 
 ## 后续会话的开发与验证方式
 
