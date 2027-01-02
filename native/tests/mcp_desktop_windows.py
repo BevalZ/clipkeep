@@ -15,6 +15,7 @@ import win32file
 import win32gui
 import win32net
 import win32netcon
+import win32pipe
 import win32process
 import win32security
 import winerror
@@ -85,7 +86,7 @@ def command(bridge):
     return [bridge, "--stdio"]
 
 
-def check_other_logon():
+def live_pipe():
     # Use the exact live route so a missing marker cannot explain the denial.
     marker, = DATA.glob(".clipferry-mcp-*")
     key = marker.name.removeprefix(".clipferry-mcp-")
@@ -99,7 +100,10 @@ def check_other_logon():
         suffix = int.from_bytes(data, "little")
     finally:
         route.Close()
-    pipe = rf"\\.\pipe\ClipFerry-{key}-{suffix:032x}"
+    return rf"\\.\pipe\ClipFerry-{key}-{suffix:032x}"
+
+
+def check_other_logon(pipe):
     account = "cf" + secrets.token_hex(6)
     password = "Aa1!" + secrets.token_urlsafe(24)
     win32net.NetUserAdd(None, 1, {
@@ -134,6 +138,27 @@ def expect_pipe_denied(pipe):
         raise AssertionError("another logon could open the live pipe")
 
 
+async def check_non_bridge(pipe):
+    # This process shares the desktop's user and logon, but isn't its bridge.
+    # The open must succeed and the desktop must close it before any challenge.
+    handle = win32file.CreateFile(pipe, win32con.GENERIC_READ | win32con.GENERIC_WRITE,
+                                  0, None, win32con.OPEN_EXISTING, win32con.SECURITY_SQOS_PRESENT, None)
+    try:
+        def closed():
+            try:
+                _, available, _ = win32pipe.PeekNamedPipe(handle, 1)
+            except win32pipe.error as exc:
+                assert exc.winerror in (winerror.ERROR_BROKEN_PIPE, winerror.ERROR_PIPE_NOT_CONNECTED)
+                return True
+            assert available == 0, "non-bridge received a challenge"
+            return False
+
+        await until(closed, "desktop must reject a non-bridge before the handshake", 3)
+    finally:
+        handle.Close()
+    print("PASS same logon, non-bridge disconnected before challenge")
+
+
 async def toggle(enabled):
     await activate("设置")
     await activate(SWITCH)
@@ -141,7 +166,9 @@ async def toggle(enabled):
     await activate("返回 (Esc)")
     await until(lambda: control("设置"), "back to history")
     if enabled:
-        check_other_logon()
+        pipe = live_pipe()
+        check_other_logon(pipe)
+        await check_non_bridge(pipe)
 
 
 def capture(text):

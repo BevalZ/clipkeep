@@ -469,6 +469,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn simultaneous_profiles_route_independently_in_the_same_logon() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let mut a = Listener::bind(first.path()).unwrap();
+        let mut b = Listener::bind(second.path()).unwrap();
+        let marker = Scope::new(second.path()).unwrap().marker;
+        let route = std::fs::read(&marker).unwrap();
+
+        // Connect in reverse order, with both listeners live and the same
+        // user, logon, session and program directory on each end.
+        let client_b = connect_profile(second.path()).unwrap();
+        let client_a = connect_profile(first.path()).unwrap();
+        let peer_a = a.try_accept().unwrap();
+        let peer_b = b.try_accept().unwrap();
+        for peer in [&peer_a, &peer_b] {
+            assert!(peer_is_current_user(peer));
+            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        }
+        (&client_a).write_all(b"A").unwrap();
+        (&client_b).write_all(b"B").unwrap();
+        let mut byte = [0];
+        (&peer_a).read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"A");
+        (&peer_b).read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"B");
+
+        drop(a);
+        assert!(connect_profile(first.path()).is_err());
+        assert_eq!(std::fs::read(&marker).unwrap(), route);
+        (&client_b).write_all(b"C").unwrap();
+        (&peer_b).read_exact(&mut byte).unwrap();
+        assert_eq!(&byte, b"C");
+        let _new_client = connect_profile(second.path()).unwrap();
+        assert!(peer_is_current_user(&b.try_accept().unwrap()));
+        drop(b);
+        assert!(!marker.exists());
+    }
+
+    #[test]
     fn profiles_are_isolated_and_reenable_replaces_the_route() {
         let first = tempfile::tempdir().unwrap();
         let second = tempfile::tempdir().unwrap();
@@ -521,15 +560,24 @@ mod tests {
         for (pipe, server) in [(&client, false), (&peer, true)] {
             let handle = pipe.pipe.borrow().as_raw_handle();
             let mut expected = Identity::current().unwrap();
-            assert!(verify_identity(handle, server, &expected).is_ok());
+            let rejected = |identity: &Identity| {
+                assert_eq!(
+                    verify_identity(handle, server, identity)
+                        .unwrap_err()
+                        .kind(),
+                    io::ErrorKind::PermissionDenied
+                );
+            };
+            verify_identity(handle, server, &expected).unwrap();
             expected.user.push('0');
-            assert!(verify_identity(handle, server, &expected).is_err());
+            rejected(&expected);
             expected.user.pop();
             expected.logon.push('0');
-            assert!(verify_identity(handle, server, &expected).is_err());
+            rejected(&expected);
             expected.logon.pop();
             expected.session ^= 1;
-            assert!(verify_identity(handle, server, &expected).is_err());
+            rejected(&expected);
+            verify_identity(handle, server, &Identity::current().unwrap()).unwrap();
         }
     }
 
