@@ -147,6 +147,19 @@ mod windows_probe {
                 win::force_foreground(window);
                 Ok(json!(focus::owns_foreground()))
             }
+            "all_text" => Ok(json!(state.fields.iter().map(|&w|text(w as HWND)).collect::<Vec<_>>())),
+            "double_v" | "single_v" | "repeat_v" => {
+                let mut keys = vec![(0x11, false), (0x56, false)];
+                if command == "repeat_v" { keys.push((0x56, false)); }
+                keys.push((0x56, true));
+                if command == "double_v" { keys.extend([(0x56, false),(0x56, true)]); }
+                keys.push((0x11, true));
+                let inputs = keys.into_iter().map(|(vk, up)| INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, ..Default::default() } },
+                }).collect::<Vec<_>>();
+                Ok(json!(unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) } == inputs.len() as u32))
+            }
             "hotkey" => {
                 let keys = [(0x11, false), (0x12, false), (0x56, false), (0x56, true), (0x12, true), (0x11, true)];
                 let inputs = keys.map(|(vk, up)| INPUT {
@@ -160,6 +173,8 @@ mod windows_probe {
                     Some("enter") => &[13],
                     Some("escape") => &[27],
                     Some("copy-only") => &[0x10, 13],
+                    Some("delete") => &[0x2E],
+                    Some("undo") => &[0x11, 0x5A],
                     Some("ctrl-number") => &[0x11, 0x31],
                     _ => return Err("unsupported fixture input".into()),
                 };
@@ -186,6 +201,12 @@ mod windows_probe {
                     } },
                 };
                 Ok(json!(unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) } == 1))
+            }
+            "status3" => {
+                let foreground = unsafe { GetForegroundWindow() } == window;
+                let focused = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus() };
+                let field = state.fields.iter().position(|&hwnd| hwnd == focused as usize);
+                Ok(json!({"foreground":foreground,"field":field}))
             }
             "status" => {
                 let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
@@ -403,7 +424,7 @@ mod windows_probe {
                 if target { 50 } else { 650 },
                 100,
                 480,
-                220,
+                285,
                 null_mut(),
                 null_mut(),
                 null_mut(),
@@ -417,7 +438,7 @@ mod windows_probe {
             }
         }
         let mut fields = Vec::new();
-        for i in 0..2 {
+        for i in 0..3 {
             let field = unsafe {
                 CreateWindowExW(
                     WS_EX_CLIENTEDGE,
@@ -479,6 +500,15 @@ mod windows_probe {
                     && windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) < 0
                 {
                     STATE.with(|cell| cell.borrow_mut().paste_count += 1);
+                }
+                if message.message == WM_KEYDOWN && message.wParam == 9 {
+                    STATE.with(|cell| {
+                        let state = cell.borrow();
+                        let next = state.fields[(state.fields.iter().position(|&hwnd| hwnd == message.hwnd as usize).unwrap()+1)%3] as HWND;
+                        SetFocus(next);
+                        SendMessageW(next, 0x00B1, 1, 1);
+                    });
+                    continue;
                 }
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
