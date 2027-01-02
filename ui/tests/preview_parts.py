@@ -181,9 +181,11 @@ def check_preview_parts(page, calls):
     press('Home')
     page.wait_for_function("document.activeElement.scrollTop === 0")
     press('End')
+    # The penultimate animation frame can still be one pixel short of the
+    # position that Alt will save. Sample only once the full scroll is complete.
     page.wait_for_function("""() => {
       const el = document.activeElement;
-      return el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+      return el.scrollTop + el.clientHeight >= el.scrollHeight;
     }""")
     original = content.evaluate('el=>el.scrollTop')
     press('Alt')
@@ -221,7 +223,8 @@ def check_preview_parts(page, calls):
     assert calls('write_clipboard_text')[-1] == {'text':'条目79'}
     press('Alt')
     expect(content).to_be_visible()
-    assert content.evaluate('el=>el.scrollTop') == original > 0
+    restored = content.evaluate('el=>el.scrollTop')
+    assert restored == original > 0, (original, restored)
     press('Alt')
     expect(pick).to_have_count(80)
     page.evaluate('qa.emit("window-hidden")')
