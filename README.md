@@ -2,7 +2,7 @@
   <img src="assets/brand/clipferry-512.png" width="96" alt="拾贴的蓝绿色双页纸飞机图标">
 </p>
 <h1 align="center">拾贴 ClipFerry</h1>
-<p align="center">在 Windows、Linux、macOS 和 Android 上整理复制过的文字和图片。</p>
+<p align="center">在 Windows、Linux 和 Android 上整理复制过的文字和图片。</p>
 <p align="center">
   <a href="https://github.com/BevalZ/clipkeep/releases/latest">下载最新版本</a> ·
   <a href="#开始使用">按平台选择安装包</a> ·
@@ -36,21 +36,20 @@
 
 ## 开始使用
 
-**v0.24.1**　历史和分组保存在本机，无需注册账号。收起目录时可搜组名，展开后只搜当前组。桌面上把卡片拖到目标分组，Android 上长按记录选「移动到分组」。跨设备传送只发送文字或图片。[Android 分组操作](android/README.md#整理分组)
+**v0.24.1**　已提供 Windows、Linux 和 Android 下载，macOS 暂缓发布。历史和分组保存在本机，无需注册账号。收起目录时可搜组名，展开后只搜当前组。桌面上把卡片拖到目标分组，Android 上长按记录选「移动到分组」。跨设备传送只发送文字或图片。[Android 分组操作](android/README.md#整理分组)
 
 | 平台 | 下载文件 | 第一次使用 |
 | --- | --- | --- |
 | Windows x64 安装版 | [clipkeep-0.24.1-windows-x64-setup.exe](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-windows-x64-setup.exe) | 安装后复制一段文字，按 `Win+V` 呼出面板，点击记录即可粘贴。支持应用内更新。 |
 | Windows x64 便携版 | [clipkeep-0.24.1-windows-x64-portable.exe](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-windows-x64-portable.exe) | 直接运行，点击托盘图标打开面板。更新时退出应用并替换程序文件。 |
 | Linux x64 | [deb](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-linux-x64.deb) · [AppImage](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-linux-x64.AppImage) | X11 可在设置开启本机记录。复制后请手动粘贴。Wayland 和 XWayland 不支持后台记录、全局快捷键或模拟粘贴。 |
-| macOS · Apple Silicon | [DMG](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-macos-arm64.dmg) | 目标系统为 macOS 12 及以上。仅 ad hoc 签名，无 Developer ID 和 Apple 公证，系统可能阻止打开。剪贴板记录和模拟粘贴默认关闭。 |
 | Android 9 及以上 | [clipkeep-0.24.1-android.apk](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-android.apk) | 复制内容后点「粘贴保存」，或从其他应用分享给拾贴。点记录复制，长按可预览、收藏、置顶或发送。 |
 
 Windows 需要 WebView2 Runtime，启动时会请求管理员权限，以便向管理员窗口粘贴。当前 Windows 发布包未做 Authenticode 签名。Android 的 `.aab` 用于商店分发，手机安装请选择 APK。部分历史版本只包含 Windows。校验文件 `SHA256SUMS` 随安装包提供。[全部版本](https://github.com/BevalZ/clipkeep/releases) · [Android 签名指纹](RELEASE_NOTES.md#安装包)
 
 **校验 Windows 下载**　在下载目录打开 PowerShell，运行 `Get-FileHash .\clipkeep-0.24.1-windows-x64-setup.exe -Algorithm SHA256`。便携版请改用对应文件名。将结果与[同版 SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/SHA256SUMS) 中同名文件的摘要逐位比较，忽略大小写。若不一致，请勿运行。
 
-**校验其他平台下载**　Linux 运行 `sha256sum 文件名`，macOS 运行 `shasum -a 256 文件名`，与上方清单逐位比较。
+**校验 Linux 下载**　运行 `sha256sum 文件名`，与上方清单逐位比较。
 
 **退回 Windows v0.17.0 前请[另存原始备份](#数据备份与升级)。** 旧版重新导出的备份会丢失已保存的图片文字。
 

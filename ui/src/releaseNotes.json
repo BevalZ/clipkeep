@@ -6,8 +6,8 @@
       "body": "电脑上拖动卡片归组，Android 上长按记录选「移动到分组」。收起目录搜组名，展开后只搜当前组。分组保存在各自设备上。"
     },
     {
-      "title": "Linux 和 macOS 也可下载",
-      "body": "Linux x64 提供 deb 和 AppImage，Apple Silicon 提供 DMG。Mac 版仅作临时签名，未经 Apple 公证，系统可能阻止打开。"
+      "title": "Linux x64 提供两种安装包",
+      "body": "可以选择 deb 或 AppImage。X11 可在设置开启本机记录，复制后请切回目标窗口手动粘贴。"
     }
   ]
 }

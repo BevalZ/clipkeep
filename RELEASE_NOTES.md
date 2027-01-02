@@ -1,13 +1,12 @@
-## 拾贴 ClipFerry v0.24.1 · 四端分组目录与 Android 组内搜索
+## 拾贴 ClipFerry v0.24.1 · Windows、Linux 和 Android 分组目录与组内搜索
 
 | 平台 | 下载 |
 | --- | --- |
 | Windows x64 | [安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-windows-x64-setup.exe) · [便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-windows-x64-portable.exe) |
 | Linux x64 | [deb](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-linux-x64.deb) · [AppImage](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-linux-x64.AppImage) |
-| macOS · Apple Silicon | [DMG](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-macos-arm64.dmg) · 仅 ad hoc 签名，未经 Apple 公证，系统可能阻止打开 |
 | Android 9 及以上 | [安装 APK](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-android.apk) · [商店分发 AAB](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-android.aab) · [签名信息](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/android-signature.txt) |
 
-下载后用 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/SHA256SUMS) 核对同名文件。
+macOS 暂缓发布，本版不含 DMG。下载后用 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/SHA256SUMS) 核对同名文件。
 
 ### Android 上整理文字和图片
 
@@ -19,10 +18,9 @@ APK 沿用原签名，覆盖升级时自动迁移旧数据库。分组只保存�
 
 ### 桌面版
 
-Windows、Linux 和 macOS 共用分组目录，展开后可搜索，拖到高亮的目标分组后松开即可归组。Windows 保留 v0.24.0 的自定义 Combo。Windows 文件未作 Authenticode 签名。
+Windows 和 Linux 共用分组目录，展开后可搜索，拖到高亮的目标分组后松开即可归组。Windows 保留 v0.24.0 的自定义 Combo。Windows 文件未作 Authenticode 签名。
 
 - **Linux**　AppImage 在强制软件渲染的 X11 会话中保留 EGL 驱动发现，避免面板空白。在 X11 可从设置开启本机记录，选中内容复制后请手动粘贴。Wayland 和 XWayland 不支持后台记录、全局快捷键和模拟粘贴。
-- **macOS**　目标系统为 macOS 12 及以上的 Apple Silicon 机型。未使用 Developer ID 签名。默认关闭剪贴板记录和模拟粘贴，按需在设置中开启。模拟粘贴需要辅助功能权限。
 
 ---
 
