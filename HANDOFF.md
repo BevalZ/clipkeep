@@ -10,6 +10,16 @@
 
 仓内已记录的长测命令仅供追溯。P4 阶段 1 的五场景百轮长测已按负责人指令提前终止，保留已采集数据，不续跑或补齐。文本、图片、已保存图片文字、设置各有两组完整对照，托盘仅有一组。托盘第二组基线只记录到第 10 轮，候选未测。
 
+## 右键菜单按 Del 后撤销
+
+2027-01-02 UTC。[修复和回归 `7b8ea00`](https://github.com/BevalZ/clipkeep/commit/7b8ea00c25973de7c93dbd31d6316a5c6e3ae541) 已推送到 `main`。版本保持 0.22.0，未改 Rust、schema 或协议，未打标签、未发布。
+
+- **复现**　在 `1f18b6c` 关闭 Delete 确认，搜索框留空。列表有 4 条合成记录，右键点击第 2 条后按 Del，剩下 1、3、4。5 秒内按 Ctrl+Z，`undo_delete` 请求为 0 次。开启确认后重复操作并确认删除，撤销请求为 1 次，恢复 4 条。
+- **修复**　原先跳过确认时，删除逻辑提前返回。菜单随记录消失，但仍处于打开状态，拦截了 Ctrl+Z。`requestDelete` 现在先调用 `closeMenus()`，再判断是否直接删除。
+- **短验**　Manjaro Linux x86_64，Chromium 161、Windows UA、340×380、模拟 Tauri IPC。[定向回归](ui/tests/batch_delete.py)新增的撤销次数断言在修复前失败。修复后右键点击第 3 条再按 Del，只留下 1、2、4。此场景及 Shift 连选、Alt 间隔选择、普通单删共 4/4 通过，按 Ctrl+Z 均只发出 1 次撤销请求并恢复原顺序。另用第 2 条验证确认开关，2/2 通过。`npm --prefix ui run build` 和 `python -B ui/tests/clipboard_actions_smoke.py` 均通过。
+- **[push CI 53299362677](https://github.com/BevalZ/clipkeep/actions/runs/53299362677)**　Windows、browser、storage、Android 4/4 通过。[浏览器日志](https://github.com/BevalZ/clipkeep/actions/runs/53299362677/job/165061459276)已核对新增撤销用例的 PASS 输出。[Windows 作业](https://github.com/BevalZ/clipkeep/actions/runs/53299362677/job/165061459178)的 Rust 测试 193 项通过、0 项失败、1 项忽略。12:52 UTC 核对时 macOS 排队、执行 0 步，按已知运行器容量问题记录，未等待或重跑。
+- **未覆盖**　未在 Windows WebView2 实窗、物理键盘或真实剪贴板库验证。未跑长测或大样本基准。
+
 ## Windows 列表多选删除
 
 2027-01-02 UTC。[修复与组件回归 `8f11895`](https://github.com/BevalZ/clipkeep/commit/8f1189524307697f22389010daea8a9aaf7fd550) 已推送到 `main`。只改列表前端和测试，保持 0.22.0，未改 Rust、schema 或协议，未打标签、未发布。
