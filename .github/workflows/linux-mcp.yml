@@ -1,0 +1,47 @@
+name: Linux MCP packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: linux-x64
+      - name: Install desktop, FUSE and offline client dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libayatana-appindicator3-dev libwebkit2gtk-4.1-dev libssl-dev \
+            libxdo-dev librsvg2-dev patchelf desktop-file-utils fuse3 libfuse2t64 \
+            python3-venv python3-gi gir1.2-atspi-2.0 at-spi2-core dbus-x11 \
+            xfwm4 xvfb xauth xdotool xclip fonts-noto-cjk
+          test -c /dev/fuse
+          cat /etc/os-release
+          uname -m
+      - name: Build internal candidates at one revision
+        run: |
+          git rev-parse HEAD
+          npm --prefix ui ci
+          bash scripts/package-linux.sh --target x86_64-unknown-linux-gnu
+          git diff --exit-code -- native/Cargo.lock
+      - name: Check launchers, offline SDK, removal and reinstall
+        run: bash native/tests/linux-mcp-packages.sh native/target/x86_64-unknown-linux-gnu/release/bundle
