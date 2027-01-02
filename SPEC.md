@@ -6,7 +6,7 @@
 
 Agent 应能发现当前平台的能力，了解哪些操作需要用户确认，并核对每次调用的结果。按操作族和字段路径分别统计覆盖情况。已登记、已实现、已在安装包上验证、已公开发布是四种不同的事实。
 
-当前只交付 P0 的本机只读工具 `history_read_selected`。下一项是 Linux 安装与移除验证。Windows 本机传输和 macOS 实包验证排在其后。扩大权限前停在 [§5.3 的对应决策](#53-需要另行授权的能力)。
+当前只交付 P0 的本机只读工具 `history_read_selected`。Linux 两种内部包已通过安装与移除验证。接下来实现 Windows 本机传输，再分别验证 Windows 和 macOS 安装包。扩大权限前停在 [§5.3 的对应决策](#53-需要另行授权的能力)。
 
 ## 2. 每个实现都要保持的约束
 
@@ -61,7 +61,18 @@ Rust 定向用例、旧客户端及协商客户端均须通过。改确认框时
 )
 ```
 
-[入口脚本](native/tests/mcp-client-smoke.sh)隔离 HOME、XDG、X11、D-Bus 和网络。[SDK 用例](native/tests/mcp_client_smoke.py)要求系统提供 `/usr/lib/at-spi2-registryd`。隔离失败就停止，不能改用日常桌面。解包通过仅证明包内程序可用，安装和卸载需另验。
+[入口脚本](native/tests/mcp-client-smoke.sh)隔离 HOME、XDG、X11、D-Bus 和网络。[SDK 用例](native/tests/mcp_client_smoke.py)从 `/usr/lib`、`/usr/libexec` 或 `/usr/lib/at-spi2-core` 查找 `at-spi2-registryd`。隔离失败就停止。解包通过只能证明包内程序可用。
+
+### 3.4 Linux 安装、移除与重装
+
+在 GitHub Actions 手动运行 [Linux MCP packages](.github/workflows/linux-mcp.yml)。确认目标提交已推到 `main`，核对返回的运行 ID 和 `headSha`。工作流只读仓库，不发布安装包。
+
+```sh
+gh workflow run linux-mcp.yml --ref main
+gh run list --workflow linux-mcp.yml --limit 1 --json databaseId,headSha,status
+```
+
+[验收脚本](native/tests/linux-mcp-packages.sh)只在一次性 Ubuntu x64 托管机运行。在两个新账号里分别测试 deb 和 AppImage。每个账号先断网再启动 X11，重装时沿用首次安装的资料。检查日志中的两个包摘要、桥路径、协议、重启及两轮移除结果。挂载失败须保留失败步骤，不能以解包代替。
 
 ## 4. 只读验收用例
 
@@ -93,7 +104,7 @@ Rust 定向用例、旧客户端及协商客户端均须通过。改确认框时
 
 **保存与重编 Combo 的验收**
 
-1. 用三条记录组一个 Combo，设置默认 `Tab`，第一处改为自定义文字「、」。保存后列表只新增一条可复用的 Combo，原记录不变。保存和打开编辑器都不触发粘贴。保留[原有一次性组合](GUIDE.md#用-combo-连续填写表单)。
+1. 用三条记录组一个 Combo，设置默认 `Tab`，第一处改为自定义文字「、」。保存后列表只新增一条可复用的 Combo，能从该条目再次复制，原记录不变。保存和打开编辑器都不触发粘贴。保留[原有一次性组合](GUIDE.md#用-combo-连续填写表单)。
 2. 收藏并加备注，重启后通过 `/fav` 和 `/note` 找回这一条。按空格还原成员、顺序、默认分隔与各位置的覆盖设置。改序后保存更新原条目，保留收藏与备注，重新使用时按新顺序执行。按 Esc 放弃修改后内容不变。
 3. [列表键盘操作](ui/src/App.vue)只对选中的 Combo 改派空格。普通文字和图片仍按原规则预览，输入框可输入空格。实现前明确源记录变更或删除时的处理，以及含图片或按键的组合如何复制。覆盖重启、失效提示与备份恢复，避免静默丢项或意外发键。
 
@@ -105,8 +116,8 @@ Rust 定向用例、旧客户端及协商客户端均须通过。改确认框时
 | --- | --- | --- | --- |
 | P0-1 | 已完成 | [桌面 API](ui/src/api.ts)、[Android 存储](android/app/src/main/java/com/clipkeep/android/ClipStore.java)与[界面](android/app/src/main/java/com/clipkeep/android/MainActivity.java)、Rust 注册表及工具 | §3.1 自检和 [CI](.github/workflows/ci.yml)报告未分类变化 |
 | P0-2 | 已完成 | [解析](native/src/mcp.rs)、[桌面会话](native/src/lib.rs)、[桥](native/src/bin/clipferry-mcp.rs)、[只读快照](native/src/mcp_history.rs)与[过期提示](ui/src/App.vue) | §3.2 与 §3.3 通过。[Linux 内部 deb 记录](MCP_SERVER.md#linux-隔离客户端回归)覆盖 R1 至 R6，边界由 Rust 补验 |
-| P0-3 | 进行中 | 用 P0-2 之后的同一提交构建 [Linux x64 deb、AppImage](scripts/package-linux.sh)。在可还原的 X11 测试机安装 deb，另用全新账号运行 AppImage | 先核对各包实际携带的桥和启动路径。每包执行 R1 至 R6、R8。记录安装、重装、移除和用户资料差异。缺桥或依赖时标明包型与失败步骤 |
-| P0-4 | 待执行 | 复用 P0-2 协议与授权。将 Unix 流和会话处理分开，为 Windows 增加本机命名管道。同步[桥](native/src/bin/clipferry-mcp.rs)、监听、[开关](native/src/settings.rs)和清单 | 在隔离 Windows 环境核对用户、登录会话及资料目录。错误用户、跨会话或跨资料连接不得取得数据。关闭时撤权。Unix 回归和 R1 至 R7 通过 |
+| P0-3 | 已完成 | 用 `08102f0` 构建 [Linux x64 deb、AppImage](scripts/package-linux.sh)。在可还原的 X11 测试机安装 deb，另用全新账号运行 AppImage | [Ubuntu 24.04.5 实包验收](MCP_SERVER.md#linux-安装移除与重装)通过 R1 至 R6、R8。各用随包桥，重装后资料不变、开关关闭，未继承选集和批准 |
+| P0-4 | 进行中 | 复用 P0-2 协议与授权。将 Unix 流和会话处理分开，为 Windows 增加本机命名管道。同步[桥](native/src/bin/clipferry-mcp.rs)、监听、[开关](native/src/settings.rs)和清单 | 在隔离 Windows 环境核对用户、登录会话及资料目录。错误用户、跨会话或跨资料连接不得取得数据。关闭时撤权。Unix 回归和 R1 至 R7 通过 |
 | P0-5 | 待执行 | P0-4 通过后检查 [NSIS 与便携包](scripts/package-windows.ps1)中桥的路径、版本和发现方式。分别使用独立资料 | 两种包各跑 R1 至 R8。并存时不能串库、串开关或沿用选集。验证替换、卸载和删除便携目录互不影响 |
 | P0-6 | 待执行 | 在隔离 Apple Silicon 账号挂载 [DMG](scripts/package-macos.sh)，从安装位置启动应用和包内桥 | 检查套接字权限，运行 R1 至 R8。把真实 SDK 结果与[托管机生命周期测试](native/tests/macos-smoke.sh)分开。未签名公证的内部验证不能作为分发验收 |
 | P0-7 | 待执行 | 汇总实包结果，补锁屏、切换用户、客户端退出与撤权测试。按[接入说明](MCP_SERVER.md#安装与调用路径)核对配置预览、绑定诊断和移除 | 每个声明可用的入口都有实包成功、拒绝、撤权证据。未验第三方宿主或离线策略时列明限制。锁屏与切换用户后不得沿用旧批准 |

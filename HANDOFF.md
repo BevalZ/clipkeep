@@ -2,22 +2,20 @@
 
 ## 下一阶段开发目标 · AI Ready
 
-**P0-3 进行中，验证 Linux 安装和移除。** 基线 `d29f9b3` 已含 P0-2，[CI 5/5 通过](https://github.com/BevalZ/clipkeep/actions/runs/53338854444)。先看 [SPEC §5.2](SPEC.md#52-桌面适配与-mcp) 和 [MCP 六项授权](MCP_SERVER.md#六项授权)。只用测试账号、空库、合成文本和本机离线客户端。保持默认关闭、手选文本、逐次确认。禁止写入和整理。审计只留内存最近 100 项。本轮不发布、不打标签。
+**P0-3 已通过，接续 P0-4 Windows 本机命名管道。** 先看 [SPEC §5.2](SPEC.md#52-桌面适配与-mcp) 和 [MCP 六项授权](MCP_SERVER.md#六项授权)。只用隔离账号、空库、合成文本和本机离线客户端。保持默认关闭、手选文本、逐次确认，禁止写入和整理。审计只留内存最近 100 项。本轮不发布、不打标签。
 
-**功能计划**　[Windows Combo 保存与重编](SPEC.md#51-既有功能与未结项)待开发。将组合保存为一条独立复制条目，可收藏、加备注，选中按空格回到 Combo 编辑器。
-
-1. 本机已验两个内部包的桥各 9 项 stdio，Rust 18 项通过。解包 deb 在隔离 X11 完成两种协商版本、旧握手、60.14 秒超时、撤权及关停。复用资料验证了重装检查脚本，两条历史不变。此步未实际安装。
-2. [首轮 Ubuntu 24.04](https://github.com/BevalZ/clipkeep/actions/runs/53344202837) 两包 stdio 通过。deb 安装后 WebKitGTK 2.52.6 在强制软件渲染时因 EGL 初始化失败退出。已限制跳过驱动发现的条件，本机 2.54.5 默认和软件渲染实窗均通过。用 [Linux MCP packages](.github/workflows/linux-mcp.yml) 重新验证实际安装和卸载。
-3. 给每种包留下提交、摘要、系统和 SDK 版本、通过与未测项、移除后的结果。更新 [MCP 验收](MCP_SERVER.md#linux-隔离客户端回归)和 [§5 任务表](SPEC.md#5-任务与状态)。后续是 Windows 命名管道、安装版与便携版隔离，再验 macOS。P1 至 P3 等待单独授权。
+1. 复用现有协议、会话与授权，分离平台传输。Windows 核对用户、登录会话和资料目录，拒绝不匹配的连接。关闭即撤权，保留 Unix 回归。
+2. 验收 Windows 安装版与便携版隔离、macOS 内部 DMG 和跨平台撤权。P1 至 P3 等待单独授权。
+3. [Windows Combo 保存与重编](SPEC.md#51-既有功能与未结项)已列入计划。组合可存成单独的复制条目，支持收藏、备注和空格重编。现有版本仍为一次性组合。
 
 ## 最近一次核验 · 2027-01-02 UTC
 
 - **公开版**　[v0.25.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.25.0) 指向 `06266f9`。[三端发布](https://github.com/BevalZ/clipkeep/actions/runs/53330669663)含 Windows x64、Linux x64 和 Android，7 个文件的 SHA-256 均通过。收藏与分组筛选已交付。macOS 只有[旧版内部构建](https://github.com/BevalZ/clipkeep/actions/runs/53325257060)，未公开分发。
-- **主分支**　`1ecb895` 加入[清单](ai-coverage.json)和 CI 检查，`94af473` 修复协商、通知、工具发现及标准结果，`6f1f735` 清除过期确认框并补 SDK 回归，`476392c` 记录证据。仅 `history_read_selected` 可在批准后返回 `itemRef` 和 `text`。公开 deb 的标准初始化仍会断连。
-- **本机短验**　Rust 18/18、stdio 9/9、浏览器确认框通过。内部 deb 在隔离 X11 与断网环境下用 Python MCP SDK 1.30.0 验证批准、拒绝、60.14 秒超时、撤权和重启。两条合成记录所有列未变。未验系统卸载、锁屏或第三方宿主。
-- **远端 CI**　[清单](https://github.com/BevalZ/clipkeep/actions/runs/53334602163) 5/5。[协议](https://github.com/BevalZ/clipkeep/actions/runs/53335539187)、[实窗](https://github.com/BevalZ/clipkeep/actions/runs/53336203734)和[验收记录](https://github.com/BevalZ/clipkeep/actions/runs/53336467205)首轮各 4/5。三次 macOS 作业均因托管机容量不足取消，执行 0 步。Windows、Android、浏览器和存储作业均通过。
+- **主分支**　已加[能力清单](ai-coverage.json)与 CI，修复 MCP 协商、通知、标准结果和过期弹窗。只开放 `history_read_selected`，批准后仅返回 `itemRef` 和 `text`。公开 deb 的标准握手仍会断连。
+- **Linux**　`08102f0` 修复 WebKitGTK 2.52.6 兼容性后，[Ubuntu 两包实测](MCP_SERVER.md#linux-安装移除与重装)通过。两包都完成离线授权、重启、移除、重装和资料比对。锁屏、切换用户和第三方宿主未验。
+- **CI**　[基线](https://github.com/BevalZ/clipkeep/actions/runs/53338854444) 5/5。后续 [Combo 计划](https://github.com/BevalZ/clipkeep/actions/runs/53343381400)、[测试脚本](https://github.com/BevalZ/clipkeep/actions/runs/53344082947)、[工作流](https://github.com/BevalZ/clipkeep/actions/runs/53344200701)的 macOS 托管作业均未分配机器，执行 0 步。[EGL 修复](https://github.com/BevalZ/clipkeep/actions/runs/53345307434)与前三次的 Windows、Android、浏览器和存储作业均通过。
 
-运行 `node scripts/check_ai_coverage.mjs --self-test` 复核当前清单。下表统计 `476392c` 的源码分类。
+运行 `node scripts/check_ai_coverage.mjs --self-test` 复核当前清单。下表统计 `08102f0` 的源码分类。
 
 | 对象 | 总数 | 直接可用 | 逐次确认 | 仅应用内 | 禁止 | 未实现 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

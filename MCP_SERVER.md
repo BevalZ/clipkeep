@@ -148,7 +148,7 @@ node scripts/check_ai_coverage.mjs --json > /tmp/clipferry-coverage.json
 | 关闭开关再打开 | 套接字移除期间新桥退出 3。重开前旧会话列工具及重开后旧会话读工具均返回 `-32000 mcp_unavailable`。新会话无选集，重新手选并批准可读 |
 | 退出重启、关闭、清理 | 保留已开启的偏好，选集和批准清空。两条记录未变。最后关闭，桥退出 3，临时资料随脚本退出清除 |
 
-内部包使用 `tauri/custom-protocol` 和调试构建，保持原应用版本。解包后用 `cmp` 核对桌面与桥均和构建输出相同。包 SHA-256 为 `1a97bff3651d3cf4272bf8fae0491327bcc7c48d26744b79adc2017b404cd466`，与公开 deb 的 `a509e2f7bdd4da9e55df9d47db243b59ff8ec6a3c764261c2d60cd47a5ffa057` 区分。本轮未安装到系统、未改客户端配置，未验系统卸载、第三方宿主、macOS 真实客户端、Windows 或 Android 服务。
+内部包使用 `tauri/custom-protocol` 和调试构建，保持原应用版本。解包后用 `cmp` 核对桌面与桥均和构建输出相同。包 SHA-256 为 `1a97bff3651d3cf4272bf8fae0491327bcc7c48d26744b79adc2017b404cd466`，与公开 deb 的 `a509e2f7bdd4da9e55df9d47db243b59ff8ec6a3c764261c2d60cd47a5ffa057` 区分。这次解包检查未改系统安装及客户端配置。后续实包结果见下节。
 
 复跑需 Linux 的用户和网络命名空间、Xvfb、xauth、xfwm4、D-Bus、AT-SPI、xdotool、xclip，以及能导入 PyGObject 和 `mcp==1.30.0` 的独立 Python 环境。传入同一目录下含 `clipferry-mcp` 的应用路径，测试约一分多钟。
 
@@ -158,4 +158,18 @@ python3 native/tests/mcp_stdio_smoke.py /path/to/usr/bin/clipferry-mcp
 bash native/tests/mcp-client-smoke.sh /path/to/usr/bin/clipkeep
 ```
 
-扩大读取范围、引入写入、整理或联网之前须另行决策。
+### Linux 安装、移除与重装
+
+2027-01-02 UTC，[实包作业](https://github.com/BevalZ/clipkeep/actions/runs/53345310259/job/165207101702)用 [`08102f0`](https://github.com/BevalZ/clipkeep/commit/08102f0a7f17ed2be984ba885aae7fb23811e6e6) 在 Ubuntu 24.04.5 x64 构建两个内部包。两份 stdio 桥各通过 9 项检查。[首轮](https://github.com/BevalZ/clipkeep/actions/runs/53344202837)的 deb 在 WebKitGTK 2.52.6 上因 EGL 初始化失败退出。[修复](native/src/linux_rendering.rs)将跳过驱动发现限制在显式软件渲染的系统 WebKitGTK 2.54 X11 会话，并排除 AppImage 和自定义驱动配置。
+
+| 包型 | 本次内部包 SHA-256 | 实际运行路径 |
+| --- | --- | --- |
+| deb | `401888a2af5ae487e6752382836912f4fca9b996664cf415996c6a61a1c56ce2` | dpkg 安装，核对桌面快捷方式和 `/usr/bin/{clipkeep,clipferry-mcp}` 与包内文件一致 |
+| AppImage | `afa80149814c78b6c8479f0ac72b1ec07737c988e99807a5c8530611cc49cd89` | 直接运行副本，核对 FUSE 挂载、`APPDIR` 和挂载内 `usr/bin` 的桌面程序与桥。退出后确认卸载挂载点 |
+
+[验收脚本](native/tests/linux-mcp-packages.sh)按包型分配新账号，各用隔离 X11、仅回环的网络和 Python MCP SDK 1.30.0。两包均通过 [R1 至 R6、R8](SPEC.md#4-只读验收用例)。
+
+- 初始关闭，启用后目录与套接字权限分别为 0700、0600。两种协议版本和旧握手通过。批准只返回两条合成记录中的手选项。拒绝、超时（各 60.08 秒）、撤权和重启均未复用批准，两条记录逐列不变。
+- 每包分别移除两次。deb 经 dpkg 移除并逐文件核对，AppImage 删除副本。未留应用或桥进程、套接字及自启项。每次移除后设置文件与数据库摘要不变。沿用资料重装后开关仍关闭，重新启用时无选集，手选后可拒绝。
+
+只验证了上述内部候选包和同版本重装。未验跨版本回退、锁屏、换用户或第三方宿主。扩大读取范围、引入写入、整理或联网之前须另行决策。

@@ -62,9 +62,9 @@ gh api --paginate 'repos/BevalZ/clipkeep/releases?per_page=100' --jq '.[] | sele
 
 ### Linux 已有证据
 
-- [P4 正反序](PERFORMANCE.md#p4-正反序对照)实测了 Manjaro、WebKitGTK 2.54.5、Xvfb、xfwm4。隐藏 RSS p50 降低 27.58% 和 27.49%，峰值降低 26.41% 和 26.33%。[测试环境](ui/tests/startup/desktop.sh)显式选择 X11 软件渲染，清除 Wayland 显示变量。[跳过 EGL 探测](native/src/linux_rendering.rs)只适用于相应条件。保留正常 GPU 和用户设置，不把测试环境变量做成包的默认值。
+- [P4 正反序](PERFORMANCE.md#p4-正反序对照)实测了 Manjaro、WebKitGTK 2.54.5、Xvfb、xfwm4。隐藏 RSS p50 降低 27.58% 和 27.49%，峰值降低 26.41% 和 26.33%。[测试环境](ui/tests/startup/desktop.sh)显式选择 X11 软件渲染，清除 Wayland 显示变量。[跳过 EGL 探测](native/src/linux_rendering.rs)已限于系统 WebKitGTK 2.54 的这类会话，排除 AppImage 和用户指定 EGL 驱动的情况。保留正常 GPU 和用户设置，不把测试环境变量做成包的默认值。
 - [实窗脚本](ui/tests/startup/desktop.py#L248-L277)通过 X11 合成快捷键重新唤起，核对首屏、隐藏和焦点。托盘场景用 [插桩入口](ui/tests/startup/instrument.py#L60-L74)直接调用 `show_tray_menu`。[完整托盘对照](PERFORMANCE.md#p4-五场景已有结果)的 22 个检查点均为 4 个进程、2 个窗口、17 个监听，证明了[弹窗复用](native/src/lib.rs#L2487-L2557)路径。第二组中止，不再补跑。真实托盘点击、跨应用粘贴、正常 GPU 和原生 Wayland 仍需分别验收。
-- [Linux 配置](native/tauri.linux.conf.json)声明 `deb` 和 `appimage` 两种目标。产物收集、公开下载校验、真实安装与回退仍缺证据。按 [Tauri deb 说明](https://v2.tauri.app/distribute/debian/)核对 WebKitGTK 4.1、GTK 3、AppIndicator 运行依赖。按 [AppImage 说明](https://v2.tauri.app/distribute/appimage/)选择与最低目标系统兼容的构建环境，核对 glibc、FUSE 和图标资源。
+- [Linux 配置](native/tauri.linux.conf.json)声明 `deb` 和 `appimage` 两种目标。[v0.25.0 正式版](https://github.com/BevalZ/clipkeep/releases/tag/v0.25.0)已校验公开下载。[内部候选包](MCP_SERVER.md#linux-安装移除与重装)已验证 Ubuntu 24.04.5 上的 deb 安装、AppImage 实际挂载、移除和同版本重装。跨版本覆盖和回退仍待验。按 [Tauri deb 说明](https://v2.tauri.app/distribute/debian/)核对 WebKitGTK 4.1、GTK 3、AppIndicator 运行依赖。按 [AppImage 说明](https://v2.tauri.app/distribute/appimage/)选择与最低目标系统兼容的构建环境，核对 glibc、FUSE 和图标资源。
 
 ### Linux 依赖与桌面差异
 
