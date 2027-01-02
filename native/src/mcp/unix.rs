@@ -23,11 +23,14 @@ impl Listener {
 
     pub fn try_accept(&mut self) -> io::Result<Stream> {
         let (stream, _) = self.socket.accept()?;
-        // macOS inherits O_NONBLOCK from the listening socket. Only accept
-        // should poll. The session must wait for the client's handshake.
-        stream.set_nonblocking(false)?;
-        Ok(stream)
+        blocking_session(stream)
     }
+}
+
+fn blocking_session(stream: Stream) -> io::Result<Stream> {
+    // macOS inherits O_NONBLOCK from the listener. Only accept should poll.
+    stream.set_nonblocking(false)?;
+    Ok(stream)
 }
 
 impl Drop for Listener {
@@ -121,6 +124,23 @@ mod tests {
     use super::*;
     use std::os::fd::AsRawFd;
 
+    fn nonblocking(stream: &Stream) -> bool {
+        // SAFETY: the borrowed stream owns this descriptor for the call.
+        let flags = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFL) };
+        assert!(flags >= 0);
+        flags & libc::O_NONBLOCK != 0
+    }
+
+    #[test]
+    fn session_clears_inherited_nonblocking_mode() {
+        // Linux accepts blocking sockets even when the listener polls.
+        let (_client, peer) = UnixStream::pair().unwrap();
+        peer.set_nonblocking(true).unwrap();
+        assert!(nonblocking(&peer));
+        let session = blocking_session(peer).unwrap();
+        assert!(!nonblocking(&session));
+    }
+
     #[test]
     fn listener_polls_but_accepted_session_blocks() {
         let dir = tempfile::tempdir().unwrap();
@@ -131,9 +151,6 @@ mod tests {
         );
         let _client = connect(&dir.path().join("mcp/clipferry.sock")).unwrap();
         let peer = listener.try_accept().unwrap();
-        // SAFETY: the accepted stream owns this descriptor for the call.
-        let flags = unsafe { libc::fcntl(peer.as_raw_fd(), libc::F_GETFL) };
-        assert!(flags >= 0);
-        assert_eq!(flags & libc::O_NONBLOCK, 0);
+        assert!(!nonblocking(&peer));
     }
 }

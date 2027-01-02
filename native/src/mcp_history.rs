@@ -79,9 +79,11 @@ impl Core {
 mod tests {
     use super::*;
     use crate::history::HistoryReader;
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    use crate::mcp::transport::Stream;
     use serde_json::json;
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, atomic::AtomicBool};
 
     fn fixture() -> (tempfile::TempDir, Core, String) {
         let dir = tempfile::tempdir().unwrap();
@@ -246,7 +248,7 @@ mod tests {
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    fn connect(dir: &std::path::Path) -> mcp::transport::Stream {
+    fn connect(dir: &std::path::Path) -> Stream {
         #[cfg(windows)]
         let stream = mcp::transport::connect_profile(dir);
         #[cfg(unix)]
@@ -255,26 +257,40 @@ mod tests {
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn read_message(reader: &mut impl std::io::BufRead) -> serde_json::Value {
+        let mut frame = Vec::new();
+        assert!(mcp::read_frame(reader, &mut frame).unwrap());
+        serde_json::from_slice(&frame).unwrap()
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn accepted_connection(core: &Core) -> (Stream, Stream, Arc<AtomicBool>) {
+        use std::time::Duration;
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::mcp_session::start_mcp_worker(core, move |stream, stopped| {
+            tx.send((stream, stopped)).unwrap()
+        })
+        .unwrap();
+        let client = connect(&core.data_dir);
+        let timeout = Duration::from_secs(2);
+        client.set_read_timeout(Some(timeout)).unwrap();
+        let (peer, stopped) = rx.recv_timeout(timeout).unwrap();
+        (client, peer, stopped)
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn delayed_connection_from_a_stopped_listener_never_gets_a_challenge() {
         use crate::mcp_session::{handle_mcp_connection, start_mcp_worker, stop_mcp_listener};
         use std::io::{self, Read};
-        use std::time::Duration;
 
-        let (dir, core, _) = fixture();
-        let (tx, rx) = std::sync::mpsc::channel();
-        start_mcp_worker(&core, move |stream, stopped| {
-            tx.send((stream, stopped)).unwrap()
-        })
-        .unwrap();
-        let client = connect(dir.path());
-        let timeout = Duration::from_secs(2);
-        let (peer, stopped) = rx.recv_timeout(timeout).unwrap();
+        let (_dir, core, _) = fixture();
+        let (client, peer, stopped) = accepted_connection(&core);
         stop_mcp_listener(&core);
         start_mcp_worker(&core, |_, _| {}).unwrap();
         handle_mcp_connection(&core, peer, &stopped, |_| panic!("unexpected prompt"));
         stop_mcp_listener(&core);
-        client.set_read_timeout(Some(timeout)).unwrap();
         match (&client).read(&mut [0]) {
             Ok(bytes) => assert_eq!(bytes, 0),
             Err(e) => assert!(matches!(
@@ -282,6 +298,37 @@ mod tests {
                 io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
             )),
         }
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn reenable_invalidates_an_unanswered_challenge() {
+        use crate::mcp_session::{
+            handle_mcp_connection, start_mcp_worker, stop_mcp_listener, write_mcp_line,
+        };
+        use std::io::BufReader;
+
+        let (_dir, core, _) = fixture();
+        let (client, peer, stopped) = accepted_connection(&core);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                handle_mcp_connection(&core, peer, &stopped, |_| panic!("unexpected prompt"));
+            });
+            let mut reader = BufReader::new(client);
+            let challenge = read_message(&mut reader);
+            assert_eq!(challenge["kind"], "challenge");
+            assert!(challenge["challenge"].is_string());
+            stop_mcp_listener(&core);
+            start_mcp_worker(&core, |_, _| {}).unwrap();
+            assert!(core.mcp.lock().unwrap().enabled());
+            let auth = json!({"kind":"auth","challenge":challenge["challenge"]});
+            write_mcp_line(&mut reader.get_ref(), &auth).unwrap();
+            assert_eq!(
+                read_message(&mut reader),
+                json!({"kind":"ready","ok":false})
+            );
+        });
+        stop_mcp_listener(&core);
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -413,11 +460,7 @@ mod tests {
             let connection = stream;
             let mut stream = &connection;
             let mut reader = BufReader::new(&connection);
-            let mut read = || {
-                let mut frame = Vec::new();
-                assert!(mcp::read_frame(&mut reader, &mut frame).unwrap());
-                serde_json::from_slice::<serde_json::Value>(&frame).unwrap()
-            };
+            let mut read = || read_message(&mut reader);
             let auth = json!({"kind":"auth","challenge":read()["challenge"]});
             crate::mcp_session::write_mcp_line(&mut stream, &auth).unwrap();
             assert_eq!(read()["ok"], true);
