@@ -1,3 +1,32 @@
+## 拾贴 ClipFerry v0.23.0 · 粘贴 Combo 与多选删除（Windows x64）
+
+**[下载安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.23.0/clipkeep-0.23.0-windows-x64-setup.exe)**　·　[下载便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.23.0/clipkeep-0.23.0-windows-x64-portable.exe)　·　[SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.23.0/SHA256SUMS)
+
+### 用 Combo 一次填好姓名、电话和地址
+
+1. 按 `Win+V`，清空搜索框，点「Combo」。依次搜索并点选姓名、电话和地址。切换关键词会保留已选记录，可以拖动或用箭头调整顺序。
+2. 确认表单按 `Tab` 能依次跳到这三格，保留默认的「Tab · 下一格」，点「确认组合」。
+3. 把光标放在姓名栏，按住 `Ctrl`，在 350 毫秒内连按两次 `V`，再松开。拾贴会依次粘贴三条记录，最后一条粘贴完就停。
+
+每组可选 2–32 条文字或图片。要粘贴在同一处，可选「Space · 空格」或「不插入」。组合只生效一次，触发前重开面板可取消。执行中按 `Esc` 可停止后续粘贴，已填入的内容会保留。遇到会自动提交或跳回第一格的表单，建议用「顺序粘贴」逐项核对。
+
+### 多选删除与撤销
+
+- 按住 `Shift` 点击首尾两条，可选中整个范围。按住 `Alt` 或 `Ctrl` 可逐条增减。松开修饰键后按 `Del`，只删除选中的记录。默认先确认，按 `Esc` 取消并保留选区。
+- 误删后 5 秒内点「撤销」可恢复整组。搜索框为空时也可按 `Ctrl+Z`。修复了关闭删除提示后，右键点击记录再按 `Del` 会导致 `Ctrl+Z` 失效的问题。
+
+### 预览与键盘操作
+
+从文字编辑返回预览时，拾贴会保留阅读位置。对照原图查看识别文字时，选区和阅读位置也会保留。暂停记录菜单现在可以用键盘打开并选择暂停时长。
+
+### 如何升级
+
+安装版可在「设置 → 关于与更新」检查更新，下载后点「立即安装」。便携版请先从托盘退出，再替换程序文件。使用便携数据时，请保留 `portable.flag` 和整个 `data` 文件夹。
+
+Windows 程序未做 Authenticode 签名。手动下载后请按[校验步骤](https://github.com/BevalZ/clipkeep/blob/v0.23.0/README.md#开始使用)核对文件。Android 继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
+
+---
+
 ## 拾贴 ClipFerry v0.22.0 · 图片翻页提速与更新说明（Windows x64）
 
 **[下载安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.22.0/clipkeep-0.22.0-windows-x64-setup.exe)**　·　[下载便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.22.0/clipkeep-0.22.0-windows-x64-portable.exe)　·　[SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.22.0/SHA256SUMS)
