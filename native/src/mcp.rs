@@ -73,6 +73,7 @@ pub struct SelectedText {
 pub struct Prompt {
     pub request_id: String,
     pub count: usize,
+    pub timeout_ms: u64,
 }
 
 /// Only take_resolution can release this single-use grant to the desktop reader.
@@ -249,6 +250,7 @@ impl Broker {
         let prompt = Prompt {
             request_id: nonce("request"),
             count: confirmation.items.len(),
+            timeout_ms: CONFIRMATION_TTL.as_millis() as u64,
         };
         self.pending.insert(
             prompt.request_id.clone(),
@@ -801,6 +803,7 @@ mod tests {
             .unwrap();
         let pending = broker.request_history_list(&session, 2, 4).unwrap();
         assert_eq!(pending.count, 2);
+        assert_eq!(pending.timeout_ms, 60_000);
         assert!(broker.take_resolution(&pending.request_id, 4).is_none());
         broker.approve(&pending.request_id, 5).unwrap();
         assert!(broker.approve(&pending.request_id, 5).is_err());

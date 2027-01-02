@@ -104,6 +104,8 @@ function scan({api, native, db, store, activity, mcp, history}) {
   }
   const init = block(native, /serde_json::json!\(\{\s*("protocolVersion":[\s\S]*?)\n\s*\}\),/);
   records.Protocol = [...init.matchAll(/^\s*"(\w+)":/gm)].map(m => m[1]).concat(Object.keys(registry)).join(" ");
+  records.DesktopPrompt = [...block(mcp, /pub struct Prompt \{([^}]+)/).matchAll(/pub (\w+):/g)]
+    .map(m => m[1].replace(/_(\w)/g, (_, c) => c.toUpperCase())).join(" ");
   records.SelectedText = [...block(history, /items\.push\(serde_json::json!\(\{([^}]+)\}/)
     .matchAll(/"(\w+)"\s*:/g)].map(m => m[1]).join(" ");
   const output = block(mcp, /tool\["outputSchema"\] = serde_json::json!\(([\s\S]*?)\);/);

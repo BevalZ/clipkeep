@@ -179,15 +179,25 @@ const copyMode = ref(false);
 const mac = ref(false);
 const captureHint = ref("");
 const mcpEnabled = ref(false);
-type McpConfirmation = { requestId: string; count: number };
+type McpConfirmation = { requestId: string; count: number; timeoutMs: number };
 const mcpConfirmation = ref<McpConfirmation | null>(null);
 const mcpDialog = ref<HTMLDialogElement>();
 const mcpReject = ref<HTMLButtonElement>();
 const mcpAllow = ref<HTMLButtonElement>();
 
-watch(mcpConfirmation, (pending) => {
-  if (!pending) mcpDialog.value?.close();
-  else void nextTick(() => mcpDialog.value?.showModal());
+watch(mcpConfirmation, (pending, _, onCleanup) => {
+  if (!pending) {
+    mcpDialog.value?.close();
+    return;
+  }
+  void nextTick(() => mcpDialog.value?.showModal());
+  // The broker enforces expiry. Remove the stale modal so a new request can be shown.
+  const timer = window.setTimeout(() => {
+    if (mcpConfirmation.value?.requestId !== pending.requestId) return;
+    mcpConfirmation.value = null;
+    flash("本次 MCP 读取确认已超时");
+  }, pending.timeoutMs);
+  onCleanup(() => window.clearTimeout(timer));
 });
 
 watch(mcpEnabled, async (enabled, _, onCleanup) => {

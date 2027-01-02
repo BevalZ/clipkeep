@@ -855,8 +855,8 @@ with sync_playwright() as playwright:
     expect(share).to_be_enabled()
     share.click()
     assert calls('mcp_set_selection') == [{'itemIds': [1]}]
-    def request(n):
-        page.evaluate("n => qa.emit('mcp-confirmation-request', {requestId:'request-'+n, count:1})", n)
+    def request(n, timeout_ms=60000):
+        page.evaluate("([n, timeoutMs]) => qa.emit('mcp-confirmation-request', {requestId:'request-'+n, count:1, timeoutMs})", [n, timeout_ms])
     request(1)
     dialog = page.get_by_role('dialog', name='确认本次 MCP 读取？')
     expect(dialog.get_by_text('拒绝')).to_be_focused()
@@ -868,6 +868,11 @@ with sync_playwright() as playwright:
     expect(dialog.get_by_text('拒绝')).to_be_focused()
     page.keyboard.press('Escape')
     expect(share).to_be_focused()
+    request('expires', 500)
+    expect(dialog.get_by_text('拒绝')).to_be_focused()
+    expect(dialog).to_have_count(0)
+    expect(page.get_by_text('本次 MCP 读取确认已超时')).to_be_visible()
+    assert calls('mcp_respond_confirmation') == [{'requestId': 'request-1', 'approved': False}]
     request(2)
     dialog.get_by_text('仅允许这一次').click()
     assert calls('mcp_respond_confirmation') == [

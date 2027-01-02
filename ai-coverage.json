@@ -65,6 +65,7 @@
     "broker": "native/src/mcp.rs",
     "selection": "native/src/mcp_history.rs",
     "bridge": "native/tests/mcp_stdio_smoke.py",
+    "sdk": "native/tests/mcp_client_smoke.py",
     "storage": "android/app/src/androidTest/java/com/clipkeep/android/StorageTest.java",
     "mobile": "android/app/src/androidTest/java/com/clipkeep/android/PreviewLifecycleTest.java",
     "receiver": "android/app/src/androidTest/java/com/clipkeep/android/ServiceRecoveryTest.java",
@@ -108,10 +109,10 @@
     "app.links": {"platforms": "desktop", "status": "ui", "entries": ["api.openReleasePage", "api.openExternalUrl"], "fields": ["UpdateState.version"], "permission": "app.local", "limits": "系统浏览器，外链仅 http/https，最多 4096 字节。", "failureCodes": [], "tests": ["focus"]},
     "update.check": {"platforms": "desktop", "status": "ui", "entries": ["api.getUpdateState", "api.checkUpdate", "type.UpdateState"], "fields": ["UpdateState", "Settings.checkUpdateOnStart"], "permission": "app.local", "limits": "状态事件和版本检查，包可用性随平台变化。", "failureCodes": [], "tests": ["updates"]},
     "update.install": {"platforms": "windows", "status": "ui", "entries": ["api.downloadUpdate", "api.cancelUpdate", "api.installUpdate"], "fields": ["UpdateState"], "permission": "app.local", "limits": "安装版原地更新。便携版和其他平台手动下载。", "failureCodes": [], "tests": ["updates"]},
-    "mcp.selection": {"platforms": "unix", "status": "ui", "entries": ["api.mcpSetSelection"], "fields": ["Clip.id", "Settings.mcpEnabled"], "permission": "desktop.user", "limits": "只读连接，仅用户手选 1–20 条，换选撤销旧确认。", "failureCodes": ["mcp_disabled", "invalid_request", "selection_unavailable"], "tests": ["selection", "actions"]},
-    "mcp.approve": {"platforms": "unix", "status": "ui", "entries": ["api.mcpRespondConfirmation"], "fields": ["Settings.mcpEnabled"], "permission": "desktop.user", "limits": "逐次确认，60 秒超时，默认拒绝。", "failureCodes": ["confirmation_unavailable", "mcp_unavailable"], "tests": ["broker", "actions"]},
-    "mcp.discovery": {"platforms": "unix", "status": "direct", "entries": ["mcp.methods"], "fields": ["Protocol"], "permission": "local.offline", "limits": "协商 2025-06-18 或 2025-11-25，通知无应答，兼容空参数。单行 64 KiB，同用户本机连接，默认关闭。", "failureCodes": ["exit:2", "exit:3", "-32700", "-32600", "-32601", "-32602", "-32000", "not_initialized", "mcp_unavailable"], "tests": ["bridge", "broker"]},
-    "history_read_selected": {"platforms": "unix", "status": "confirm", "entries": ["tool.history_read_selected", "tool.history_read_selected.output"], "fields": ["SelectedText"], "permission": "history.text", "limits": "只读手选前 1–10 条，默认 10，单条最多 8 KiB。整批拒绝敏感、缺失、变更及待删项。", "failureCodes": ["-32602", "-32000", "mcp_unavailable", "selection_unavailable"], "tests": ["selection", "broker", "bridge"]},
+    "mcp.selection": {"platforms": "unix", "status": "ui", "entries": ["api.mcpSetSelection"], "fields": ["Clip.id", "Settings.mcpEnabled"], "permission": "desktop.user", "limits": "只读连接，仅用户手选 1–20 条，换选撤销旧确认。", "failureCodes": ["mcp_disabled", "invalid_request", "selection_unavailable"], "tests": ["sdk", "selection", "actions"]},
+    "mcp.approve": {"platforms": "unix", "status": "ui", "entries": ["api.mcpRespondConfirmation"], "fields": ["Settings.mcpEnabled", "DesktopPrompt"], "permission": "desktop.user", "limits": "逐次确认，60 秒超时，默认拒绝。", "failureCodes": ["confirmation_unavailable", "mcp_unavailable"], "tests": ["sdk", "broker", "actions"]},
+    "mcp.discovery": {"platforms": "unix", "status": "direct", "entries": ["mcp.methods"], "fields": ["Protocol"], "permission": "local.offline", "limits": "协商 2025-06-18 或 2025-11-25，通知无应答，兼容空参数。单行 64 KiB，同用户本机连接，默认关闭。", "failureCodes": ["exit:2", "exit:3", "-32700", "-32600", "-32601", "-32602", "-32000", "not_initialized", "mcp_unavailable"], "tests": ["sdk", "bridge", "broker"]},
+    "history_read_selected": {"platforms": "unix", "status": "confirm", "entries": ["tool.history_read_selected", "tool.history_read_selected.output"], "fields": ["SelectedText"], "permission": "history.text", "limits": "只读手选前 1–10 条，默认 10，单条最多 8 KiB。整批拒绝敏感、缺失、变更及待删项。", "failureCodes": ["-32602", "-32000", "mcp_unavailable", "selection_unavailable"], "tests": ["sdk", "selection", "broker", "bridge"]},
     "android.storage": {"platforms": "android", "status": "ui", "entries": ["store.onConfigure", "store.onOpen", "store.onCreate", "store.addGroups", "store.onUpgrade", "store.mergeEqual", "store.deduplicate", "store.idForHash"], "fields": ["Android.clips", "Android.Group"], "permission": "app.local", "limits": "升级保留历史，去重合并保护状态及一个归属。", "failureCodes": [], "tests": ["storage"]},
     "android.search": {"platforms": "android", "status": "ui", "entries": ["store.list", "store.keyword", "store.separator", "store.filter", "store.filters", "activity.setFilters", "activity.loadPage", "activity.reload", "activity.refreshHistory", "activity.resetResults", "activity.clearRows", "activity.updateScope", "activity.switchScope"], "fields": ["Android.Row", "Android.Page", "Android.state"], "permission": "app.local", "limits": "每页 80 条加一条探测，状态筛选和关键词，搜索框最多 512 字符。", "failureCodes": [], "tests": ["storage", "mobile"]},
     "android.locate": {"platforms": "android", "status": "ui", "entries": ["store.locate", "activity.locate", "activity.returnToResults", "activity.centerLocatedRow"], "fields": ["Android.Anchor", "Android.Page"], "permission": "app.local", "limits": "同排序定位并核对 ID 和摘要，保留查询、收藏和组内范围。", "failureCodes": [], "tests": ["storage", "mobile"]},
@@ -447,6 +448,7 @@
     "Android.state": "favorites offset query scope",
     "Android.clips": "_id content preview hash bytes favorite pinned updated kind group_id",
     "SelectedText": "itemRef text",
+    "DesktopPrompt": "requestId count timeoutMs",
     "Protocol": "protocolVersion capabilities serverInfo tools"
   }
 }
