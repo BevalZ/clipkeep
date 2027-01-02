@@ -1216,11 +1216,11 @@ function requestDelete(c?: Clip, fromPreview = false, afterPaste = false) {
     void runTransfer(() => api.pasteAndDelete(c.id));
     return;
   }
+  closeMenus();
   if (!afterPaste && !confirmDelete.value) {
     void deleteClipNow(c, fromPreview).catch((error) => flash(`删除失败：${error}`));
     return;
   }
-  closeMenus();
   deleteDialog.clip = c;
   deleteDialog.afterPaste = afterPaste;
   deleteDialog.fromPreview = fromPreview;

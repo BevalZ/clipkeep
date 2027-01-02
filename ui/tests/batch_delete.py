@@ -19,7 +19,9 @@ def check_batch_delete(page, calls):
         assert ids(rows) == remaining
         expect(batch).to_have_count(0)
         expect(page.locator('.pick-number')).to_have_count(0)
+        previous_undos = len(calls('undo_delete'))
         press('Control+z')
+        assert len(calls('undo_delete')) == previous_undos + 1
         expect(rows).to_have_count(4)
         assert ids(rows) == [1, 2, 3, 4]
 
@@ -89,3 +91,11 @@ def check_batch_delete(page, calls):
     assert calls('batch_update')[1:] == [{'ids': [1, 3], 'action': 'delete', 'groupId': None}] * 2
     assert len(calls('delete_clip')) == 1
     print('PASS: Shift range, Alt picks, Delete guards, confirmation, single delete, opt-out, retry, reset and undo')
+
+    # With prompts off, the dismissed context menu must not swallow Ctrl+Z.
+    rows.nth(2).click(button='right')
+    expect(page.locator('.clip-menu')).to_be_visible()
+    press('Delete')
+    check_deleted([3])
+    assert calls('delete_clip') == [{'id': 2}, {'id': 3}]
+    print('PASS: context menu Delete with confirmation off, then Ctrl+Z')
