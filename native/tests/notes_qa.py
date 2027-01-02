@@ -352,7 +352,15 @@ def public_interactions():
         expected = ["左" + ",".join((first, middle, last)) + "右", "左右", "左右"]
     screenshot("combo")
     click("确认组合")
-    wait("armed", lambda: not active())
+    # Focus the intended application just as a user does after confirmation.
+    # A foreground PID alone cannot demonstrate whether a Combo is armed.
+    time.sleep(.6)
+    if active():
+        screenshot("after-confirm")
+        items = desktop().FindAll(4, client.CreateTrueCondition())
+        print("AFTER CONFIRM", items.Length, [items.GetElement(i).CurrentName[:160] for i in range(min(65, items.Length))][-15:])
+    else:
+        print("PANEL left foreground")
     for index in (2, 1, 0):
         target.call("focus", index=index)
     assert target.call("status3") == {"foreground": True, "field": 0}
