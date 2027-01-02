@@ -10,7 +10,6 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_SPACE, VK_TAB};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, KillTimer, SetTimer};
 
 static NEXT: AtomicU64 = AtomicU64::new(2);
@@ -59,8 +58,7 @@ pub fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
-pub fn separate(tab: bool) -> bool {
-    let key = if tab { VK_TAB } else { VK_SPACE };
+pub fn separate(key: u16) -> bool {
     send_keys(&[(key, false), (key, true)])
 }
 

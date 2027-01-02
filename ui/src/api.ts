@@ -176,6 +176,8 @@ async function updateSettings(patch: SettingsPatch): Promise<Settings> {
   }
 }
 
+export type ComboSeparator = "tab" | "space" | "enter" | "none" | { text: string };
+
 export const api = {
   listClips: async (scope: Scope, groupId: number | null, query: string, offset: number, limit: number, request?: string) => {
     // A privacy change may still be saving when the user returns to the panel.
@@ -248,8 +250,8 @@ export const api = {
   ocrAndPasteImage: (id: number) => invoke<void>("ocr_and_paste_image", { id }),
   pasteAndDelete: (id: number) => invoke<void>("paste_clip", { id, remove: true }),
   mergeClips: (ids: number[], separator: string) => invoke<void>("merge_clips", { ids, separator }),
-  armPasteCombo: (picks: Pick<Clip, "id" | "updatedAt">[], separator: "tab" | "space" | "none") =>
-    invoke<void>("arm_paste_combo", { picks, separator }),
+  armPasteCombo: (picks: Pick<Clip, "id" | "updatedAt">[], separators: ComboSeparator[]) =>
+    invoke<void>("arm_paste_combo", { picks, separators }),
   setPasteSequence: (active: boolean) => invoke<void>("set_paste_sequence", { active }),
   copyClip: (id: number) => invoke<void>("copy_clip", { id }),
   isMainVisible: () => invoke<boolean>("plugin:window|is_visible", { label: "main" }),

@@ -6,12 +6,14 @@ use crate::{
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, serde::Deserialize)]
+#[derive(Debug, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Separator {
     Tab,
     Space,
+    Enter,
     None,
+    Text(String),
 }
 
 #[derive(serde::Deserialize)]
@@ -24,7 +26,7 @@ pub struct Pick {
 struct Plan {
     ticket: u64,
     records: Vec<(Pick, String, bool)>,
-    separator: Separator,
+    separators: Vec<Separator>,
 }
 
 static PLAN: Mutex<Option<Plan>> = Mutex::new(None);
@@ -48,11 +50,34 @@ fn identity(core: &Core, pick: &Pick) -> CmdResult<(String, bool)> {
         .map_err(|_| STALE.into())
 }
 
-#[tauri::command]
-pub fn arm_paste_combo(app: AppHandle, picks: Vec<Pick>, separator: Separator) -> CmdResult<()> {
-    if !(2..=32).contains(&picks.len()) {
+fn validate(count: usize, separators: &[Separator]) -> CmdResult<()> {
+    if !(2..=32).contains(&count) {
         return Err("请选择 2 至 32 条记录".into());
     }
+    if separators.len() != count - 1 {
+        return Err("请为每两条记录之间选择切换方式".into());
+    }
+    for separator in separators {
+        if let Separator::Text(text) = separator
+            && (text.is_empty()
+                || text.chars().count() > 128
+                || text
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')))
+        {
+            return Err("请输入 1 至 128 个字符，换行或制表请使用 Enter 或 Tab 键".into());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn arm_paste_combo(
+    app: AppHandle,
+    picks: Vec<Pick>,
+    separators: Vec<Separator>,
+) -> CmdResult<()> {
+    validate(picks.len(), &separators)?;
     let core = app.state::<Core>();
     let mut records = Vec::with_capacity(picks.len());
     let mut unique = std::collections::HashSet::new();
@@ -77,7 +102,7 @@ pub fn arm_paste_combo(app: AppHandle, picks: Vec<Pick>, separator: Separator) -
     *slot = Some(Plan {
         ticket: win::combo::arm(),
         records,
-        separator,
+        separators,
     });
     drop(slot);
     dismiss_main(&app);
@@ -149,25 +174,63 @@ fn execute(app: &AppHandle, ticket: u64, window: usize, mut sequence: u32) -> Cm
                     return Err("无法定位模板光标".into());
                 }
             }
-            if i + 1 == transfers.len() {
+            let Some(separator) = plan.separators.get(i) else {
                 break;
-            }
+            };
             ready(ticket, action)?;
             guard.check()?;
             sequence = guard.sequence();
-            if !matches!(plan.separator, Separator::None) {
-                let tab = matches!(plan.separator, Separator::Tab);
-                if !win::combo::separate(tab) {
-                    return Err("无法发送组合切换键".into());
-                }
-                std::thread::sleep(Duration::from_millis(90));
-                if tab {
-                    action = focus::combo_target(window, Some(action))?;
-                }
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_SPACE, VK_TAB};
+            let sent = match separator {
+                Separator::None => continue,
+                Separator::Text(text) => win::send_text(text),
+                Separator::Tab => win::combo::separate(VK_TAB),
+                Separator::Space => win::combo::separate(VK_SPACE),
+                Separator::Enter => win::combo::separate(VK_RETURN),
+            };
+            if !sent {
+                return Err("无法插入组合分隔内容".into());
+            }
+            std::thread::sleep(Duration::from_millis(90));
+            if matches!(separator, Separator::Tab | Separator::Enter) {
+                action = focus::combo_target(window, Some(action))?;
             }
         }
         Ok(())
     })();
     focus::finish(action);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn separators_match_gaps_and_preserve_literal_text() {
+        let separators: Vec<Separator> = serde_json::from_str(
+            r#"[{"text":", "},{"text":"、"},"enter","tab","space","none",{"text":"Enter"}]"#,
+        )
+        .unwrap();
+        assert_eq!(separators[0], Separator::Text(", ".into()));
+        assert_eq!(separators[1], Separator::Text("、".into()));
+        assert_eq!(separators[2], Separator::Enter);
+        assert_eq!(separators[6], Separator::Text("Enter".into()));
+        assert!(validate(8, &separators).is_ok());
+        for count in [0, 1, 7, 9, 33] {
+            assert!(validate(count, &separators).is_err());
+        }
+        assert!(validate(2, &[]).is_err());
+        assert!(validate(32, &(0..31).map(|_| Separator::None).collect::<Vec<_>>()).is_ok());
+    }
+
+    #[test]
+    fn reject_invalid_text_before_arming() {
+        for text in ["", "a\nb", "a\tb", "\0", "\u{1b}", "\u{2028}"] {
+            assert!(validate(2, &[Separator::Text(text.into())]).is_err());
+        }
+        assert!(validate(2, &[Separator::Text("🧭".repeat(128))]).is_ok());
+        assert!(validate(2, &[Separator::Text("🧭".repeat(129))]).is_err());
+        assert!(serde_json::from_str::<Separator>(r#""delete""#).is_err());
+    }
 }

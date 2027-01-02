@@ -13,8 +13,9 @@ use windows_sys::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetW
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VK_CONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_3, VK_RMENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE, SendInput, VK_CONTROL, VK_LEFT, VK_LMENU, VK_LWIN, VK_MENU, VK_OEM_3,
+    VK_RMENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CallNextHookEx, DispatchMessageW, EVENT_OBJECT_FOCUS,
@@ -582,23 +583,42 @@ pub fn send_paste() -> bool {
     ])
 }
 
-fn send_keys<const N: usize>(keys: &[(u16, bool); N]) -> bool {
-    let inputs: [INPUT; N] = std::array::from_fn(|i| {
-        let (vk, up) = keys[i];
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    wScan: 0,
-                    dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
-                    time: 0,
-                    dwExtraInfo: INJECT_TAG,
-                },
+// Send literal UTF-16 without changing the clipboard or interpreting punctuation
+// as shortcuts on the current keyboard layout.
+pub fn send_text(text: &str) -> bool {
+    let inputs: Vec<_> = text
+        .encode_utf16()
+        .flat_map(|unit| {
+            [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP]
+                .map(|flags| keyboard_input(0, unit, flags))
+        })
+        .collect();
+    send_inputs(&inputs)
+}
+
+fn keyboard_input(vk: u16, scan: u16, flags: u32) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: INJECT_TAG,
             },
-        }
-    });
-    unsafe { SendInput(N as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) == N as u32 }
+        },
+    }
+}
+
+fn send_inputs(inputs: &[INPUT]) -> bool {
+    let count = inputs.len() as u32;
+    count > 0 && unsafe { SendInput(count, inputs.as_ptr(), size_of::<INPUT>() as i32) == count }
+}
+
+fn send_keys<const N: usize>(keys: &[(u16, bool); N]) -> bool {
+    let inputs = keys.map(|(vk, up)| keyboard_input(vk, 0, if up { KEYEVENTF_KEYUP } else { 0 }));
+    send_inputs(&inputs)
 }
 
 #[cfg(test)]

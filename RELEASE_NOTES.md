@@ -1,3 +1,25 @@
+## 拾贴 ClipFerry v0.24.0 · 自定义 Combo 分隔（Windows x64）
+
+**[下载安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.0/clipkeep-0.24.0-windows-x64-setup.exe)**　·　[下载便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.0/clipkeep-0.24.0-windows-x64-portable.exe)　·　[SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.24.0/SHA256SUMS)
+
+### 同一组里，先用顿号，再按 Tab
+
+1. 按 `Win+V`，清空搜索框，点「Combo」，依次选好「苹果」「梨」「共两份」三条记录。
+2. 保留底部默认的 `Tab`，点第一条和第二条之间的 **＋**，选「自定义文字」，点 `、` 再点「应用」。
+3. 点「确认组合」，定位到第一格，按住 `Ctrl`，在 350 毫秒内连按两次 `V` 后松开。若表单用 Tab 换格，第一格会填入「苹果、梨」，第二格会填入「共两份」。
+
+要给整组使用相同的符号，在底部把「默认」设为「自定义文字」，输入逗号、顿号或一段文字即可。单独设置的位置可以改回「跟随默认」。调换记录顺序时，分隔内容保留在原位置。最后一条之后不再插入。
+
+**新增 Enter 回车键。** 在聊天框或表单中，Enter 可能发送消息或提交表单，请先确认目标应用的行为。组合仅生效一次，执行时可按 Esc 中止后续步骤。
+
+### 如何升级
+
+安装版可在「设置 → 关于与更新」检查更新，下载后点「立即安装」。便携版请先从托盘退出，再替换程序文件。使用便携数据时，请保留 `portable.flag` 和整个 `data` 文件夹。
+
+Windows 程序未做 Authenticode 签名。手动下载后请按[校验步骤](https://github.com/BevalZ/clipkeep/blob/v0.23.0/README.md#开始使用)核对文件。Android 继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
+
+---
+
 ## 拾贴 ClipFerry v0.23.0 · 粘贴 Combo 与多选删除（Windows x64）
 
 **[下载安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.23.0/clipkeep-0.23.0-windows-x64-setup.exe)**　·　[下载便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.23.0/clipkeep-0.23.0-windows-x64-portable.exe)　·　[SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.23.0/SHA256SUMS)

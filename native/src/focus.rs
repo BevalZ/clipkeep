@@ -236,7 +236,7 @@ impl Action {
     }
 }
 
-/// A combo starts at the actual double-V destination. Only an explicit Tab
+/// A combo starts at the actual double-V destination. Only Tab or Enter
 /// may advance to a different control within that same top-level window.
 pub fn combo_target(window: usize, previous: Option<Action>) -> Result<Action, String> {
     let target = capture()
