@@ -1,8 +1,8 @@
 # 拾贴 ClipFerry · Windows 轻量主题与性能优化
 
-2026-12-30 · Windows 发布基线 v0.19.2，开发基线 `af33f0d`。本轮交付三款材质。保留水晶、极光的设计供后续选型，实际进度见[交接记录](HANDOFF.md#轻透与预览编辑)。
+2026-12-30 · Windows 发布基线 v0.19.2，开发基线 `af33f0d`。本轮交付三款材质。保留水晶、极光的设计供后续选型，实际进度见[交接记录](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#轻透与预览编辑)。
 
-**主题第 1 步已随 [Windows x64 v0.20.0](HANDOFF.md#v0200-正式发布核验) 发布**　[`a27820d`](https://github.com/BevalZ/clipkeep/commit/a27820d) 增加轻透、双击预览编辑和图片筛选时的空格预览。[`6fdace1`](https://github.com/BevalZ/clipkeep/commit/6fdace1) 精简设置读取。[`8731384`](https://github.com/BevalZ/clipkeep/commit/8731384) 增加苹果风和轻透背景滑块。主题单独构建的两份 EXE 均通过 [§6.1 体积核验](#61-安装包按字节比较)。加入去重及两轮性能改动后，完整 v0.20.0 安装版比公开版 v0.19.2 增加 13,990 字节，便携版增加 50,176 字节。
+**主题第 1 步已随 [Windows x64 v0.20.0](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#v0200-正式发布核验) 发布**　[`a27820d`](https://github.com/BevalZ/clipkeep/commit/a27820d) 增加轻透、双击预览编辑和图片筛选时的空格预览。[`6fdace1`](https://github.com/BevalZ/clipkeep/commit/6fdace1) 精简设置读取。[`8731384`](https://github.com/BevalZ/clipkeep/commit/8731384) 增加苹果风和轻透背景滑块。主题单独构建的两份 EXE 均通过 [§6.1 体积核验](#61-安装包按字节比较)。加入去重及两轮性能改动后，完整 v0.20.0 安装版比公开版 v0.19.2 增加 13,990 字节，便携版增加 50,176 字节。
 
 **负责人授权 Morrow 代定（2026-12-30）**　轻透默认 88%，优先保证文字对比度。三款候选中选择接近系统原生观感的苹果风。水晶和极光仅作备选。减少效果开关、预览色块和重置按钮仍为设计稿。本阶段完成时只推送 main。随后负责人授权随 Windows x64 v0.20.0 发布。
 
@@ -228,7 +228,7 @@ for 场景 in [文本, 大图预览, 图片文字, 设置往返, 托盘开关]:
 
 ### 6.1 安装包按字节比较
 
-**两份 EXE 均须零增长。** 同环境重建的[基线 `af33f0d`](https://github.com/BevalZ/clipkeep/actions/runs/52551778231) 与[公开版 v0.19.2](HANDOFF.md#v0192-正式发布核验) 的提交 `40c1f5c` 仅相差三份文档。安装版须同时不超过重建基线的 3,007,663 字节和公开版的 3,008,749 字节。便携版两条基准均为 8,580,096 字节。
+**两份 EXE 均须零增长。** 同环境重建的[基线 `af33f0d`](https://github.com/BevalZ/clipkeep/actions/runs/52551778231) 与[公开版 v0.19.2](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#v0192-正式发布核验) 的提交 `40c1f5c` 仅相差三份文档。安装版须同时不超过重建基线的 3,007,663 字节和公开版的 3,008,749 字节。便携版两条基准均为 8,580,096 字节。
 
 **2026-12-30 核验通过**　[`8731384` 的 Release 52633249312](https://github.com/BevalZ/clipkeep/actions/runs/52633249312) 与重建基线均使用 `windows-2025-vs2026` 镜像 20261213.340.1、Rust 1.101.0、Node 24.24.0。核对 [release-windows-x64](https://github.com/BevalZ/clipkeep/actions/runs/52633249312/artifacts/18192592975) 的 ZIP 摘要后解压，用 `wc -c` 计量、`sha256sum` 校验。差值为候选字节数减去相应基准。
 
@@ -239,7 +239,7 @@ for 场景 in [文本, 大图预览, 图片文字, 设置往返, 托盘开关]:
 | `8731384` | `setup.exe` | 3,003,347 | -4,316 | -5,402 |
 | `8731384` | `portable.exe` | 8,567,808 | -12,288 | -12,288 |
 
-首包 `a27820d` 的安装版比重建基线多 2,847 字节。2026-12-29 [`6fdace1` 精简设置读取](https://github.com/BevalZ/clipkeep/actions/runs/52557202318)后两项均达标。增加苹果风和滑块后仍低于两条基准，无需继续精简。各次构建、文件 SHA-256 和复核命令见[交接记录](HANDOFF.md#windows-x64-体积)。
+首包 `a27820d` 的安装版比重建基线多 2,847 字节。2026-12-29 [`6fdace1` 精简设置读取](https://github.com/BevalZ/clipkeep/actions/runs/52557202318)后两项均达标。增加苹果风和滑块后仍低于两条基准，无需继续精简。各次构建、文件 SHA-256 和复核命令见[交接记录](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#windows-x64-体积)。
 
 **复测方法**　在同一个 Windows x64 环境分别构建基线和候选提交。使用独立目录、相同工具链、换行规则、构建参数和各自锁文件。沿用 [Release 的 desktop 步骤](.github/workflows/release.yml) 和 [Windows 打包脚本](scripts/package-windows.ps1)，手动指定 `publish=false`、`include_android=false`。检查解压后实际的 setup.exe 和 portable.exe，压缩包或前端目录大小只能辅助定位。
 
@@ -276,7 +276,7 @@ for i in 1..21:
 
 ## 7. 回归清单与接续
 
-`8731384` 的 [CI 52633244200](https://github.com/BevalZ/clipkeep/actions/runs/52633244200) 四项作业通过。本地 Rust 桌面库通过 151 项，模拟 IPC 的 Chromium 通过六组回归和 108 组布局抽测。覆盖三款材质、轻透滑块、明暗模式、密度、首帧兼容、保存时序、失败回退、焦点和长列表。详见[命令、环境与报告](HANDOFF.md#苹果风与滑块验证)。下表还列出 Windows 实窗等未测目标。双击预览和图片筛选的键盘回归见 [clipboard_actions_smoke.py](ui/tests/clipboard_actions_smoke.py) 与 [ocr_smoke.py](ui/tests/ocr_smoke.py)。
+`8731384` 的 [CI 52633244200](https://github.com/BevalZ/clipkeep/actions/runs/52633244200) 四项作业通过。本地 Rust 桌面库通过 151 项，模拟 IPC 的 Chromium 通过六组回归和 108 组布局抽测。覆盖三款材质、轻透滑块、明暗模式、密度、首帧兼容、保存时序、失败回退、焦点和长列表。详见[命令、环境与报告](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#苹果风与滑块验证)。下表还列出 Windows 实窗等未测目标。双击预览和图片筛选的键盘回归见 [clipboard_actions_smoke.py](ui/tests/clipboard_actions_smoke.py) 与 [ocr_smoke.py](ui/tests/ocr_smoke.py)。
 
 | 场景 | 操作与通过条件 | 可扩展的现有用例 |
 |---|---|---|

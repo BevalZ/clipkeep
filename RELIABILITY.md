@@ -9,7 +9,7 @@
 - 图片写入返回的 `Saved` 在入库完成前保护对应文件。并发删除会跳过正在保存的图片；写入失败可能留下无引用文件，由下次启动时的垃圾回收处理。
 - 保存后若容量清理无法保留本次内容，整个写入和清理事务回滚，接收端不会返回成功确认。收藏等受保护记录仍不计入普通历史容量。
 
-**图片与已保存文字的换版检查**　在含 v0.20.0 和 v0.21.0 两个发布提交的仓库运行 [`bash scripts/verify_image_upgrade.sh`](scripts/verify_image_upgrade.sh)。脚本分别编译两版存储代码，在同一临时目录升级、回退、再升级。每次清理后解码仍有引用的原图和缩略图，并核对已保存文字、搜索和容量。[四步验证与故障对照](HANDOFF.md#p1-图片与已保存文字的升级回退)记录了 SQLite 完整性检查无法发现的七种异常。日常 [storage CI](.github/workflows/ci.yml#L85-L103) 用当前代码重复开库，复用[相同断言](native/core-tests/src/image_upgrade.rs)。
+**图片与已保存文字的换版检查**　在含 v0.20.0 和 v0.21.0 两个发布提交的仓库运行 [`bash scripts/verify_image_upgrade.sh`](scripts/verify_image_upgrade.sh)。脚本分别编译两版存储代码，在同一临时目录升级、回退、再升级。每次清理后解码仍有引用的原图和缩略图，并核对已保存文字、搜索和容量。[四步验证与故障对照](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#p1-图片与已保存文字的升级回退)记录了 SQLite 完整性检查无法发现的七种异常。日常 [storage CI](.github/workflows/ci.yml#L85-L103) 用当前代码重复开库，复用[相同断言](native/core-tests/src/image_upgrade.rs)。
 
 ## Android 分享
 
@@ -22,7 +22,7 @@
 
 ## C5 故障注入
 
-使用临时目录、合成图片和独立 SQLite 数据库。运行方法和五类故障的预期结果见 [C5 验收记录](HANDOFF.md#c5-故障注入回归)。
+使用临时目录、合成图片和独立 SQLite 数据库。运行方法和五类故障的预期结果见 [C5 验收记录](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#c5-故障注入回归)。
 
 - [损坏与恢复中断](native/core-tests/tests/reliability_contract.rs)覆盖无效库头、分组表根页损坏和归档目录冲突。恢复测试直接构造中断后的文件状态，不模拟物理断电。[已有回归](native/src/recovery.rs)另检查多次重启及较新 schema 不被误判为损坏。
 - [容量不足](native/src/db.rs)分别测试应用配额和 SQLite 页数上限。后者用 `PRAGMA max_page_count` 触发真实的 `SQLITE_FULL`，无需填满主机磁盘。断言保留原错误码、事务结束、历史和统计不变，解除限制后重试成功。
@@ -30,7 +30,7 @@
 
 ## P3 Windows 安装版升级与回退
 
-[公开 v0.21.0 和 v0.22.0 的五组 Windows 实窗](https://github.com/BevalZ/clipkeep/actions/runs/52898846116)通过。设置页下载的安装包与独立校验的公开包逐字节一致。设置页更新及运行中直接覆盖两条路径都在原目录自动启动，卸载项保持唯一。回退、再升级后，图片与缩略图的像素、文件摘要和已保存的 OCR 文字保持一致，搜索可打开对应文字。取消下载或安装前摘要复核失败后，原进程仍能采集与搜索。全新安装不自动显示更新说明。[命令、进程记录、数据断言和限制](HANDOFF.md#p3-windows-设置页更新与运行中覆盖)
+[公开 v0.21.0 和 v0.22.0 的五组 Windows 实窗](https://github.com/BevalZ/clipkeep/actions/runs/52898846116)通过。设置页下载的安装包与独立校验的公开包逐字节一致。设置页更新及运行中直接覆盖两条路径都在原目录自动启动，卸载项保持唯一。回退、再升级后，图片与缩略图的像素、文件摘要和已保存的 OCR 文字保持一致，搜索可打开对应文字。取消下载或安装前摘要复核失败后，原进程仍能采集与搜索。全新安装不自动显示更新说明。[命令、进程记录、数据断言和限制](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#p3-windows-设置页更新与运行中覆盖)
 
 ## C6 升级、回滚与备份
 
@@ -53,7 +53,7 @@ Windows x64 的[安装版与便携版演练](https://github.com/BevalZ/clipkeep/
 
 [Release 工作流](.github/workflows/release.yml)发布前检查版本和标签，拒绝覆盖已有清单。发布后单独运行 `verify`，从同一次构建重新获取产物，按平台[重新计算清单](scripts/release_assets.py)，通过只读 API 读取版本信息，再用不带登录凭据的 curl 下载公开文件。核对正式版标签名、完整文件列表、下载地址、大小、GitHub 摘要、清单原文与每个文件的 SHA-256。Windows 单独发布时需两个 EXE 和清单。联合发布还需 APK、AAB 和 `android-signature.txt`。
 
-**校验失败时**　版本可能已经公开。先查失败步骤，网络问题解决后仅重跑失败的 `verify` 作业。若文件内容不符，保留证据并暂停分发，勿覆盖已有发布或移动标签。仅构建时跳过发布和校验。未执行新发布时，可按[复核命令](HANDOFF.md#续接)比较公开文件与历史构建。
+**校验失败时**　版本可能已经公开。先查失败步骤，网络问题解决后仅重跑失败的 `verify` 作业。若文件内容不符，保留证据并暂停分发，勿覆盖已有发布或移动标签。仅构建时跳过发布和校验。未执行新发布时，可按[复核命令](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#续接)比较公开文件与历史构建。
 
 从仓库根目录执行离线测试，需 Python 3.11 或更高版本。核对公开版还需 curl、已登录的 GitHub CLI、对应版本的源码和同次 Actions 构建产物。下例使用临时目录，避免将公开文件误作构建基准。原构建产物过期后，可用[独立演练脚本](https://github.com/BevalZ/clipkeep/blob/bdddc3bc9969209193a1fce8224c40c07d408919/native/tests/c6/assets.py)中固定的三份清单摘要复核历史下载。
 
@@ -89,7 +89,7 @@ python3 -B scripts/test_release_assets.py -v
 
 ## Windows 桌面验收
 
-Windows 原生剪贴板和 WebView2 已有手工验收登记。[v0.18.1 公开版测试](https://github.com/BevalZ/clipkeep/actions/runs/52298519163)、[v0.18.2 复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)和 [N3 独立桌面验收](https://github.com/BevalZ/clipkeep/actions/runs/52431626636/job/162192299363)另有自动化记录。原生 EDIT 焦点恢复、正常粘贴、外部改写、再次复制相同文字、文件和 OCR 路径已有覆盖，保留[既有结果](HANDOFF.md#c4-windows-实机路径补测)。
+Windows 原生剪贴板和 WebView2 已有手工验收登记。[v0.18.1 公开版测试](https://github.com/BevalZ/clipkeep/actions/runs/52298519163)、[v0.18.2 复测](https://github.com/BevalZ/clipkeep/actions/runs/52321715905)和 [N3 独立桌面验收](https://github.com/BevalZ/clipkeep/actions/runs/52431626636/job/162192299363)另有自动化记录。原生 EDIT 焦点恢复、正常粘贴、外部改写、再次复制相同文字、文件和 OCR 路径已有覆盖，保留[既有结果](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#c4-windows-实机路径补测)。
 
 **发送前的保证**　[写入端](native/src/clipboard/paste.rs)关闭剪贴板后核对所属窗口及非零序号。[粘贴路径](native/src/lib.rs)恢复目标、等待修饰键释放，在调用 `send_paste` 前再次检查[目标焦点](native/src/focus.rs)和剪贴板。检查发现焦点已丢失或剪贴板已改变时取消发送，即使新文字相同。检查、发送按键和接收程序读取是分开的操作。检查后仍可能发生焦点切换或剪贴板改写，无法保证其他程序何时读取或读到什么。
 
@@ -98,7 +98,7 @@ Windows 原生剪贴板和 WebView2 已有手工验收登记。[v0.18.1 公开�
 ## 搜索与互通复核
 
 - [C7 回归](native/core-tests/tests/search_contract.rs)在合成数据库上检查 schema 6、表清单及正文、备注、来源、预览和 OCR 列上的索引。只读查询覆盖大小写、重音、LIKE 转义、精确匹配、排除词与跨字段组合。没有增加全文索引或额外明文副本。原数据库、预览和备份的[隐私边界](README.md)不变。
-- [C8 复核](HANDOFF.md#c7-搜索与-c8-互通复核)在 v0.19.1 候选版重新运行以下 C3 用例，包含旧 Android 互通。
+- [C8 复核](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#c7-搜索与-c8-互通复核)在 v0.19.1 候选版重新运行以下 C3 用例，包含旧 Android 互通。
 
 ## C3 局域网接收与旧版互通
 

@@ -51,7 +51,7 @@ gh api --paginate 'repos/BevalZ/clipkeep/releases?per_page=100' --jq '.[] | sele
 
 ### MAC-6 仅做离线准备
 
-2026-12-31 负责人确认 MAC。首批选择 Apple Silicon。默认关闭未知来源采集及模拟粘贴。开启后只在本机保留记录，用户主动操作才打开[辅助功能设置](https://support.apple.com/guide/mac-help/mh43185/mac)。不申请输入监控、录屏或完全磁盘访问。[本轮实现与待验项](HANDOFF.md#macos-接续点--2026-12-31-utc)独立于上表的完整验收标准。
+2026-12-31 负责人确认 MAC。首批选择 Apple Silicon。默认关闭未知来源采集及模拟粘贴。开启后只在本机保留记录，用户主动操作才打开[辅助功能设置](https://support.apple.com/guide/mac-help/mh43185/mac)。不申请输入监控、录屏或完全磁盘访问。[本轮实现与待验项](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/HANDOFF.md#macos-接续点--2026-12-31-utc)独立于上表的完整验收标准。
 
 - **当前可做**　在仓根用 `python3 -B scripts/check_macos_bundle.py` 检查配置，带内部 .app 路径时另核对 Info.plist 和嵌套程序。内部构建固定使用 `--no-sign`，不配置签名身份或额外 entitlement，不上传包。配置中的 Hardened Runtime 仅表示将来的签名选项。
 - **另行授权后**　先复核最小 entitlement 与嵌套可执行文件清单，逐层核对 Developer ID、Hardened Runtime、可信时间戳和签名有效性。使用经批准的受保护环境独立完成公证，核对 Apple 受理记录、装订与票据验证。再以带隔离属性的全新下载验证 Gatekeeper 和首次启动。任一步失败均停止分发，不清除隔离属性或绕过系统策略。
