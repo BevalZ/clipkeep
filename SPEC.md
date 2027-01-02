@@ -6,7 +6,7 @@
 
 Agent 应能发现当前平台的能力，了解哪些操作需要用户确认，并核对每次调用的结果。按操作族和字段路径分别统计覆盖情况。已登记、已实现、已在安装包上验证、已公开发布是四种不同的事实。
 
-当前只交付 P0 的本机只读工具 `history_read_selected`。Linux 两种内部包已通过安装与移除验证。接下来实现 Windows 本机传输，再分别验证 Windows 和 macOS 安装包。扩大权限前停在 [§5.3 的对应决策](#53-需要另行授权的能力)。
+当前只交付 P0 的本机只读工具 `history_read_selected`。Linux 两种内部包已通过安装与移除验证。Windows 使用本机命名管道，Windows 和 macOS 的实包验收分别见 P0-5、P0-6。扩大权限前停在 [§5.3 的对应决策](#53-需要另行授权的能力)。
 
 ## 2. 每个实现都要保持的约束
 
@@ -61,7 +61,7 @@ Rust 定向用例、旧客户端及协商客户端均须通过。改确认框时
 )
 ```
 
-[入口脚本](native/tests/mcp-client-smoke.sh)隔离 HOME、XDG、X11、D-Bus 和网络。[SDK 用例](native/tests/mcp_client_smoke.py)从 `/usr/lib`、`/usr/libexec` 或 `/usr/lib/at-spi2-core` 查找 `at-spi2-registryd`。隔离失败就停止。解包通过只能证明包内程序可用。
+[入口脚本](native/tests/mcp-client-smoke.sh)隔离 HOME、XDG、X11、D-Bus 和网络。[X11 适配器](native/tests/mcp_desktop_x11.py)从 `/usr/lib`、`/usr/libexec` 或 `/usr/lib/at-spi2-core` 查找 `at-spi2-registryd`。隔离失败就停止。解包通过只能证明包内程序可用。
 
 ### 3.4 Linux 安装、移除与重装
 
@@ -73,6 +73,21 @@ gh run list --workflow linux-mcp.yml --limit 1 --json databaseId,headSha,status
 ```
 
 [验收脚本](native/tests/linux-mcp-packages.sh)只在一次性 Ubuntu x64 托管机运行。在两个新账号里分别测试 deb 和 AppImage。每个账号先断网再启动 X11，重装时沿用首次安装的资料。检查日志中的两个包摘要、桥路径、协议、重启及两轮移除结果。挂载失败须保留失败步骤，不能以解包代替。
+
+### 3.5 Windows 本机管道与实窗
+
+推送后手动运行 [Windows MCP desktop](.github/workflows/windows-mcp.yml)，核对返回的运行 ID、`headSha` 和两个程序的 SHA-256。只在一次性 Windows 托管机运行。该工作流构建同一提交的调试桌面与桥，不打安装包。
+
+```sh
+gh workflow run windows-mcp.yml --ref main
+gh run list --workflow windows-mcp.yml --limit 1 --json databaseId,headSha,status
+```
+
+[Windows 适配器](native/tests/mcp_desktop_windows.py)使用空的临时资料目录，阻止桌面、桥和 Python 客户端出站后运行[共用 SDK 用例](native/tests/mcp_client_smoke.py)。在首次开启和关闭再开启后，各检查一次身份。
+
+- 另建临时普通账号，即使已知管道名也须在打开时被系统拒绝。同一登录下的 Python 测试进程能打开管道，桌面须在发送挑战前断开。随后配套桥仍能正常握手。
+- 对照同一提交的 [Windows CI](.github/workflows/ci.yml)。两端分别改动预期用户 SID、登录 SID 和会话号，须得到 `PermissionDenied`。在同一登录下同时监听两个临时资料目录，反序连接，核对各自收到的标记字节。关闭一边，另一边的原连接及新连接仍须可用。
+- 按 R6 核对关闭撤权、托盘退出和重启后的数据。由 Rust 定向测试补验延迟握手、待批请求、已批准但尚未取用的授权以及 R7 边界。
 
 ## 4. 只读验收用例
 
@@ -115,9 +130,9 @@ gh run list --workflow linux-mcp.yml --limit 1 --json databaseId,headSha,status
 | 编号 | 状态 | 前置条件和实现范围 | 验收与证据 |
 | --- | --- | --- | --- |
 | P0-1 | 已完成 | [桌面 API](ui/src/api.ts)、[Android 存储](android/app/src/main/java/com/clipkeep/android/ClipStore.java)与[界面](android/app/src/main/java/com/clipkeep/android/MainActivity.java)、Rust 注册表及工具 | §3.1 自检和 [CI](.github/workflows/ci.yml)报告未分类变化 |
-| P0-2 | 已完成 | [解析](native/src/mcp.rs)、[桌面会话](native/src/lib.rs)、[桥](native/src/bin/clipferry-mcp.rs)、[只读快照](native/src/mcp_history.rs)与[过期提示](ui/src/App.vue) | §3.2 与 §3.3 通过。[Linux 内部 deb 记录](MCP_SERVER.md#linux-隔离客户端回归)覆盖 R1 至 R6，边界由 Rust 补验 |
+| P0-2 | 已完成 | [解析](native/src/mcp.rs)、[桌面会话](native/src/mcp_session.rs)、[桥](native/src/bin/clipferry-mcp.rs)、[只读快照](native/src/mcp_history.rs)与[过期提示](ui/src/App.vue) | §3.2 与 §3.3 通过。[Linux 内部 deb 记录](MCP_SERVER.md#linux-隔离客户端回归)覆盖 R1 至 R6，边界由 Rust 补验 |
 | P0-3 | 已完成 | 用 `08102f0` 构建 [Linux x64 deb、AppImage](scripts/package-linux.sh)。在可还原的 X11 测试机安装 deb，另用全新账号运行 AppImage | [Ubuntu 24.04.5 实包验收](MCP_SERVER.md#linux-安装移除与重装)通过 R1 至 R6、R8。各用随包桥，重装后资料不变、开关关闭，未继承选集和批准 |
-| P0-4 | 进行中 | 复用 P0-2 协议与授权。将 Unix 流和会话处理分开，为 Windows 增加本机命名管道。同步[桥](native/src/bin/clipferry-mcp.rs)、监听、[开关](native/src/settings.rs)和清单 | 在隔离 Windows 环境核对用户、登录会话及资料目录。错误用户、跨会话或跨资料连接不得取得数据。关闭时撤权。Unix 回归和 R1 至 R7 通过 |
+| P0-4 | 阻塞 | [Windows 命名管道](native/src/mcp/windows.rs)和[桥](native/src/bin/clipferry-mcp.rs)复用 P0-2 的[桌面会话](native/src/mcp_session.rs)与授权。同步[开关](native/src/settings.rs)和清单 | 双端检查身份，错误用户、跨会话或跨资料连接不得取得数据，关闭时撤权。[Windows R1 至 R7 与 Linux 回归](MCP_SERVER.md#windows-本机管道与-unix-回归)通过。macOS 未分到托管机，待 Apple Silicon [CI](.github/workflows/ci.yml) 通过阻塞读取、旧版及协商握手回归后结项 |
 | P0-5 | 待执行 | P0-4 通过后检查 [NSIS 与便携包](scripts/package-windows.ps1)中桥的路径、版本和发现方式。分别使用独立资料 | 两种包各跑 R1 至 R8。并存时不能串库、串开关或沿用选集。验证替换、卸载和删除便携目录互不影响 |
 | P0-6 | 待执行 | 在隔离 Apple Silicon 账号挂载 [DMG](scripts/package-macos.sh)，从安装位置启动应用和包内桥 | 检查套接字权限，运行 R1 至 R8。把真实 SDK 结果与[托管机生命周期测试](native/tests/macos-smoke.sh)分开。未签名公证的内部验证不能作为分发验收 |
 | P0-7 | 待执行 | 汇总实包结果，补锁屏、切换用户、客户端退出与撤权测试。按[接入说明](MCP_SERVER.md#安装与调用路径)核对配置预览、绑定诊断和移除 | 每个声明可用的入口都有实包成功、拒绝、撤权证据。未验第三方宿主或离线策略时列明限制。锁屏与切换用户后不得沿用旧批准 |
