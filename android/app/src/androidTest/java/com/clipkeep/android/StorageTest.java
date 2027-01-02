@@ -1,6 +1,8 @@
 package com.clipkeep.android;
 
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.database.sqlite.SQLiteDatabase;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.*;
 import static org.junit.Assert.*;
@@ -8,13 +10,23 @@ import java.io.*;
 import java.util.*;
 
 public class StorageTest {
-    private Context getContext() { return InstrumentationRegistry.getInstrumentation().getTargetContext(); }
+    // ClipkeepApp also opens history.db on its cleanup worker. Never delete
+    // or migrate that database while testing a separate SQLiteOpenHelper.
+    private final Context fixtures = new ContextWrapper(InstrumentationRegistry.getInstrumentation().getTargetContext()) {
+        @Override public File getDatabasePath(String name) { return super.getDatabasePath("storage-test-" + name); }
+        @Override public File getFilesDir() { return getDir("storage-tests", MODE_PRIVATE); }
+    };
+    private Context getContext() { return fixtures; }
+    private File database() { return fixtures.getDatabasePath("history.db"); }
     private ClipStore store;
-    @Before public void setUp() throws Exception {
-        getContext().deleteDatabase("history.db"); store = new ClipStore(getContext());
+    @Before public void setUp() {
+        SQLiteDatabase.deleteDatabase(database());
+        store = new ClipStore(fixtures);
+        store.collectImages();
     }
-    @After public void tearDown() throws Exception {
-        store.close(); getContext().deleteDatabase("history.db");
+    @After public void tearDown() {
+        store.close();
+        SQLiteDatabase.deleteDatabase(database());
     }
     @Test public void testDeduplicationProtectionAndUnicodeChunks() throws Exception {
         String text = String.join("", Collections.nCopies(30000, "中😀"));
@@ -204,8 +216,8 @@ public class StorageTest {
             File file = store.imageFile(image);
             String imageHash = store.list("图片", false, 0).get(0).hash;
             store.close();
-            getContext().deleteDatabase("history.db");
-            android.database.sqlite.SQLiteDatabase db = getContext().openOrCreateDatabase("history.db", 0, null);
+            SQLiteDatabase.deleteDatabase(database());
+            android.database.sqlite.SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(database(), null);
             db.execSQL("CREATE TABLE clips (_id INTEGER PRIMARY KEY, content TEXT NOT NULL, preview TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, bytes INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL, kind INTEGER NOT NULL DEFAULT 0)");
             db.execSQL("CREATE INDEX clips_loose_bytes ON clips(updated,_id,bytes) WHERE favorite=0 AND pinned=0");
             db.execSQL("INSERT INTO clips VALUES(1,'旧文本','旧文本','old',9,1,1,100,0)");
@@ -275,8 +287,9 @@ public class StorageTest {
         store.move(clip, folder);
         store.save("100%_其他");
         for (int i = 0; i < ClipStore.PAGE_SIZE; i++) {
-            store.save("100%_新 " + i);
-            store.move(store.list("", false, 0).get(0), folder);
+            String text = "100%_新 " + i + "!";
+            store.save(text);
+            store.move(store.list(text, false, 0).get(0), folder);
         }
         store.getWritableDatabase().execSQL("UPDATE clips SET updated=123");
         ClipStore.Page page = store.locate(target, "%_", false, folder);
@@ -293,8 +306,8 @@ public class StorageTest {
         assertEquals(0, store.list("new", false, 0).get(0).groupId);
     }
     @Test public void testMigrationKeepsTextAndFlags() throws Exception {
-        store.close(); getContext().deleteDatabase("history.db");
-        android.database.sqlite.SQLiteDatabase db = getContext().openOrCreateDatabase("history.db", 0, null);
+        store.close(); SQLiteDatabase.deleteDatabase(database());
+        android.database.sqlite.SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(database(), null);
         db.execSQL("CREATE TABLE clips (_id INTEGER PRIMARY KEY, content TEXT NOT NULL, preview TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, bytes INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL)");
         db.execSQL("INSERT INTO clips VALUES(1,'旧文本','旧文本','legacy',9,1,1,1)"); db.setVersion(1); db.close();
         store = new ClipStore(getContext()); assertEquals("旧文本", store.text(1));

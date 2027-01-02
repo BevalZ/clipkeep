@@ -211,11 +211,14 @@ jobs:
           )
           for test in "${tests[@]}"; do
             echo "Running $test"
+            adb logcat -c
             adb shell am instrument -w -e class "$pkg.$test" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/location-test.log
             if ! grep -Fq 'OK (1 test)' /tmp/location-test.log; then
               adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
               adb shell dumpsys power | grep 'mWakefulness=' || true
-              adb logcat -d AndroidRuntime:E TestRunner:E '*:S' | tail -100
+              adb shell dumpsys activity exit-info "$pkg" | head -40 || true
+              adb logcat -b crash -d | tail -80
+              adb logcat -d -s AndroidRuntime:E TestRunner:E SQLiteLog:E libc:F ActivityManager:I lmkd:I | tail -100
               exit 1
             fi
           done
