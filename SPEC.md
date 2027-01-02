@@ -129,4 +129,4 @@ P1 用 0、1、10、11、20 条选集对照相同权限的 UI。第 11 至 20 �
 1. 按任务编号记录提交、命令、环境、样本量、结果、未覆盖项与证据链接。把协议、性能、可靠性明细分别放到 [MCP_SERVER.md](MCP_SERVER.md)、[PERFORMANCE.md](PERFORMANCE.md)、[RELIABILITY.md](RELIABILITY.md)。
 2. 核对每次推送对应的 CI 和作业步骤。未获分配的作业记为未执行。测试失败时保留最小复现，修复后复验。发生越权或数据差异时停止扩大范围。
 3. 更新 §5 对应行，替换 [HANDOFF.md](HANDOFF.md) 的当前进度。旧版记录用固定提交链接追溯。不要追加整轮日志。
-4. 本轮 AI Ready 不发布、不打标签。以后按[项目发布约定](AGENTS.md)和当次安排确定平台。发布时核对远端提交、公开下载与同次产物，在下载目录执行 `sha256sum --strict --check SHA256SUMS`。不移动已有标签，不覆盖已发布文件。
+4. 本轮 AI Ready 不发布、不打标签。以后按当次安排和项目约定选平台，更新版本与说明，再用 [Release 工作流](.github/workflows/release.yml)构建发布。核对远端提交、公开下载与同次产物，在下载目录执行 `sha256sum --strict --check SHA256SUMS`。不移动已有标签，不覆盖已发布文件。
