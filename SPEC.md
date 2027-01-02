@@ -17,6 +17,10 @@
 
 ## 3. 当前状态（证据，统一格式：commit/命令/环境/报告，clip-16）
 
+- **Windows x64 [v0.23.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.23.0) 已正式发布**　2027-01-02 13:22:53 UTC，包含粘贴 Combo、多选删除和右键菜单删除撤销。Android 保持 v0.15.0。
+  - **commit**　标签指向 [`12fa96f`](https://github.com/BevalZ/clipkeep/commit/12fa96f9e030a8fd734e11a84c2808e0ee810eec)。[Release](https://github.com/BevalZ/clipkeep/actions/runs/53302808898) 首轮通过。
+  - **命令与环境**　Manjaro Linux x86_64 上运行 `sha256sum --strict --check SHA256SUMS`、`cmp` 和 `7z t`。隔离 Windows 桌面使用公开包、WebView2、合成历史和原生输入框。
+  - **报告**　公开文件与同次构建 3/3 一致，[实窗 4/4](https://github.com/BevalZ/clipkeep/actions/runs/53303711625)通过。[升级、交互与 CI 范围](HANDOFF.md#v0230-正式发布核验)
 - **P3 Windows 设置页更新及运行中覆盖通过**　2026-12-31 UTC，公开 v0.21.0 与 v0.22.0 安装版。未改产品，未发布。
   - **commit**　主分支 [`293a5cd`](https://github.com/BevalZ/clipkeep/commit/293a5cd1d87b8020e7cfe7caddcc2b3a2b87a4b3) 已完成发布记录收尾，[CI 52897472134](https://github.com/BevalZ/clipkeep/actions/runs/52897472134) 四项通过。独立 QA 分支由 `f7ba1a3` 扩展至 [`5ccb940`](https://github.com/BevalZ/clipkeep/blob/5ccb940403c0ab29a58eb123b3f1e6719312ff1e/native/tests/upgrade_qa.py)。
   - **命令**　按 [§5.1](#51-发布后改进清单2026-12-31) 执行更新器单测、匿名下载校验和 Windows 安装测试。另用 `gh run view 52898846116 --log` 比对各包的 `checks.jsonl`。
@@ -108,9 +112,9 @@
 | P3 | 验证 Windows 设置页更新及运行中覆盖，复用公开安装包 | [两版摘要与五组实窗](HANDOFF.md#p3-windows-设置页更新与运行中覆盖)通过。旧进程退出、原路径自动启动、唯一卸载项、更新说明只弹一次、图片及 OCR 文字保留、回退再升级均已核对。取消和校验失败后旧版仍可用 | 不发布 | 已完成 |
 | P4 | 常规隐藏与峰值 RSS p50 各降低至少 5%，首屏和唤起不退化。检查窗口、列表与预览的对象留存 | [Linux X11 显式软件渲染](PERFORMANCE.md#p4-正反序对照)正序 / 反序隐藏 RSS 降 27.58% / 27.49%，峰值降 26.41% / 26.33%，USS 单列。热首屏和唤起 p50 均缩短，反序唤起 p95 增加 1.35 ms，仍有退化风险。[设置页与 OCR 生命周期修复](HANDOFF.md#p4-内存与生命周期)通过定向回归，未重测 Linux 内存。五场景长测按指令提前终止，完整 18/20 次。[Windows WebView2 短测](PERFORMANCE.md#p4-windows-webview2-短测)4 对，隐藏和峰值工作集降 0.21% 和 0.14%，私有提交量降 0.53% 和 1.86%。唤起中位数增加 5.15 ms，3 对较慢 | 不发布 | 进行中 |
 | P5 | 补齐 Windows 主题实窗。检查设置、底色和预览焦点 | 三种材质、浅深色、100% 和 150% 缩放。用双色桌面对照 82%、88%、100% 轻透背景，正文和菜单不透，取消不写入、重启后值正确，输入法与预览焦点正常 | 不发布 | 待执行 |
-| P6 | 消除列表查询两份字段投影与位置映射漂移的风险。限 `db.rs` 与存储测试 | [逐列核对与回归](HANDOFF.md#p6-列表查询与正文匹配)通过。普通列表和正文匹配共用 18 列及对应列号，原文只供匹配器借用。备注、OCR 标记、分组、截断、偏移、排序和清理均通过定向验证 | 不发布 | 已完成 |
-| Windows 列表 | 修复 Shift 连选或 Alt 间隔点选后按 Del 删除所选记录 | [`8f11895` 组件回归](HANDOFF.md#windows-列表多选删除)通过。保留未选项、单选与确认设置，成功后清空选区，失败可重试，整组可撤销。未测 Windows 实窗 | 不发布 | 已完成 |
-| Windows 列表撤销 | 关闭确认后，在右键菜单按 Del 仍可用 Ctrl+Z 撤销 | [`7b8ea00` 组件回归](HANDOFF.md#右键菜单按-del-后撤销)通过。搜索框为空时，5 秒内按 Ctrl+Z 恢复被删记录。确认开关对照 2/2，未测 Windows 实窗 | 不发布 | 已完成 |
+| P6 | 消除列表查询两份字段投影与位置映射漂移的风险。限 `db.rs` 与存储测试 | [逐列核对与回归](HANDOFF.md#p6-列表查询与正文匹配)通过。普通列表和正文匹配共用 18 列及对应列号，原文只供匹配器借用。备注、OCR 标记、分组、截断、偏移、排序和清理均通过定向验证 | 随 Windows x64 v0.23.0 发布 | 已完成 |
+| Windows 列表 | 修复 Shift 连选或 Alt 间隔点选后按 Del 删除所选记录 | [`8f11895` 组件回归](HANDOFF.md#windows-列表多选删除)通过。保留未选项、单选与确认设置，成功后清空选区，失败可重试，整组可撤销。[实窗验证](HANDOFF.md#v0230-正式发布核验)通过 | 随 Windows x64 v0.23.0 发布 | 已完成 |
+| Windows 列表撤销 | 关闭确认后，在右键菜单按 Del 仍可用 Ctrl+Z 撤销 | [`7b8ea00` 组件回归](HANDOFF.md#右键菜单按-del-后撤销)通过。搜索框为空时，5 秒内按 Ctrl+Z 恢复被删记录。确认开关对照 2/2，[实窗验证](HANDOFF.md#v0230-正式发布核验)通过 | 随 Windows x64 v0.23.0 发布 | 已完成 |
 
 #### 验证命令
 

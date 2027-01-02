@@ -1,6 +1,6 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2027-01-02（UTC）。[Windows 列表多选删除](#windows-列表多选删除)已修复并通过浏览器回归，[Windows 粘贴 Combo](#windows-粘贴-combo)已通过隔离实窗验证，两项均未发布。[P4 Windows 短测](#p4-windows-短测)已完成，唤起仍有退化风险。[P6 列表查询与正文匹配](#p6-列表查询与正文匹配)已完成。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+更新于 2027-01-02（UTC）。Windows x64 [v0.23.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.23.0) 已正式发布。[公开下载与 Windows 实窗核验](#v0230-正式发布核验)通过，覆盖粘贴 Combo、多选删除和撤销。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[P4 Windows 短测](#p4-windows-短测)已完成，唤起仍有退化风险。[P6 列表查询与正文匹配](#p6-列表查询与正文匹配)已完成。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。[更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
 
 ## 后续会话的开发与验证方式
 
@@ -10,29 +10,53 @@
 
 仓内已记录的长测命令仅供追溯。P4 阶段 1 的五场景百轮长测已按负责人指令提前终止，保留已采集数据，不续跑或补齐。文本、图片、已保存图片文字、设置各有两组完整对照，托盘仅有一组。托盘第二组基线只记录到第 10 轮，候选未测。
 
+## v0.23.0 正式发布核验
+
+2027-01-02 13:22:53 UTC，[Release 53302808898](https://github.com/BevalZ/clipkeep/actions/runs/53302808898) 从主分支 [`12fa96f`](https://github.com/BevalZ/clipkeep/commit/12fa96f9e030a8fd734e11a84c2808e0ee810eec) 发布 [Windows x64 v0.23.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.23.0)。本版加入[粘贴 Combo](#windows-粘贴-combo)，修复[多选删除](#windows-列表多选删除)和[右键菜单按 Del 后撤销](#右键菜单按-del-后撤销)。Android 保持 v0.15.0，Linux 和 macOS 未发布。
+
+- **发布范围**　[候选构建](https://github.com/BevalZ/clipkeep/actions/runs/53301963224)通过后，以同一提交派发一次正式工作流。参数为 `publish=true`、`include_android=false` 和 `include_linux=false`。版本检查、Windows 构建、发布和[公开下载验证](https://github.com/BevalZ/clipkeep/actions/runs/53302808898/job/165073806709)首轮通过。候选包和正式包分开构建，摘要不同。
+- **标签与说明**　公开最新版页面指向 `v0.23.0`。按标签和最新版查到的发布 ID 均为 `507641864`，标题及正文与 [RELEASE_NOTES.md 首段](https://github.com/BevalZ/clipkeep/blob/v0.23.0/RELEASE_NOTES.md)一致。对比发布前后的 `git ls-remote --tags --refs origin`，只新增指向 `12fa96f` 的 `v0.23.0`，原有 27 个标签未变。
+- **独立复核**　在 Manjaro Linux x86_64 匿名下载到 `artifacts/v0.23.0/`。三份文件大小和摘要均匹配 GitHub，`sha256sum --strict --check SHA256SUMS` 通过 2/2。[正式构建 ZIP](https://github.com/BevalZ/clipkeep/actions/runs/53302808898/artifacts/18466484663) 共 6,880,367 字节，SHA-256 为 `ab254bbf5151dc4d9cffe246dfb3d245e484a157eccc1c96152d46f9a82f65fc`。ZIP 校验通过。用 `cmp` 比对两份 EXE 并重算清单，3/3 与公开文件逐字节一致。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| [clipkeep-0.23.0-windows-x64-setup.exe](https://github.com/BevalZ/clipkeep/releases/download/v0.23.0/clipkeep-0.23.0-windows-x64-setup.exe) | 3,063,152 | `71a4a995ca3a665bf7e329fbb8f19a78a3948b7cfea6eb8b6ca67dfc4bfdbc66` |
+| [clipkeep-0.23.0-windows-x64-portable.exe](https://github.com/BevalZ/clipkeep/releases/download/v0.23.0/clipkeep-0.23.0-windows-x64-portable.exe) | 8,674,304 | `c446eba18a98c4709afcc0cfd228dd0a9c9bfedb526b9c0149d6e34e2f31a2d1` |
+| [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.23.0/SHA256SUMS) | 211 | `1274ce806dc9edf1b4fcc0af033a7742358663191d32df96fa9de3451f168096` |
+
+**程序与更新**　安装包通过 `7z t`。解出的 `clipkeep.exe` 的 SHA-256 为 `7e4ed8b4adb3ad8070df228621e5c96436c28b989fa1dc3b965c5c1a72bee900`，与便携版仅 Tauri 包类型标记不同。二者均为 x64 GUI，产品名拾贴 ClipFerry，版本 0.23.0，公司 BevalZ，未做 Authenticode 签名。安装包内的 [clipferry-mcp.exe](native/src/bin/clipferry-mcp.rs) 在 Windows 上只提示平台不支持并退出，未开放 MCP 入口。用 [v0.22.0 的解析与比较函数](https://github.com/BevalZ/clipkeep/blob/v0.22.0/native/src/update.rs)读取公开最新版元数据，识别的安装版 URL、大小与摘要均正确，同版不重复提示。Chromium 模拟 IPC 的生产构建升级提示通过 12/12 组，覆盖两种窗口尺寸、浅深色和三种材质。
+
+**CI 与实窗**　[发布提交的 CI](https://github.com/BevalZ/clipkeep/actions/runs/53301908152) 中 Windows、浏览器、存储、Android 通过，Windows Rust 193 项通过、0 失败、1 忽略。macOS ARM64 因托管容量不足排队 15 分钟后取消，执行 0 步，整次 CI 标为失败。该平台不在本次发布范围内。
+
+[首轮 Windows QA](https://github.com/BevalZ/clipkeep/actions/runs/53303435131) 在新版搜索框的焦点断言超时。四份 UI Automation 日志均显示「搜索内容或备注」已获焦点，新版控件类型是组合框。按版本区分控件后，[隔离分支 `11a6ca0`](https://github.com/BevalZ/clipkeep/tree/11a6ca0a71556315f08bf86d2b0c6ea510bd4636/native/tests) 的[公开包实窗验证](https://github.com/BevalZ/clipkeep/actions/runs/53303711625)通过 4/4。四份证据 ZIP 的字节数和摘要匹配 Actions，21 张 400×600 PNG 均能解码。
+
+- 全新便携配置不弹更新说明。便携版替换、安装版覆盖和 v0.22.0 设置页升级均保留合成历史，只在升级后首次显示说明。设置页下载与独立校验的公开安装包一致，旧进程正常退出，新版从原目录启动。
+- 安装版和便携版均验证 Shift 首尾连选、Del 删除、Ctrl+Z 整组恢复，Combo 调序后向三个原生输入框连填，末尾不多按 Tab，下一次普通粘贴正常。安装版验证取消后保留选区，便携版关闭确认后验证 Alt 间隔选取只删两端、右键菜单 Del 后可撤销。
+- 以上测试使用 GitHub 托管 Windows 桌面、WebView2、合成文字与自动输入。未覆盖物理键盘、第三方表单及图片组合。
+
 ## 右键菜单按 Del 后撤销
 
-2027-01-02 UTC。[修复和回归 `7b8ea00`](https://github.com/BevalZ/clipkeep/commit/7b8ea00c25973de7c93dbd31d6316a5c6e3ae541) 已推送到 `main`。版本保持 0.22.0，未改 Rust、schema 或协议，未打标签、未发布。
+2027-01-02 UTC。[修复和回归 `7b8ea00`](https://github.com/BevalZ/clipkeep/commit/7b8ea00c25973de7c93dbd31d6316a5c6e3ae541) 已推送到 `main`。开发时保持 0.22.0，未改 Rust、schema 或协议。已随 [v0.23.0](#v0230-正式发布核验) 发布。
 
 - **复现**　在 `1f18b6c` 关闭 Delete 确认，搜索框留空。列表有 4 条合成记录，右键点击第 2 条后按 Del，剩下 1、3、4。5 秒内按 Ctrl+Z，`undo_delete` 请求为 0 次。开启确认后重复操作并确认删除，撤销请求为 1 次，恢复 4 条。
 - **修复**　原先跳过确认时，删除逻辑提前返回。菜单随记录消失，但仍处于打开状态，拦截了 Ctrl+Z。`requestDelete` 现在先调用 `closeMenus()`，再判断是否直接删除。
 - **短验**　Manjaro Linux x86_64，Chromium 161、Windows UA、340×380、模拟 Tauri IPC。[定向回归](ui/tests/batch_delete.py)新增的撤销次数断言在修复前失败。修复后右键点击第 3 条再按 Del，只留下 1、2、4。此场景及 Shift 连选、Alt 间隔选择、普通单删共 4/4 通过，按 Ctrl+Z 均只发出 1 次撤销请求并恢复原顺序。另用第 2 条验证确认开关，2/2 通过。`npm --prefix ui run build` 和 `python -B ui/tests/clipboard_actions_smoke.py` 均通过。
 - **[push CI 53299362677](https://github.com/BevalZ/clipkeep/actions/runs/53299362677)**　Windows、browser、storage、Android 4/4 通过。[浏览器日志](https://github.com/BevalZ/clipkeep/actions/runs/53299362677/job/165061459276)已核对新增撤销用例的 PASS 输出。[Windows 作业](https://github.com/BevalZ/clipkeep/actions/runs/53299362677/job/165061459178)的 Rust 测试 193 项通过、0 项失败、1 项忽略。12:52 UTC 核对时 macOS 排队、执行 0 步，按已知运行器容量问题记录，未等待或重跑。
-- **未覆盖**　未在 Windows WebView2 实窗、物理键盘或真实剪贴板库验证。未跑长测或大样本基准。
+- **开发时未覆盖**　未在 Windows WebView2 实窗、物理键盘或真实剪贴板库验证。未跑长测或大样本基准。
 
 ## Windows 列表多选删除
 
-2027-01-02 UTC。[修复与组件回归 `8f11895`](https://github.com/BevalZ/clipkeep/commit/8f1189524307697f22389010daea8a9aaf7fd550) 已推送到 `main`。只改列表前端和测试，保持 0.22.0，未改 Rust、schema 或协议，未打标签、未发布。
+2027-01-02 UTC。[修复与组件回归 `8f11895`](https://github.com/BevalZ/clipkeep/commit/8f1189524307697f22389010daea8a9aaf7fd550) 已推送到 `main`。只改列表前端和测试，未改 Rust、schema 或协议。已随 [v0.23.0](#v0230-正式发布核验) 发布。
 
 - **复现**　在 `bbbbf61` 上用 Shift 点第 1、3 条，界面选中 3 条，多选键盘分支提前返回，Del 触发 0 次确认、0 次删除。从空选区开始用 Alt 间隔点选两条，误发 2 次粘贴请求。
 - **修复**　Windows 下 Alt 可直接开始多选。选好后松开修饰键按 Del，默认展示批量确认并聚焦「取消」。Esc 返回原选区，Tab 后按 Enter 可确认。关闭 Delete 提示后按键直接删除，菜单「批量删除」仍需确认。按选中 ID 一次提交 `batch_update`，成功后清空多选及起点，5 秒内可整组撤销。失败保留选区。
 - **短验**　Manjaro Linux x86_64，`npm --prefix ui run build` 类型检查和构建通过。Vite 启动后运行 `python3 -B ui/tests/clipboard_actions_smoke.py`，Chromium 161、Windows UA、340×380、模拟 Tauri IPC。[定向组件测试](ui/tests/batch_delete.py)用 4 条合成记录核对 ID，Shift 删 3 留 1、Alt 删 2 留 2、单选删 1 留 3，Ctrl+Z 恢复 3/3。取消、关闭提示、失败重试、修饰键、按键重复、分隔符输入、顺序粘贴及既有剪贴板回归通过。另补查倒序连选 4→2、悬停未选行 1、搜索框内删除字符，3/3 通过。
 - **[push CI 53295854215](https://github.com/BevalZ/clipkeep/actions/runs/53295854215)**　Windows、browser、storage、Android 4/4 通过。[浏览器作业](https://github.com/BevalZ/clipkeep/actions/runs/53295854215/job/165050391974)已核对新增用例的 PASS 输出。[Windows 作业](https://github.com/BevalZ/clipkeep/actions/runs/53295854215/job/165050391988)的 Rust 测试通过 193 项、失败 0 项、忽略 1 项，含批量删除原子性与连续撤销回归。2027-01-02 12:18 UTC 核对时 macOS 仍排队，执行 0 步，按已知运行器容量问题记录，未计为通过。
-- **未覆盖**　未在 Windows 实窗用 WebView2、物理键鼠或真实剪贴板库联测本次操作。未跑长测或大样本基准。
+- **开发时未覆盖**　未在 Windows 实窗用 WebView2、物理键鼠或真实剪贴板库联测本次操作。未跑长测或大样本基准。
 
 ## Windows 粘贴 Combo
 
-2027-01-02 UTC。负责人确认按住 Ctrl 连按两次 V 后自动粘贴整组。本轮只推 main 跟 CI，保持 0.22.0，不打标签、不发版。[使用说明](README.md)见 README 的「粘贴 Combo」条目。Windows 主面板清空搜索后点 Combo，选 2–32 条，支持跨搜索保留点选顺序、拖拽、上下移动和移除。Tab、Space 或不插入只用于两条记录之间。原有逐条顺序粘贴保留。
+2027-01-02 UTC。负责人确认按住 Ctrl 连按两次 V 后自动粘贴整组。开发时保持 0.22.0，已随 [v0.23.0](#v0230-正式发布核验) 发布。[使用说明](README.md)见 README 的「粘贴 Combo」条目。Windows 主面板清空搜索后点 Combo，选 2–32 条，支持跨搜索保留点选顺序、拖拽、上下移动和移除。Tab、Space 或不插入只用于两条记录之间。原有逐条顺序粘贴保留。
 
 - 组合只在内存待用，确认后关面板，重开取消。Windows 现有按键钩子区分单击、长按重复和 350 ms 内的两次独立 V，忽略自身回送。独立线程检查条目版本、前台窗口、修饰键和剪贴板变化。仅 Tab 允许在同一窗口重新取得焦点控件。组合触发一次即失效，最后一条留在剪贴板。
 - Rust 双击识别 3/3，前端类型检查与构建通过。Chromium 340×380 模拟 IPC 通过搜索、顺序、拖拽、移动、移除、过期、确认、清空和 Esc 9 项及原剪贴板操作回归。Windows 构建、定向单测及 Clippy 通过。
