@@ -34,27 +34,28 @@ try:
     for case in ("tab","space","none"):
         if case!="tab":assert target.call("hotkey")
         wait(case)
+        target.call("focus",index=2)
         target.call("focus",index=1)
         target.call("focus",index=0)
         if case=="tab":
             for command in ["single_v","repeat_v"]:
                 assert target.call(command)
                 time.sleep(.55)
-                assert target.call("text")==["左ORIGINAL右","左右"], (command,target.call("text"))
+                assert target.call("all_text")==["左ORIGINAL右","左右","左右"], (command,target.call("all_text"))
                 print("PASS",command)
                 target.call("focus",index=0)
         assert target.call("double_v")
         time.sleep(1.4)
-        expected={"tab":["左QA-gammaQA-alpha右","左QA-beta右"],
-                  "space":["左QA-alpha QA-beta QA-gamma右","左右"],
-                  "none":["左QA-alphaQA-betaQA-gamma右","左右"]}[case]
-        print(case,target.call("text"),target.call("status"))
-        assert target.call("text")==expected,(case,expected)
-        assert target.call("status")=={"foreground":True,"field":0}
+        expected={"tab":["左QA-alpha右","左QA-beta右","左QA-gamma右"],
+                  "space":["左QA-alpha QA-beta QA-gamma右","左右","左右"],
+                  "none":["左QA-alphaQA-betaQA-gamma右","左右","左右"]}[case]
+        print(case,target.call("all_text"),target.call("status3"))
+        assert target.call("all_text")==expected,(case,expected)
+        assert target.call("status3")=={"foreground":True,"field":2 if case=="tab" else 0}
         target.call("focus",index=0)
         assert target.call("single_v")
         time.sleep(.4)
-        assert target.call("text")[0]=="左QA-gamma右",target.call("text")
+        assert target.call("all_text")[0]=="左QA-gamma右",target.call("all_text")
         print("PASS",case,"one shot, no trailing key and ordinary paste")
     assert target.call("hotkey")
     wait("cancel")
@@ -64,7 +65,7 @@ try:
     target.call("focus",index=0)
     assert target.call("double_v")
     time.sleep(.6)
-    assert target.call("text")[0]=="左QA-gammaQA-gamma右",target.call("text")
+    assert target.call("all_text")[0]=="左QA-gammaQA-gamma右",target.call("all_text")
     print("PASS reopen cancels")
 except Exception:
     diag=data/"hotkey-diagnostics.log"

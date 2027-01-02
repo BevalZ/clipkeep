@@ -7,7 +7,7 @@ s=s.replace('pub fn run() {','''pub fn run() {
         p4_seed(Path::new(&seed));
         return;
     }''')
-probe=Path("native/tests/combo_probe.rs").read_text(encoding="utf-8")
+probe=Path("native/tests/combo_probe.rs.in").read_text(encoding="utf-8")
 probe=probe[:probe.index('    for id in')] + '    for content in ["QA-alpha","QA-beta","QA-gamma"].map(String::from) {\n' + probe[probe.index('        db::upsert('):]
 p.write_text(s+'\n'+probe)
 shutil.copyfile("native/tests/combo_probe.ts","ui/src/combo_probe.ts")
