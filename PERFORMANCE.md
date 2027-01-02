@@ -2,9 +2,9 @@
 
 ## P4 隐藏与峰值内存
 
-**显式软件渲染的 Linux X11 达到两项 RSS 目标。** 2026-12-31 UTC，基线 A 为 `59eb49a`，候选 B 为其直接后继 `6ff0bcb`。正序、反序的常规隐藏 RSS p50 分别降低 27.58%、27.49%，峰值降低 26.41%、26.33%，均超过 5% 目标。热首屏和唤起的 p50 均缩短，**反序唤起 p95 增加 1.35 ms**。Windows WebView2 尚未抽测。
+**显式软件渲染的 Linux X11 达到两项 RSS 目标。** 2026-12-31 UTC，基线 A 为 `59eb49a`，候选 B 为其直接后继 `6ff0bcb`。正序、反序的常规隐藏 RSS p50 分别降低 27.58%、27.49%，峰值降低 26.41%、26.33%，均超过 5% 目标。热首屏和唤起的 p50 均缩短，**反序唤起 p95 增加 1.35 ms**。[Windows WebView2 短测](#p4-windows-webview2-短测)中，两版隐藏与峰值工作集差异均小于 1%，修复版唤起中位数增加 5.15 ms。
 
-本节所有进程内存数字均来自阶段 1。后续[设置页与 OCR 生命周期修复](HANDOFF.md#p4-内存与生命周期)只做定向回归，未重新测量 RSS 或 USS。
+本节 Linux 内存数字均来自阶段 1。后续[设置页与 OCR 生命周期修复](HANDOFF.md#p4-内存与生命周期)已通过定向回归，未重新测量 Linux RSS 或 USS。
 
 ### P4 正反序对照
 
@@ -106,6 +106,71 @@ for scene in ("text", "image", "ocr", "settings", "tray"):
                   "RSS growth", round(float(seq[-1]["late_rss"])-float(seq[0]["late_rss"]), 2))
 PY
 ```
+
+### P4 Windows WebView2 短测
+
+**两版隐藏后都少占约 70 MiB 工作集，版本间差异很小。** 2027-01-02 UTC，[Windows 实窗作业](https://github.com/BevalZ/clipkeep/actions/runs/53287549554/job/165024342596)用 2 分 42 秒完成采样。对照 [P4 前的 A `59eb49a` 与包含两阶段修复的 B `f9aed53`](https://github.com/BevalZ/clipkeep/compare/59eb49a...f9aed53)。4 对正式样本中，B 的常规隐藏工作集和峰值分别低 0.21% 和 0.14%。唤起有 3 对变慢，**无法确认无退化**。Windows 工作集与 Linux RSS 分开报告。
+
+| 进程树或交互指标 | A 中位数 | B 中位数 | 中位数变化 | 配对差中位数 | B 较小 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 隐藏 2–3 秒工作集（MiB） | 271.69 | 270.85 | −0.31% | −1.72 | 3/4 |
+| 隐藏 9–10 秒工作集（MiB） | 265.96 | 265.40 | −0.21% | +0.14 | 2/4 |
+| 工作集峰值（MiB） | 336.35 | 335.89 | −0.14% | −2.03 | 3/4 |
+| 隐藏 2–3 秒私有提交量（MiB） | 126.91 | 125.67 | −0.97% | −1.21 | 2/4 |
+| 隐藏 9–10 秒私有提交量（MiB） | 122.87 | 122.22 | −0.53% | −0.93 | 3/4 |
+| 私有提交量峰值（MiB） | 128.28 | 125.89 | −1.86% | −1.10 | 2/4 |
+| 启动至首屏可交互（ms） | 842.779 | 805.145 | −4.47% | −29.41 | 3/4 |
+| 快捷键至唤起可交互（ms） | 73.976 | 79.1245 | +6.96% | +5.15 | 1/4 |
+
+[逐轮数据](ui/tests/startup/results/p4/windows.csv)按执行顺序排列。第 0 轮 A、B 各预热一次，首屏分别为 18,454.233 和 880.528 ms。首次启动异常偏慢，原因未定位。两次预热均按计划单列，此后顺序为 BA、AB、BA、AB。表中先分别取两版中位数，再算 B/A−1。配对差先逐轮算 B−A，再取中位数，方向可以不同。唤起范围为 A 71.994–76.310 ms、B 64.142–82.589 ms，逐对差为 +4.404、+6.279、+5.893、−7.852 ms。样本少且仅一台托管桌面，不估算 p95，也无法归因到某一处改动。
+
+**隐藏前后**　事后用同批采样，分别取第三次设置页就绪、唤起就绪后 50–250 ms 的窗口，各有 7–8 点。逐轮比较设置页与隐藏第 9–10 秒，工作集下降量的中位数为 A 70.30、B 70.52 MiB，私有提交量仅下降 3.57、3.59 MiB。唤起后两版工作集中位数分别为 297.16、297.23 MiB。隐藏期间两版均有主进程和 6 个 WebView2 子孙进程。B 的常规隐藏工作集分项中位数为主进程 32.67、WebView2 232.73 MiB，私有提交量分别为 7.82、114.40 MiB。各分项单独取中位数，合计用同一采样点的和计算。
+
+#### Windows 短测口径与复算
+
+- **环境与版本**　[隔离工作流](https://github.com/BevalZ/clipkeep/blob/b54b8f8dc1bb875e69ad269a4273e89c28ec7aab/.github/workflows/ci.yml)使用 Windows Server 2025 x64（10.0.26100）、4 个逻辑处理器、16 GiB 内存、Edge 158、Rust 1.101.0 MSVC、Python 3.13.17 和 psutil 7.2.2。[同一组探针](https://github.com/BevalZ/clipkeep/tree/b54b8f8dc1bb875e69ad269a4273e89c28ec7aab/native/tests/p4)仅加入两个临时优化构建，使用真实 IPC。每次用独立便携目录和新建 WebView2 配置目录，400×600、经典浅色、标准密度。每次复制相同的 240 条合成文本库，原库 SHA-256 为 `3aaa3f56f009bae3f9248da16fe0cae243b58c206695ec0fe01f1a75b53ddfec`。
+- **操作**　每次从原生 EDIT 输入框启动，打开设置并等存储用量显示，前两次返回列表，第三次从设置页隐藏。核验窗口句柄已隐藏、设置页与卡片已卸载、原输入框恢复焦点。约 10 秒后由测试窗口发送 Ctrl+Alt+V，回到列表后再次隐藏、退出。10/10 次启动的 30 次设置、20 次隐藏、10 次唤起均通过，退出后输入框内容与焦点正确，WebView2 子进程已退出。逐库核对 schema 6、quick_check、行数、文本与时间戳摘要。
+- **计时**　首屏从创建进程前起算，唤起从请求输入夹具发送快捷键前起算。两者均在文档可见、搜索框可输入且获焦、卡片 240 进入视口并再等一帧后，由原生端收到报告时截止。唤起耗时含夹具通信。正式样本墙钟与单调时钟的经过时间相差至多 0.11 ms。这里只测界面就绪，未测显示器实际呈现或物理键盘。
+- **内存**　逐次读主进程和 `msedgewebview2.exe` 子孙进程，按点合计后等待 25 ms。8 次正式启动共 3,637 点，间隔中位数 28.08 ms，最长 120.79 ms，可能漏掉短峰。以隐藏确认报告为零点，两段时窗每轮各有 35–36 点，分别取中位数。两种峰值各取从启动至隐藏满 10 秒前的最大合计，排除随后唤起。工作集会重复计入共享页，私有提交量包含可换出内存。短测无法证明长期驻留、对象释放或图片与 OCR 路径的内存变化。
+- **证据**　[原始 ZIP](https://github.com/BevalZ/clipkeep/actions/runs/53287549554/artifacts/18462206140)保留 30 天，88,733 字节，SHA-256 `5f217477e97254ba1e3087d3f49a1f2d616347a66f7c091a2cf3e4fa482809d2` 与 GitHub 登记一致。本机 `artifacts/p4/windows/53287549554/` 保留原包、登记信息和复算输出。独立核对 11 份 JSON、50 个阶段事件、含预热的 5,166 次采样，80/80 个计时和内存值与采集端一致。
+
+<details>
+<summary>在仓根用 Python 标准库复算 Windows 短测</summary>
+
+CSV 内存单位为字节。`early` 和 `late` 表示两段隐藏时窗，`settings` 和 `awake` 表示补充观察时窗。`*_ms` 中 `wake_ms` 是唤起耗时，`max_gap_ms` 是最长采样间隔，其他为相对进程启动的时刻。`peak_host_*` 和 `peak_webview_*` 取自对应合计峰值的同一采样点。
+
+```bash
+python3 -B - ui/tests/startup/results/p4/windows.csv <<'PY'
+import csv, statistics, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    rows = list(csv.DictReader(f))
+assert len(rows) == 10
+for i, r in enumerate(rows):
+    n, pos = divmod(i, 2)
+    k = (n + pos) % 2
+    assert int(r["run"]) == n and int(r["position"]) == pos + 1
+    assert r["variant"] == ("before", "after")[k]
+    assert r["revision"].startswith(("59eb49a", "f9aed53")[k])
+    assert min(int(r[w+"_n"]) for w in ("early", "late")) >= 10
+    for m in ("ws", "private"):
+        assert int(r["peak_tree_"+m]) == int(r["peak_host_"+m]) + int(r["peak_webview_"+m])
+med = statistics.median
+for key in ("startup_ms", "wake_ms", "early_tree_ws", "late_tree_ws", "peak_tree_ws",
+            "early_tree_private", "late_tree_private", "peak_tree_private"):
+    scale = 1 if key.endswith("_ms") else 2**20
+    a, b = ([float(r[key])/scale for r in rows[2:] if r["variant"] == v] for v in ("before", "after"))
+    d = [y-x for x, y in zip(a, b)]
+    print(key, f"{med(a):.2f} → {med(b):.2f}", f"{med(b)/med(a)-1:+.2%}",
+          f"Δ {med(d):+.2f}", f"B<A {sum(x<0 for x in d)}/4", [round(x, 3) for x in d])
+for v in ("before", "after"):
+    sample = [r for r in rows[2:] if r["variant"] == v]
+    for m in ("ws", "private"):
+        drop = [(int(r["settings_tree_"+m])-int(r["late_tree_"+m]))/2**20 for r in sample]
+        print(v, m, "settings to hidden (MiB)", round(med(drop), 2))
+PY
+```
+
+</details>
 
 ## P2 实测对照
 

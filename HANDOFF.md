@@ -1,6 +1,6 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2027-01-02（UTC）。[P6 列表查询与正文匹配](#p6-列表查询与正文匹配)已完成。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+更新于 2027-01-02（UTC）。[P4 Windows 短测](#p4-windows-短测)已完成，唤起仍有退化风险。[P6 列表查询与正文匹配](#p6-列表查询与正文匹配)已完成。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
 
 ## 后续会话的开发与验证方式
 
@@ -154,10 +154,10 @@ python3 -B native/tests/mcp_stdio_smoke.py native/target/debug/clipferry-mcp
 
 ## P4 内存与生命周期
 
-2026-12-31 UTC，[P4 仍在进行中](SPEC.md#51-发布后改进清单2026-12-31)。Linux X11 显式软件渲染下，两项 RSS 降幅都超过 5%。设置页卸载和 OCR 编辑器留存修复通过定向回归。版本保持 0.22.0，本块未发布。
+2027-01-02 UTC，[P4 仍在进行中](SPEC.md#51-发布后改进清单2026-12-31)。Linux X11 显式软件渲染下，两项 RSS 降幅都超过 5%。设置页卸载和 OCR 编辑器留存修复通过定向回归。版本保持 0.22.0，本块未发布。
 
 - **阶段 1 正式对照**　[`59eb49a` → `6ff0bcb`](https://github.com/BevalZ/clipkeep/compare/59eb49a...6ff0bcb) 在指定软件渲染的 X11 下跳过不必要的 EGL 驱动探测，保留用户指定的供应商配置。隐藏时释放记录菜单和分组引用。正反序各 21 对热样本，隐藏 RSS p50 分别降 27.58%、27.49%，峰值降 26.41%、26.33%。[完整对照和反例](PERFORMANCE.md#p4-正反序对照)分列 RSS、USS、首屏与唤起。两组热首屏和唤起 p50 均缩短，但反序唤起 p95 增加 1.35 ms，两组首次唤起也都较慢。未确认唤起无退化。
-- **长测边界**　[18 次完整百轮循环](PERFORMANCE.md#p4-五场景已有结果)中，托盘两版均为 4 个进程、2 窗、17 个监听，第二组残缺数据排除。设置场景候选相对自身预热的隐藏 RSS 增加 39.62–45.82 MiB。阶段 2 未重测 RSS 或 USS，无法断定这部分增长已消除。普通 GPU、Wayland 和 Windows 不在本次内存结论内。
+- **长测边界**　[18 次完整百轮循环](PERFORMANCE.md#p4-五场景已有结果)中，托盘两版均为 4 个进程、2 窗、17 个监听，第二组残缺数据排除。设置场景候选相对自身预热的隐藏 RSS 增加 39.62–45.82 MiB。阶段 2 未重测 Linux RSS 或 USS，无法断定这部分增长已消除。上述结论限 X11 显式软件渲染。Windows 另见[实窗短测](#p4-windows-短测)。
 - **设置页**　[设置组件](ui/src/components/SettingsView.vue)卸载前停止订阅，迟到的注册确认立即解绑，忽略过期的成功、失败和事件回调。[外观读取](ui/src/api.ts)和[更新订阅](ui/src/update.ts)也检查页面是否已退出。定向测试覆盖 2 项迟到注册、4 个迟到事件和 3 个未完成操作。连续开关设置 2 次，监听数每次从 12 到 16 再回到 12。
 - **面板隐藏**　[OCR 复制](ui/src/App.vue)只等待 IPC 回复，剪切回写前核对预览代次并重新取得编辑器。用同一探针只延迟复制回复，`6ff0bcb` 隐藏后仍能访问记录、预览、草稿和编辑器各 1 个。修复后在回复前后，以上四类及列表行、图片共六类跟踪对象均为 0。列表取消和迟到的图片路径检查通过，保留原释放路径。
 
@@ -174,7 +174,14 @@ python3 -B ui/tests/upstream_smoke.py
 
 [88 行计时](ui/tests/startup/results/p4/timings.csv)和[198 个检查点](ui/tests/startup/results/p4/hidden-complete.csv)可按[复算说明](PERFORMANCE.md#p4-证据与复算)离线复核。原始数据留在本机 `artifacts/p4/20261231-6ff0bcb/`，包括 106 份完整 JSON、摘要和中止日志。阶段 2 同探针对照、回归输出和耗时分别见本机 `artifacts/p4/stage2/` 的 `6ff0bcb-transfer.log`、`s8-lifecycle.log` 和 `times.txt`。
 
-**Windows WebView2 待抽测。** [主分支 CI](.github/workflows/ci.yml) 的 Windows 作业覆盖构建、格式检查、单测和 Clippy，没有实窗内存采集。历史 N3 QA 分支 `56bc765` 固定比较两个旧版本，P3 QA 分支 `5ccb940` 使用公开安装包，都未测本次改动。后续可在隔离的 Windows 桌面对同一基线和修复版做分钟级设置页开关、隐藏与唤起抽测，单列样本量、进程树工作集、私有提交量和唤起耗时。
+### P4 Windows 短测
+
+2027-01-02 UTC，隔离分支 `qa/p4-windows-0zyugr0s` 的[夹具与工作流 `b54b8f8`](https://github.com/BevalZ/clipkeep/commit/b54b8f8dc1bb875e69ad269a4273e89c28ec7aab)在 [Windows QA](https://github.com/BevalZ/clipkeep/actions/runs/53287549554) 首轮通过。用 `59eb49a` 对照含两阶段改动的 `f9aed53`，排除后续 UI、平台适配和 P6 改动。主分支只收录证据和[逐轮 CSV](ui/tests/startup/results/p4/windows.csv)，产品、工作流和版本 `0.22.0` 不变，未打标签、未发布。
+
+- **实窗**　两版各预热一次，随后交替 4 对。10 个独立便携资料目录均使用同一份 240 条合成文本库。设置页 30/30 次打开，20/20 次隐藏后原输入框获焦，10/10 次快捷键唤起后搜索框获焦、首张卡片可见。退出后输入内容、库内文本及 schema 6 核验通过。
+- **内存**　正式样本的隐藏第 9–10 秒工作集中位数为 265.96 → 265.40 MiB，峰值为 336.35 → 335.89 MiB，降幅 0.21% 和 0.14%。相同时窗私有提交量为 122.87 → 122.22 MiB，峰值为 128.28 → 125.89 MiB。各版相对自身设置页均少占约 70 MiB 工作集。
+- **交互**　首屏中位数缩短 37.63 ms，唤起中位数增加 5.15 ms，4 对中 3 对唤起较慢。首次预热 A 的首屏达 18.45 秒，两次预热均单列。样本量不足以确认稳定回退或无退化。P4 保留进行中，后续优先定位唤起耗时，不补跑此前中止的长测。
+- **复核**　[原始包与复算方法](PERFORMANCE.md#windows-短测口径与复算)含环境、时窗、SHA-256 和离线命令。原包摘要与 GitHub 一致，11 份 JSON、5,166 次采样和 50 个事件已核对，80/80 个原报表指标复算一致。另在 `bcc94ff` 上只读复算 Linux 88 次计时与 198 个检查点，指定本机 Chromium 161 后，生命周期 7 个场景、8/8 个检查点通过。未做本机长测。
 
 ## P3 Windows 设置页更新与运行中覆盖
 
