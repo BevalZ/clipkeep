@@ -89,6 +89,13 @@ Rust 定向用例、旧客户端及协商客户端均须通过。改确认框时
 | 旧版 P4 内存与唤起 | 进行中 | [Windows 4 对短测](PERFORMANCE.md#p4-windows-webview2-短测)唤起中位数增加 5.15 ms。先复算已有数据。隐藏、峰值各降至少 5%，首屏与唤起不退化。Linux RSS、Windows 工作集和私有提交量分开报告。禁止续跑已停止的长测 |
 | 旧版 P5 Windows 主题 | 待执行 | [三种材质](THEME_PLAN.md)分别验浅深色及 100%、150% 缩放。双色桌面对照轻透 82%、88%、100%。正文与菜单不透，取消不写，重启保留，输入法和预览焦点正常。留实窗截图和设置差异 |
 | 桌面与 Android 筛选 | 已完成 | [v0.25.0](RELEASE_NOTES.md)已交付四种收藏与分组状态及别名。改查询时重跑 `cargo test --locked --manifest-path native/core-tests/Cargo.toml --test search_contract --test image_paging --test ocr_paging`，核对只读、跨页和定位恢复 |
+| Windows · 保存与重编 Combo | 待执行 | 沿用[现有 Combo 编辑器](ui/src/components/PasteCombo.vue)，编辑完成后可将组合保存为历史中的一条独立复制条目。支持收藏、取消收藏和编辑备注（注释）。选中该条目按空格，直接进入 Combo 编辑器 |
+
+**保存与重编 Combo 的验收**
+
+1. 用三条记录组一个 Combo，设置默认 `Tab`，第一处改为自定义文字「、」。保存后列表只新增一条可复用的 Combo，原记录不变。保存和打开编辑器都不触发粘贴。保留[原有一次性组合](GUIDE.md#用-combo-连续填写表单)。
+2. 收藏并加备注，重启后通过 `/fav` 和 `/note` 找回这一条。按空格还原成员、顺序、默认分隔与各位置的覆盖设置。改序后保存更新原条目，保留收藏与备注，重新使用时按新顺序执行。按 Esc 放弃修改后内容不变。
+3. [列表键盘操作](ui/src/App.vue)只对选中的 Combo 改派空格。普通文字和图片仍按原规则预览，输入框可输入空格。实现前明确源记录变更或删除时的处理，以及含图片或按键的组合如何复制。覆盖重启、失效提示与备份恢复，避免静默丢项或意外发键。
 
 更名、可靠性 C0 至 C8、性能 N3、旧版 P1 至 P3 和 P6 的结果见[历史规格](https://github.com/BevalZ/clipkeep/blob/476392c4918db89de2a5739f559184879214395a/SPEC.md)。换版与故障回归沿用[可靠性清单](RELIABILITY.md)。
 
@@ -98,7 +105,7 @@ Rust 定向用例、旧客户端及协商客户端均须通过。改确认框时
 | --- | --- | --- | --- |
 | P0-1 | 已完成 | [桌面 API](ui/src/api.ts)、[Android 存储](android/app/src/main/java/com/clipkeep/android/ClipStore.java)与[界面](android/app/src/main/java/com/clipkeep/android/MainActivity.java)、Rust 注册表及工具 | §3.1 自检和 [CI](.github/workflows/ci.yml)报告未分类变化 |
 | P0-2 | 已完成 | [解析](native/src/mcp.rs)、[桌面会话](native/src/lib.rs)、[桥](native/src/bin/clipferry-mcp.rs)、[只读快照](native/src/mcp_history.rs)与[过期提示](ui/src/App.vue) | §3.2 与 §3.3 通过。[Linux 内部 deb 记录](MCP_SERVER.md#linux-隔离客户端回归)覆盖 R1 至 R6，边界由 Rust 补验 |
-| P0-3 | 待执行 | 用 P0-2 之后的同一提交构建 [Linux x64 deb、AppImage](scripts/package-linux.sh)。在可还原的 X11 测试机安装 deb，另用全新账号运行 AppImage | 先核对各包实际携带的桥和启动路径。每包执行 R1 至 R6、R8。记录安装、重装、移除和用户资料差异。缺桥或依赖时标明包型与失败步骤 |
+| P0-3 | 进行中 | 用 P0-2 之后的同一提交构建 [Linux x64 deb、AppImage](scripts/package-linux.sh)。在可还原的 X11 测试机安装 deb，另用全新账号运行 AppImage | 先核对各包实际携带的桥和启动路径。每包执行 R1 至 R6、R8。记录安装、重装、移除和用户资料差异。缺桥或依赖时标明包型与失败步骤 |
 | P0-4 | 待执行 | 复用 P0-2 协议与授权。将 Unix 流和会话处理分开，为 Windows 增加本机命名管道。同步[桥](native/src/bin/clipferry-mcp.rs)、监听、[开关](native/src/settings.rs)和清单 | 在隔离 Windows 环境核对用户、登录会话及资料目录。错误用户、跨会话或跨资料连接不得取得数据。关闭时撤权。Unix 回归和 R1 至 R7 通过 |
 | P0-5 | 待执行 | P0-4 通过后检查 [NSIS 与便携包](scripts/package-windows.ps1)中桥的路径、版本和发现方式。分别使用独立资料 | 两种包各跑 R1 至 R8。并存时不能串库、串开关或沿用选集。验证替换、卸载和删除便携目录互不影响 |
 | P0-6 | 待执行 | 在隔离 Apple Silicon 账号挂载 [DMG](scripts/package-macos.sh)，从安装位置启动应用和包内桥 | 检查套接字权限，运行 R1 至 R8。把真实 SDK 结果与[托管机生命周期测试](native/tests/macos-smoke.sh)分开。未签名公证的内部验证不能作为分发验收 |
