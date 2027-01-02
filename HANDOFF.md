@@ -2,6 +2,27 @@
 
 ## 下一阶段开发目标 · AI Ready
 
+### 2027-01-02 · P0 进度
+
+本节更新下方以 `06266f9` 为基线的评估。已发布的 [v0.25.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.25.0) 和现有标签保持原样。本轮仅推送 main，未发布。六项授权全部维持 A。
+
+[功能与字段清单](ai-coverage.json) · [口径和本地检查](MCP_SERVER.md#功能和字段清单) · [真实客户端验收](MCP_SERVER.md#linux-隔离客户端回归)
+
+| 统计对象 | 总数 | 直接可用 | 逐次确认 | 仅应用内 | 明确禁止 | 未实现 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 操作族 | 61 | 1 | 1 | 50 | 8 | 1 |
+| 数据字段路径 | 186 | 4 | 2 | 174 | 6 | 0 |
+
+直接可用仅指显式开启并核验同用户后的协议发现。唯一业务工具为 `history_read_selected`，批准后只交出随机引用和手选正文。清单按源码入口统计，字段含界面、备份和协议模型。Windows 与 Android 缺少服务合为一个未实现项。七个未授权候选工具和凭据交换列为禁止。未注册提案的拟议字段不计入当前模型。
+
+- [清单 1ecb895](https://github.com/BevalZ/clipkeep/commit/1ecb895) 随负责人原始评估一同提交。[CI 53334602163](https://github.com/BevalZ/clipkeep/actions/runs/53334602163) 五项成功。新增入口、签名或字段未分类时报出差异。
+- [协议 94af473](https://github.com/BevalZ/clipkeep/commit/94af473) 修复标准初始化协商、无回复通知、工具发现和结果。简化客户端仍可用。[CI 53335539187](https://github.com/BevalZ/clipkeep/actions/runs/53335539187)。
+- [实窗回归 6f1f735](https://github.com/BevalZ/clipkeep/commit/6f1f735) 关闭过期确认框，加入 [SDK 冒烟](native/tests/mcp-client-smoke.sh)。[CI 53336203734](https://github.com/BevalZ/clipkeep/actions/runs/53336203734)。Rust MCP 定向 18/18、stdio 9/9、fmt、Clippy、前端构建、Chromium 确认框回归通过。Linux 独立 X11、临时用户目录、空库、隔离网络，官方 Python SDK 1.30.0 验证内部 deb 逐次批准、拒绝、超时、撤权和重启。旧公开 deb 在初始化时断连。
+
+**P0 后续**　Windows 命名管道与安装版、便携版隔离仍未实现。macOS 客户端、系统安装与卸载、锁屏撤权及第三方宿主仍待验。无状态 `server/discover` 未实现。搜索、翻页、按引用重读和写入仍未授权。以下保留负责人在本轮开发前的评估和路线，历史开场白不代表当前任务。
+
+### 负责人原始评估 · v0.25.0 基线
+
 **2027-01-02，负责人已指定下一阶段优先推进。** 目标是让 AI Agent 能发现拾贴的能力，在用户授权的范围内使用功能、双向交换业务数据，并核对每次操作的结果。本轮只做现状评估和路线规划。下面的目标优先于旧交接中的待办，已经完成的四种状态筛选无需重做。
 
 **结论：目前不能通过 Agent 使用全部功能或双向交换全部数据。** 以 [v0.25.0 搜索提交](https://github.com/BevalZ/clipkeep/tree/06266f9f2797c2f8b2fd42128e21681e88dea0a2) 为基线，[桌面注册表](native/src/lib.rs#L3994)有 78 个内部 Tauri 命令，含 Windows 专用项、窗口和托盘等辅助操作。[MCP 工具表](native/src/mcp.rs#L594)只有 `history_read_selected`。两者粒度不同，不能相除当作功能覆盖率。已公开的[候选工具设计](MCP_SERVER.md#工具契约)里，其余 7 项尚未注册。

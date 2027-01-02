@@ -136,11 +136,11 @@ P3 和 P5 使用隔离的 Windows 桌面，以 [QA 分支的 `9e87600`](https://
 |---|---|---|---|---|
 | MAC | [Apple Silicon 内部适配](DESKTOP_PLATFORMS.md#mac-适配-macos)。本机采集与辅助功能分开开启，默认仅复制，支持已保存图片文字，更新按 arm64 DMG 和摘要匹配 | [MAC-1 至 MAC-6](HANDOFF.md#macos-接续点--2026-12-31-utc)。CI 验证构建、应用重开及内部包。待实机验证授权撤销、双编辑器切焦、登录项和跨版保留。12.0 实机、Intel 和新识别引擎未覆盖 | 不发布，签名公证仅准备 | 本轮实现完成，最终 CI 待返回，实机待验 |
 | LIN | [Linux 适配](DESKTOP_PLATFORMS.md#linux-建议拆分与验收)。X11 支持原生托盘、启动器重开、受限本地采集与手动复制。Wayland 和 XWayland 仅提供前台复制。Linux x64 内部包为 deb 与 AppImage | [LIN-1 至 LIN-6 实测与边界](HANDOFF.md#linux-接续点--2026-12-31-utc)。两包在隔离 X11 下实窗各 5/5，同版往返保留历史。Weston 原生前台文本已回读。未验 GNOME/KDE、硬件 GPU、目标发行版完整安装及跨版本回退 | 不发布，Linux 构建默认关闭 | 本轮完成 |
-| MCP | [Linux 与 macOS 本机只读试点](MCP_SERVER.md)。初装关闭、零权限，仅允许逐次确认的手选历史文本 | [MCP-1 至 MCP-6](MCP_SERVER.md#试点验收)。只读快照、全文过滤、一次性确认、撤权和最近 100 条内存审计。无剪贴板写入、置顶分组、联网或桌面命令转发 | 不发布 | 内部实现和短验已完成，真实客户端互通未验 |
+| MCP | [Linux 与 macOS 本机只读试点](MCP_SERVER.md)。初装关闭、零权限，仅允许逐次确认的手选历史文本 | [MCP-1 至 MCP-6](MCP_SERVER.md#试点验收)。只读快照、全文过滤、一次性确认、撤权和最近 100 条内存审计。无剪贴板写入、置顶分组、联网或桌面命令转发 | 不发布 | Linux 隔离 deb 与 Python SDK 实测通过，macOS 客户端待验 |
 
-**MCP 全 A 试点收口**　Linux 隔离资料下 Rust 定向测试 14/14，真实 stdio 桥与合成服务 7/7，Chromium 焦点回归 14/14，前端构建、模拟 IPC 确认场景、fmt 和 Clippy 通过。[`0fd27cb` 的 push CI](https://github.com/BevalZ/clipkeep/actions/runs/52968990320) 已通过 4/5（Windows、浏览器、存储、Android）。[macOS 作业](https://github.com/BevalZ/clipkeep/actions/runs/52968990320/job/164000076524) 因托管容量排队，执行 0 步，结果未返回。按负责人指令停止跟看，保留远端作业。
+**AI Ready P0 · 2027-01-02**　[功能与字段清单](ai-coverage.json)按操作族和模型字段路径统计，[CI 检查](scripts/check_ai_coverage.mjs)报告未归类入口与字段。六项授权仍全 A。Linux 和 macOS 源码支持 2025-11-25 与 2025-06-18 初始化、无回复通知和工具发现，兼容旧空参数客户端。唯一工具 `history_read_selected` 按次确认，协商后用 `content`、`structuredContent` 和 `isError` 返回。60 秒超时由 Rust 拒绝，界面同步清除过期弹窗。
 
-**未覆盖范围**　Windows named pipe 未注册。VS Code 与 Claude Desktop 的配置示例只通过格式检查 2/2，未验证真实客户端互通。确认弹层只做了浏览器模拟 IPC 短验，实机待验。本机同用户核验无法证明接收程序后续不联网。客户端离线策略、锁屏撤权和完整版本协商未验。[交接已完成](HANDOFF.md#mcp-只读试点--2026-12-31-utc)，停在本阶段等待负责人下一步。
+**验收与缺口**　[Linux 隔离回归和失败码](MCP_SERVER.md#linux-隔离客户端回归)覆盖官方 Python SDK 1.30.0、真实桌面与随包桥的开启、手选、批准、拒绝、超时、撤权及重启。Rust 定向测试 18 项、stdio 冒烟 9 项、浏览器确认框回归通过。公开 v0.25.0 deb 仍是旧实现。本轮仅解包验证内部 deb，未发布、未安装到系统。macOS 真实客户端、Windows 命名管道、Android 服务、第三方宿主、锁屏撤权和系统卸载未验。同用户核验不能证明接收程序离线。搜索、分页、引用重读、写入和整理继续关闭。
 
 **MAC 收口**　[上一轮 CI](https://github.com/BevalZ/clipkeep/actions/runs/52947802232) 5/5。[本轮 CI](https://github.com/BevalZ/clipkeep/actions/runs/52949229730) 其余四项通过，macOS 因托管容量不足取消，执行 0 步。单项重试排队超过约 5 分钟仍未启动，依指令停止跟看。以上为 MAC 阶段记录。负责人随后已确认进入 MCP。
 

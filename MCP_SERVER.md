@@ -1,10 +1,10 @@
 # ClipFerry 本机 MCP 服务设计
 
-**内部只读试点，未发布。** [六项授权](#六项授权)均选 A。Linux 和 macOS 桌面的开关默认关闭，其他平台隐藏开关和多选入口。初装不创建端点，不授权任何客户端。只有 `history_read_selected` 已注册。MCP 不读当前剪贴板，不写入、不整理、不联网，也不转发桌面命令。[审计基线](https://github.com/BevalZ/clipkeep/tree/58f54041b33b3cfd2cdccf12aa589514915f527e)与[本轮验收](HANDOFF.md#mcp-只读试点--2026-12-31-utc)分别记录设计起点和实测范围。
+**内部只读试点，本轮协议修复未发布。** [六项授权](#六项授权)均选 A。Linux 和 macOS 桌面的开关默认关闭，其他平台隐藏开关和多选入口。初装不创建端点，不授权任何客户端。只有 `history_read_selected` 已注册。MCP 不读当前剪贴板，不写入、不整理、不联网，也不转发桌面命令。[审计基线](https://github.com/BevalZ/clipkeep/tree/58f54041b33b3cfd2cdccf12aa589514915f527e)与[本轮验收](#linux-隔离客户端回归)分别记录设计起点和实测范围。
 
 ## 安装与调用路径
 
-1. 仅在隔离资料中试用。先核验接收程序、模型和插件都只在本机处理。无法确认时保持关闭。当前没有发布安装包或经过联调的客户端。
+1. 仅在隔离资料中试用。先核验接收程序、模型和插件都只在本机处理。无法确认时保持关闭。公开 v0.25.0 Linux deb 含旧桥。真实客户端回归使用本轮内部构建的桌面与配套桥。
 2. 在「设置 → 隐私」显式开启「本机 AI 接入（MCP）」。在历史列表逐条选中文本，点击「提供给本机 MCP」。桌面只记录所选条目的内部编号和内容版本。重选会撤销旧确认，重启后须重新手选。
 3. 客户端在本机直接启动独立的 [stdio 桥](native/src/bin/clipferry-mcp.rs)。使用程序和套接字的绝对路径。桥不启动第二个桌面实例，不直接打开数据库或系统剪贴板。
 4. 保持桌面面板可见，每次申请读取都要在面板选择「仅允许这一次」。确认框显示条数，默认聚焦「拒绝」。按 Esc、隐藏面板、拒绝、确认超时或关闭 MCP 均不能批准读取。关闭开关使已有会话、选集和待确认请求失效。
@@ -133,4 +133,29 @@ node scripts/check_ai_coverage.mjs --json > /tmp/clipferry-coverage.json
 | MCP-5 | 配置示例 | 两段 JSON 按示例解析，未更改实际客户端配置 |
 | MCP-6 | [stdio 冒烟](native/tests/mcp_stdio_smoke.py) | 独立桥接程序对接合成服务，覆盖未启动、握手、三类请求、非法工具和超限消息。桌面端另用合成客户端验证 |
 
-所有短验仅用隔离资料。尚未进行真实客户端安装、调用、撤权与卸载联调。扩大读取范围、引入写入、整理或联网之前须另行决策。
+### Linux 隔离客户端回归
+
+2027-01-02 UTC，用 [Python MCP SDK](https://github.com/modelcontextprotocol/python-sdk) 1.30.0 的 `ClientSession` 和 `stdio_client` 启动随包桥。[脚本](native/tests/mcp-client-smoke.sh)创建临时 HOME、XDG、D-Bus、独立 Xvfb 和只含回环接口的网络命名空间。[用例](native/tests/mcp_client_smoke.py)用 AT-SPI 操作真实 WebKit 控件，使用 xdotool 选择记录。只在隔离显示中用 xclip 放入两条合成文本，先断言空库，再以只读连接比较调用前后和重启后的两行全部列。未连接个人资料、实际模型或第三方宿主。
+
+| 操作 | 结果 |
+| --- | --- |
+| 基线 v0.25.0 Linux x64 deb，校验 `SHA256SUMS` 后解包 | 空参数旧流程通过。相同 SDK 的标准初始化复现桥报 `invalid message`，SDK 报 `Connection closed` |
+| 内部调试 deb，默认关闭 → 设置页启用 | 关闭时无套接字，桥退出 3，stdout 为空。启用后目录 0700、套接字 0600 |
+| 初始化、通知、发现 | 协商到 `2025-11-25`，无需读取通知回复。仅发现 `history_read_selected`，输入上限 10，有只读标记和输出 schema |
+| 空选集、未开放的 `history_search`、伪批准参数 | 空选集返回 `isError=true` 和 `mcp_unavailable`。后两者均为 `-32602 invalid_params`，同一会话仍可使用 |
+| 两条中手选一条 → 批准 | SDK 校验输出。单个文本块的 JSON 与结构化结果一致，记录仅含 `itemRef` 与 `text`。未选文本不出现 |
+| 同会话拒绝、真实等待 60.14 秒超时、再批准 | 拒绝和超时均返回 `isError=true`、`mcp_unavailable`，无结构化正文。过期弹窗消失，再次申请重新确认，引用不同 |
+| 关闭开关再打开 | 套接字移除期间新桥退出 3。重开前旧会话列工具及重开后旧会话读工具均返回 `-32000 mcp_unavailable`。新会话无选集，重新手选并批准可读 |
+| 退出重启、关闭、清理 | 保留已开启的偏好，选集和批准清空。两条记录未变。最后关闭，桥退出 3，临时资料随脚本退出清除 |
+
+内部包使用 `tauri/custom-protocol` 和调试构建，保持原应用版本。解包后用 `cmp` 核对桌面与桥均和构建输出相同。包 SHA-256 为 `1a97bff3651d3cf4272bf8fae0491327bcc7c48d26744b79adc2017b404cd466`，与公开 deb 的 `a509e2f7bdd4da9e55df9d47db243b59ff8ec6a3c764261c2d60cd47a5ffa057` 区分。本轮未安装到系统、未改客户端配置，未验系统卸载、第三方宿主、macOS 真实客户端、Windows 或 Android 服务。
+
+复跑需 Linux 的用户和网络命名空间、Xvfb、xauth、xfwm4、D-Bus、AT-SPI、xdotool、xclip，以及能导入 PyGObject 和 `mcp==1.30.0` 的独立 Python 环境。传入同一目录下含 `clipferry-mcp` 的应用路径，测试约一分多钟。
+
+```sh
+cargo test --manifest-path native/Cargo.toml --locked --features tauri/custom-protocol --lib mcp
+python3 native/tests/mcp_stdio_smoke.py /path/to/usr/bin/clipferry-mcp
+bash native/tests/mcp-client-smoke.sh /path/to/usr/bin/clipkeep
+```
+
+扩大读取范围、引入写入、整理或联网之前须另行决策。
