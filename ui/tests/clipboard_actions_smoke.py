@@ -2,6 +2,7 @@
 import os
 import re
 from playwright.sync_api import expect, sync_playwright
+from batch_delete import check_batch_delete
 from preview_parts import check_preview_parts
 
 MOCK = r'''
@@ -35,8 +36,9 @@ mockIPC(async (cmd, args = {}) => {
     ...qa.details?.[i+1], preview, id:i+1, kind:i === 3 ? 'image' : 'text', size:2048, updatedAt:Date.now(),
     pinned:qa.pins && i < 2, appName:'chrome.exe', useCount:7, masked:qa.settings.maskSensitive && i === 0
   })).filter(row => !qa.deleted?.includes(row.id) && (!qa.combo || row.preview.includes(args.query)));
-  if (cmd === 'batch_update' && args.action === 'delete') {
-    qa.deleted = args.ids;
+  if (cmd === 'delete_clip' || (cmd === 'batch_update' && args.action === 'delete')) {
+    if (qa.deleteError) throw qa.deleteError;
+    qa.deleted = cmd === 'delete_clip' ? [args.id] : args.ids;
     await emit('clips-changed');
     await new Promise(resolve => setTimeout(resolve, 50));
     return Date.now()+5000;
@@ -108,19 +110,27 @@ mockIPC(async (cmd, args = {}) => {
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=os.environ.get('CLIPKEEP_QA_BROWSER_EXE'))
-    page = browser.new_page(viewport={'width': 340, 'height': 380}, user_agent='Windows NT 10.0')
     errors = []
-    page.on('pageerror', lambda error: errors.append(str(error)))
 
     def intercept(route):
         response = route.fetch()
         route.fulfill(response=response, body=MOCK + '\n' + response.text())
 
+    def open_panel():
+        panel = browser.new_page(viewport={'width': 340, 'height': 380}, user_agent='Windows NT 10.0')
+        panel.on('pageerror', lambda error: errors.append(str(error)))
+        panel.route('**/src/main.ts*', intercept)
+        panel.goto('http://127.0.0.1:1420/')
+        return panel
+
     def calls(cmd):
         return page.evaluate('cmd => qa.calls.filter(c => c.cmd === cmd).map(c => c.args)', cmd)
 
-    page.route('**/src/main.ts*', intercept)
-    page.goto('http://127.0.0.1:1420/')
+    page = open_panel()
+    check_batch_delete(page, calls)
+    page.close()
+
+    page = open_panel()
     rows = page.locator('.item')
     expect(rows.first).to_be_visible()
     page.evaluate('qa.combo = true')
@@ -220,6 +230,9 @@ with sync_playwright() as playwright:
     expect(batch.locator('.merge')).to_have_count(0)
     batch.get_by_text('顺序粘贴').click()
     expect(batch).to_contain_text('2 / 2')
+    page.keyboard.press('Delete')
+    expect(page.locator('.batch-menu')).to_have_count(0)
+    assert not calls('batch_update')
     page.evaluate('qa.hold = true')
     page.evaluate('qa.emit("sequence-next")')
     page.evaluate('qa.emit("sequence-next")')

@@ -173,6 +173,7 @@ const sendTarget = ref("");
 const sendError = ref("");
 const sendLoadError = ref(false);
 const { paused, showPause, refreshPause } = useCapturePause();
+const batchButton = ref<HTMLButtonElement | null>(null);
 const batchMenu = reactive({ open: false, confirming: false, x: 0, y: 0 });
 const pauseMenu = reactive({ open: false, x: 0, y: 0 });
 const smartMenu = ref(false);
@@ -232,6 +233,7 @@ const separator = ref("\n");
 const customSeparator = ref("");
 const sequenceIndex = ref(-1);
 const sequencing = computed(() => sequenceIndex.value >= 0);
+const batchBusy = computed(() => sequencing.value || transferBusy.value || sendBusy.value);
 const canMerge = computed(() => {
   if (picked.value.length < 2) return false;
   const ids = new Set(picked.value);
@@ -995,8 +997,9 @@ function clearSelection() {
 }
 
 function chooseClip(c: Clip, e: MouseEvent) {
-  if (transferBusy.value || sequencing.value || sendBusy.value) return;
-  if (!picked.value.length && !e.ctrlKey && !e.metaKey && !e.shiftKey) return paste(c);
+  if (batchBusy.value) return;
+  const selecting = e.ctrlKey || e.metaKey || e.shiftKey || (windows && e.altKey);
+  if (!picked.value.length && !selecting) return paste(c);
   if (searchState.value.clean) return;
   const ids = new Set(picked.value);
   if (e.shiftKey && anchor !== undefined) {
@@ -1016,13 +1019,15 @@ function chooseClip(c: Clip, e: MouseEvent) {
   anchor ??= picked.value[picked.value.length - 1];
 }
 
-function openBatchMenu(e: MouseEvent) {
-  const open = !batchMenu.open;
+function openBatchMenu(mode: "actions" | "delete") {
+  const open = mode === "delete" || !batchMenu.open;
   closeMenus();
-  if (!open) return;
+  if (!open || !batchButton.value) return;
   batchMenu.open = true;
-  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  batchMenu.confirming = mode === "delete";
+  const r = batchButton.value.getBoundingClientRect();
   placeMenu(batchMenu, r.right - 188, r.bottom + 4, ".batch-menu");
+  if (batchMenu.confirming) nextTick(() => document.querySelector<HTMLButtonElement>(".batch-menu .group-cancel")?.focus());
 }
 
 const mcpSelectionReady = computed(() =>
@@ -1049,12 +1054,7 @@ function selectLoaded(invert = false) {
 
 function applyBatch(action: BatchAction, groupId: number | null = null) {
   const ids = picked.value;
-  if (!ids.length || sendBusy.value || sequencing.value) return;
-  if (action === "delete" && !batchMenu.confirming) {
-    batchMenu.confirming = true;
-    fitMenu(batchMenu, ".batch-menu");
-    return;
-  }
+  if (!ids.length || batchBusy.value) return;
   closeMenus();
   void runTransfer(async () => {
     updatingSelection = ids;
@@ -2492,15 +2492,19 @@ function onKey(e: KeyboardEvent) {
       }
     }
   }
-  const current = visibleSelection();
   if (picked.value.length) {
     const editingSeparator = e.target instanceof HTMLInputElement && e.target !== searchEl.value;
-    if (ctrl && key === "a" && !editingSeparator && !sequencing.value && !transferBusy.value && !sendBusy.value) {
+    if (ctrl && key === "a" && !editingSeparator && !batchBusy.value) {
       selectLoaded();
       e.preventDefault();
     } else if (e.key === "Escape") {
       clearSelection();
       e.preventDefault();
+    } else if (windows && canTriggerDeleteOnKey(e) && !(e.target instanceof HTMLSelectElement)) {
+      e.preventDefault();
+      if (e.repeat || batchBusy.value) return;
+      if (confirmDelete.value) openBatchMenu("delete");
+      else applyBatch("delete");
     }
     return;
   }
@@ -2525,6 +2529,7 @@ function onKey(e: KeyboardEvent) {
     if (!e.repeat) void undoDelete();
     return;
   }
+  const current = visibleSelection();
   if (current && canTriggerDeleteOnKey(e)) {
     if (!e.repeat) requestDelete(current, false);
     e.preventDefault();
@@ -3078,7 +3083,7 @@ onUnmounted(() => {
         </template>
         <template v-else>
           <span>已选 {{ picked.length }}</span>
-          <button :disabled="transferBusy || sendBusy" :aria-expanded="batchMenu.open" @click.stop="openBatchMenu">批量操作</button>
+          <button ref="batchButton" :disabled="batchBusy" :aria-expanded="batchMenu.open" @click.stop="openBatchMenu('actions')">批量操作</button>
           <button :disabled="picked.length < 2 || transferBusy || sendBusy" title="反转选择顺序" @click="picked = picked.slice().reverse()">反序</button>
           <button v-if="windows" :disabled="picked.length < 2 || transferBusy || sendBusy" @click="pasteNext(true)">顺序粘贴</button>
           <button v-if="mcpEnabled" :disabled="!mcpSelectionReady || transferBusy || sendBusy" title="只提供手选文本引用，客户端读取前仍需确认" @click="publishMcpSelection">提供给本机 MCP</button>
@@ -3241,7 +3246,7 @@ onUnmounted(() => {
         <button class="menu-row" @click="openSendMenu(null, $event)"><ClipIcon name="send" />发送到设备<ClipIcon name="chevron" class="menu-chevron" /></button>
         <button v-if="canMerge" class="menu-row" @click="saveSelection()"><ClipIcon name="download" />导出为 TXT</button>
         <div class="menu-divider"></div>
-        <button class="menu-row danger" @click="applyBatch('delete')"><ClipIcon name="trash" />批量删除</button>
+        <button class="menu-row danger" @click="openBatchMenu('delete')"><ClipIcon name="trash" />批量删除</button>
       </template>
     </div>
 
