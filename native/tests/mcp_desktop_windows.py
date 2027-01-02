@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import time
@@ -10,8 +11,13 @@ import time
 import win32api
 import win32clipboard
 import win32con
+import win32file
 import win32gui
+import win32net
+import win32netcon
 import win32process
+import win32security
+import winerror
 from comtypes import COMError
 from comtypes.client import CreateObject, GetModule
 
@@ -79,12 +85,49 @@ def command(bridge):
     return [bridge, "--stdio"]
 
 
+def check_other_logon():
+    # Use the exact live route so a missing marker cannot explain the denial.
+    marker, = DATA.glob(".clipferry-mcp-*")
+    key = marker.name.removeprefix(".clipferry-mcp-")
+    suffix = int.from_bytes(marker.read_bytes(), "little")
+    pipe = rf"\\.\pipe\ClipFerry-{key}-{suffix:032x}"
+    account = "cf" + secrets.token_hex(6)
+    password = "Aa1!" + secrets.token_urlsafe(24)
+    win32net.NetUserAdd(None, 1, {
+        "name": account, "password": password, "priv": win32netcon.USER_PRIV_USER,
+        "flags": win32netcon.UF_SCRIPT | win32netcon.UF_NORMAL_ACCOUNT,
+    })
+    try:
+        token = win32security.LogonUser(account, ".", password, win32con.LOGON32_LOGON_INTERACTIVE,
+                                        win32con.LOGON32_PROVIDER_DEFAULT)
+        try:
+            win32security.ImpersonateLoggedOnUser(token)
+            try:
+                assert win32api.GetUserName() == account
+                handle = win32file.CreateFile(pipe, win32con.GENERIC_READ, 0, None,
+                                              win32con.OPEN_EXISTING, win32con.SECURITY_SQOS_PRESENT, None)
+            except win32file.error as exc:
+                assert exc.winerror == winerror.ERROR_ACCESS_DENIED, exc.winerror
+            else:
+                handle.Close()
+                raise AssertionError("another logon could open the live pipe")
+            finally:
+                win32security.RevertToSelf()
+        finally:
+            token.Close()
+    finally:
+        win32net.NetUserDel(None, account)
+    print("PASS separate local user and logon denied at pipe open")
+
+
 async def toggle(enabled):
     await activate("设置")
     await activate(SWITCH)
     await until(lambda: endpoint() == enabled, "endpoint toggle")
     await activate("返回 (Esc)")
     await until(lambda: control("设置"), "back to history")
+    if enabled:
+        check_other_logon()
 
 
 def capture(text):
@@ -116,6 +159,21 @@ async def select_text(text):
     await activate("取消多选 (Esc)")
 
 
+async def quit_from_tray():
+    # Deliver tray-icon 0.25.1's right-click notification only to the test app.
+    trays = []
+
+    def find_tray(hwnd, _):
+        if (win32process.GetWindowThreadProcessId(hwnd)[1] == app_pid
+                and win32gui.GetClassName(hwnd) == "tray_icon_app"):
+            trays.append(hwnd)
+
+    win32gui.EnumWindows(find_tray, None)
+    tray, = trays
+    win32gui.PostMessage(tray, 6002, 0, win32con.WM_RBUTTONUP)
+    await activate("退出拾贴")
+
+
 @asynccontextmanager
 async def launch(app, label):
     global app_pid
@@ -125,10 +183,10 @@ async def launch(app, label):
         await until(lambda: control(label), "foreground history ready", 30)
         print("PASS foreground WebView2 and isolated history")
         yield BRIDGE
-        await activate("设置")
-        await activate("退出拾贴")
+        await quit_from_tray()
         assert process.wait(timeout=10) == 0
         await until(lambda: not endpoint(), "desktop exit removes marker")
+        print("PASS tray exit, no endpoint")
     except BaseException:
         print("desktop status", process.poll(), "foreground", bool(panel()), "endpoint", endpoint())
         if panel():
