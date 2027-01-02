@@ -664,46 +664,82 @@ fn escape_like(s: &str) -> String {
         .replace('_', "\\_")
 }
 
+// Generate the SELECT list and its zero-based indices together. Each entry
+// projects one column, with no per-row column name lookups.
+macro_rules! list_projection {
+    ($first:ident => $head:literal, $($field:ident => $sql:literal),+ $(,)?) => {
+        const LIST_COLUMNS: &str = concat!($head, $(", ", $sql),+);
+        enum ListColumn { $first, $($field),+ }
+    };
+}
+
+list_projection! {
+    Id => "id",
+    Kind => "kind",
+    PreviewOrFile => "CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END",
+    Size => "size",
+    Truncated => "length(CAST(preview AS BLOB)) < size",
+    Width => "width",
+    Height => "height",
+    Favorite => "favorite",
+    Pinned => "pinned",
+    UpdatedAt => "updated_at",
+    Source => "source",
+    GroupId => "group_id",
+    AppName => "app_name",
+    UseCount => "use_count",
+    Note => "note",
+    Template => "template",
+    // Only images need the existence check. Never return saved OCR text in a list.
+    HasOcr => "CASE WHEN kind='image' THEN
+        EXISTS(SELECT 1 FROM image_ocr WHERE clip_id=clips.id) ELSE 0 END",
+    ExtraGroupIds => "CASE WHEN group_id IS NOT NULL THEN
+        (SELECT json_group_array(group_id) FROM clip_extra_groups WHERE clip_id=clips.id) END",
+}
+
 fn map_clip_row(r: &rusqlite::Row) -> rusqlite::Result<Clip> {
-    let kind: String = r.get(1)?;
-    let body: String = r.get(2)?;
+    use ListColumn::*;
+    let kind: String = r.get(Kind as usize)?;
+    let preview_or_file: String = r.get(PreviewOrFile as usize)?;
     let is_image = kind == KIND_IMAGE;
-    let truncated = !is_image && r.get::<_, Option<bool>>(4)?.unwrap_or(false);
+    let truncated = !is_image
+        && r.get::<_, Option<bool>>(Truncated as usize)?
+            .unwrap_or(false);
     let color = if !is_image && !truncated {
-        hex_color(&body)
+        hex_color(&preview_or_file)
     } else {
         None
     };
     let (preview, file) = if is_image {
-        (String::new(), Some(body))
+        (String::new(), Some(preview_or_file))
     } else {
-        (body, None)
+        (preview_or_file, None)
     };
     Ok(Clip {
-        id: r.get(0)?,
+        id: r.get(Id as usize)?,
         preview,
         file,
         kind,
-        size: r.get(3)?,
+        size: r.get(Size as usize)?,
         truncated,
         color,
-        width: r.get(5)?,
-        height: r.get(6)?,
-        favorite: r.get::<_, i64>(7)? != 0,
-        pinned: r.get::<_, i64>(8)? != 0,
-        updated_at: r.get(9)?,
-        source: r.get(10)?,
-        group_id: r.get(11)?,
+        width: r.get(Width as usize)?,
+        height: r.get(Height as usize)?,
+        favorite: r.get::<_, i64>(Favorite as usize)? != 0,
+        pinned: r.get::<_, i64>(Pinned as usize)? != 0,
+        updated_at: r.get(UpdatedAt as usize)?,
+        source: r.get(Source as usize)?,
+        group_id: r.get(GroupId as usize)?,
         extra_group_ids: r
-            .get::<_, Option<String>>(17)?
+            .get::<_, Option<String>>(ExtraGroupIds as usize)?
             .map(|ids| serde_json::from_str(&ids).map_err(|_| rusqlite::Error::InvalidQuery))
             .transpose()?
             .unwrap_or_default(),
-        app_name: r.get(12)?,
-        use_count: r.get(13)?,
-        note: r.get(14)?,
-        template: r.get(15)?,
-        has_ocr: r.get(16)?,
+        app_name: r.get(AppName as usize)?,
+        use_count: r.get(UseCount as usize)?,
+        note: r.get(Note as usize)?,
+        template: r.get(Template as usize)?,
+        has_ocr: r.get(HasOcr as usize)?,
         masked: false,
         thumb: None,
     })
@@ -1211,10 +1247,6 @@ pub(crate) fn list_at_page(
     } else {
         String::new()
     };
-    // Never send saved OCR bodies in the list or fetch them for text clips.
-    let has_ocr = "CASE WHEN kind='image' THEN EXISTS(SELECT 1 FROM image_ocr WHERE clip_id=clips.id) ELSE 0 END";
-    let extra_groups = "CASE WHEN group_id IS NOT NULL THEN
-        (SELECT json_group_array(group_id) FROM clip_extra_groups WHERE clip_id=clips.id) END";
     if parsed.content_filters.is_empty() {
         let candidates = if image_page {
             image_page_candidates(conn, offset, &conditions, &args)?
@@ -1232,11 +1264,7 @@ pub(crate) fn list_at_page(
             // An ordered scan avoids random reads of clipboard bodies for /text.
             format!("clips {index} {where_clause} {order} LIMIT ? OFFSET ?")
         };
-        let sql = format!(
-            "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
-                    size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template, {has_ocr}, {extra_groups}
-             FROM {candidates}"
-        );
+        let sql = format!("SELECT {LIST_COLUMNS} FROM {candidates}");
         args.push((page_limit as i64).into());
         args.push((offset as i64).into());
         if !parsed.has_filter() || plain_image {
@@ -1260,17 +1288,14 @@ pub(crate) fn list_at_page(
                  CROSS JOIN clips ON clips.id = clip_id"
         )
     };
-    let sql = format!(
-        "SELECT id, kind, CASE WHEN kind = 'image' THEN content ELSE COALESCE(preview, '') END,
-                size, length(CAST(preview AS BLOB)) < size, width, height, favorite, pinned, updated_at, source, group_id, app_name, use_count, note, template, {has_ocr}, {extra_groups}, content
-         FROM {candidates}"
-    );
+    let sql = format!("SELECT {LIST_COLUMNS}, content AS match_content FROM {candidates}");
     let mut stmt = conn.prepare(&sql)?;
+    let content_index = stmt.column_index("match_content")?;
     let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
     let mut result = Vec::with_capacity(page_limit.min(128));
     let mut skipped = 0usize;
     while let Some(row) = rows.next()? {
-        let content = row.get_ref(18)?.as_str()?;
+        let content = row.get_ref(content_index)?.as_str()?;
         if parsed
             .content_filters
             .iter()
@@ -3203,7 +3228,8 @@ mod tests {
             let text = if i % 2 == 0 {
                 format!("https://example.com/{i}")
             } else {
-                format!("plain note {i}")
+                // Pass the SQL prefilter, but fail the matcher before counting OFFSET.
+                format!("invalid://example.com/{i}")
             };
             let id = add(&conn, &text, text.len() as i64);
             let ts = 1000 + i as i64 * 10;
@@ -3228,11 +3254,14 @@ mod tests {
         assert!(page_ids("", 10, 3).is_empty());
 
         let links = page_ids("/link", 0, 20);
-        assert_eq!(links.len(), 4);
+        assert_eq!(links, [all[0], all[2], all[4], all[6]]);
         assert_eq!(page_ids("/link", 0, 2), links[0..2]);
         assert_eq!(page_ids("/link", 2, 2), links[2..4]);
         assert!(page_ids("/link", 4, 2).is_empty());
         assert_eq!(page_ids("/old /link", 1, 2), [links[2], links[1]]);
+        let page = list_page(&conn, Scope::All, "/link", 1, 1).unwrap();
+        assert_eq!(page[0].preview, "https://example.com/4");
+        assert!(!page[0].truncated && page[0].note.is_none() && page[0].group_id.is_none());
     }
 
     #[test]

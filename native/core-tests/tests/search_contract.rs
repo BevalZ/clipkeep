@@ -9,6 +9,89 @@ fn schema_version(conn: &Connection) -> i64 {
 }
 
 #[test]
+fn body_match_after_preview_keeps_the_same_list_fields_and_groups() {
+    let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+    let preview = "字".repeat(db::PREVIEW_CHARS);
+    let body = format!("{preview} https://example.org/tail");
+    conn.execute(
+        "INSERT INTO clips(id,kind,content,preview,size,hash,created_at,updated_at,source,
+                           app_name,use_count,note,template,favorite,pinned,group_id)
+         VALUES(41,'text',?1,?2,octet_length(?1),'h41',1,73,'来自手机',
+                'Editor',8,'书签',1,0,1,12)",
+        [&body, &preview],
+    )
+    .unwrap();
+    conn.execute_batch("INSERT INTO clip_extra_groups VALUES(41,17),(41,23)")
+        .unwrap();
+
+    for (scope, query) in [
+        (Scope::All, ""),
+        (Scope::All, "/link"),
+        (Scope::Group(12), "/note 书签"),
+        (Scope::Group(17), "/old /link /note 书签"),
+    ] {
+        let page = db::list_page(&conn, scope, query, 0, 1).unwrap();
+        assert_eq!(page.len(), 1, "{query}");
+        let clip = &page[0];
+        assert_eq!(clip.id, 41);
+        assert_eq!(clip.kind, "text");
+        assert_eq!(clip.preview, preview);
+        assert_eq!(clip.size, body.len() as i64);
+        assert!(clip.truncated && clip.file.is_none() && clip.color.is_none());
+        assert!(clip.width.is_none() && clip.height.is_none());
+        assert!(!clip.favorite && clip.pinned);
+        assert_eq!(clip.updated_at, 73);
+        assert_eq!(clip.source.as_deref(), Some("来自手机"));
+        assert_eq!(clip.app_name.as_deref(), Some("Editor"));
+        assert_eq!(clip.use_count, 8);
+        assert_eq!(clip.note.as_deref(), Some("书签"));
+        assert!(clip.template && !clip.has_ocr);
+        assert_eq!(clip.group_id, Some(12));
+        assert_eq!(clip.extra_group_ids, [17, 23]);
+        assert!(!serde_json::to_string(clip).unwrap().contains("example.org"));
+    }
+}
+
+#[test]
+fn image_note_and_ocr_terms_return_only_list_metadata() {
+    let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+    conn.execute_batch(
+        "INSERT INTO clips(id,kind,content,hash,width,height,size,created_at,updated_at,
+                           source,note,favorite,group_id) VALUES
+         (52,'image','private.png','h52',640,480,900,1,2,'旅行.png','报销',1,31),
+         (53,'image','other.png','h53',300,200,500,1,3,'旅行.png','报销',0,NULL);
+         INSERT INTO image_ocr VALUES(52,'Ticket 123');
+         INSERT INTO clip_extra_groups VALUES(52,37);",
+    )
+    .unwrap();
+    let first = db::list_page(&conn, Scope::All, "/note 报销", 0, 1).unwrap();
+    assert_eq!(first[0].id, 53);
+    assert!(!first[0].has_ocr && first[0].extra_group_ids.is_empty());
+    for (query, offset) in [
+        ("/img 旅行 报销 ticket", 0),
+        ("/ocr ticket", 0),
+        ("/note 报销", 1),
+    ] {
+        let page = db::list_page(&conn, Scope::All, query, offset, 2).unwrap();
+        assert_eq!(page.len(), 1, "{query}");
+        let clip = &page[0];
+        assert_eq!(clip.id, 52);
+        assert_eq!(clip.kind, "image");
+        assert_eq!(clip.file.as_deref(), Some("private.png"));
+        assert!(clip.preview.is_empty() && !clip.truncated);
+        assert_eq!((clip.width, clip.height), (Some(640), Some(480)));
+        assert_eq!(clip.size, 900 + "Ticket 123".len() as i64);
+        assert!(clip.favorite && !clip.pinned && !clip.template && clip.has_ocr);
+        assert_eq!(clip.source.as_deref(), Some("旅行.png"));
+        assert_eq!(clip.note.as_deref(), Some("报销"));
+        assert_eq!(clip.group_id, Some(31));
+        assert_eq!(clip.extra_group_ids, [37]);
+        let json = serde_json::to_string(clip).unwrap();
+        assert!(!json.contains("Ticket") && !json.contains("private.png"));
+    }
+}
+
+#[test]
 fn searches_are_read_only_and_keep_schema_six_matching_rules() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("history.db");
