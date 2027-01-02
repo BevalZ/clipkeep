@@ -115,7 +115,10 @@ def submit(method):
 
 
 def search():
-    wait('search focus', lambda: find(kind=50004, focus=True))
+    if running_version == new:
+        wait('search combobox focus', lambda: find('搜索内容或备注', kind=50003, focus=True))
+    else:
+        wait('search edit focus', lambda: find(kind=50004, focus=True))
     assert not find('知道了')
     print('PASS search focused, no modal')
 
@@ -179,7 +182,8 @@ def process():
 
 @contextmanager
 def launch(version, install=True, restarted=False):
-    global app
+    global app, running_version
+    running_version = version
     if not restarted:
         log.unlink(missing_ok=True)
     auto = restarted
