@@ -1,0 +1,158 @@
+"""WebView2 UI Automation for a disposable, offline GitHub Windows desktop."""
+import asyncio
+from contextlib import asynccontextmanager
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+import win32api
+import win32clipboard
+import win32con
+import win32gui
+import win32process
+from comtypes import COMError
+from comtypes.client import CreateObject, GetModule
+
+if not __debug__ or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+    raise SystemExit("Windows MCP checks require a disposable hosted runner")
+ROOT = Path(os.environ["RUNNER_TEMP"]).resolve() / "clipferry-mcp-smoke"
+DATA = ROOT / "data"
+BRIDGE = ROOT / "clipferry-mcp.exe"
+SWITCH = "本机 AI 接入（MCP）"
+uia = GetModule("UIAutomationCore.dll")
+client = CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
+app_pid = None
+
+
+async def until(probe, label, seconds=8):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            if value := probe():
+                return value
+        except (OSError, COMError):
+            pass
+        await asyncio.sleep(.1)
+    raise AssertionError(label)
+
+
+def panel():
+    hwnd = win32gui.GetForegroundWindow()
+    if hwnd and win32process.GetWindowThreadProcessId(hwnd)[1] == app_pid:
+        return client.ElementFromHandle(hwnd)
+    return None
+
+
+def control(label):
+    window = panel()
+    if not window:
+        return None
+    if label == SWITCH:
+        checkboxes = window.FindAll(4, client.CreatePropertyCondition(30003, 50002))
+        for idx in range(checkboxes.Length):
+            item = checkboxes.GetElement(idx)
+            if item.CurrentName.startswith(label):
+                return item
+        return None
+    return window.FindFirst(4, client.CreatePropertyCondition(30005, label))
+
+
+async def activate(label):
+    item = await until(lambda: control(label), "waiting for " + label)
+    assert item.CurrentIsEnabled
+    if label == SWITCH:
+        item.GetCurrentPattern(10015).QueryInterface(uia.IUIAutomationTogglePattern).Toggle()
+    else:
+        item.GetCurrentPattern(10000).QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
+    await asyncio.sleep(.3)
+
+
+def endpoint():
+    matches = list(DATA.glob(".clipferry-mcp-*"))
+    assert len(matches) <= 1
+    return bool(matches and matches[0].stat().st_size == 16)
+
+
+def command(bridge):
+    return [bridge, "--stdio"]
+
+
+async def toggle(enabled):
+    await activate("设置")
+    await activate(SWITCH)
+    await until(lambda: endpoint() == enabled, "endpoint toggle")
+    await activate("返回 (Esc)")
+    await until(lambda: control("设置"), "back to history")
+
+
+def capture(text):
+    win32clipboard.OpenClipboard()
+    try:
+        win32clipboard.EmptyClipboard()
+        if text:
+            win32clipboard.SetClipboardText(text, win32con.CF_UNICODETEXT)
+    finally:
+        win32clipboard.CloseClipboard()
+
+
+async def select_text(text):
+    item = await until(lambda: control(text), "selected text")
+    rect = item.CurrentBoundingRectangle
+    assert rect.right > rect.left and rect.bottom > rect.top and not item.CurrentIsOffscreen
+    point = ((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    assert panel() and win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) == win32gui.GetForegroundWindow()
+    win32api.SetCursorPos(point)
+    win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)
+    try:
+        await asyncio.sleep(.12)
+        assert panel()
+        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0)
+        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
+    finally:
+        win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
+    await activate("提供给本机 MCP")
+    await activate("取消多选 (Esc)")
+
+
+@asynccontextmanager
+async def launch(app, label):
+    global app_pid
+    process = subprocess.Popen([app], cwd=ROOT)
+    app_pid = process.pid
+    try:
+        await until(lambda: control(label), "foreground history ready", 30)
+        print("PASS foreground WebView2 and isolated history")
+        yield BRIDGE
+        await activate("设置")
+        await activate("退出拾贴")
+        assert process.wait(timeout=10) == 0
+        await until(lambda: not endpoint(), "desktop exit removes marker")
+    except BaseException:
+        print("desktop status", process.poll(), "foreground", bool(panel()), "endpoint", endpoint())
+        if panel():
+            items = panel().FindAll(4, client.CreateTrueCondition())
+            print("control types", [items.GetElement(i).CurrentControlType for i in range(min(60, items.Length))])
+        raise
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+        app_pid = None
+
+
+def main(operation):
+    app = ROOT / "clipkeep.exe"
+    assert sys.argv[2] == "installed" and Path(sys.argv[1]).resolve() == app
+    assert os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("CLIPFERRY_ISOLATED") == "1"
+    assert not DATA.exists() and (ROOT / "portable.flag").is_file() and BRIDGE.is_file()
+    assert not (Path(os.environ["APPDATA"]) / "com.clipkeep.clipboard").exists()
+    print("Windows hosted desktop, outbound block, empty profile")
+    bad = subprocess.run([BRIDGE, "--stdio", "--socket", "other"], capture_output=True, timeout=5)
+    assert bad.returncode == 2 and not bad.stdout
+    capture(None)
+    try:
+        asyncio.run(operation(app))
+    finally:
+        capture(None)

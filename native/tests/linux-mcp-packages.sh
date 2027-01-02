@@ -18,7 +18,7 @@ chmod +x "${image[0]}"
 sha256sum "${deb[0]}" "${image[0]}"
 work=$(mktemp -d)
 chmod 755 "$work"
-cp native/tests/mcp-client-smoke.sh native/tests/mcp_client_smoke.py "$work/"
+cp native/tests/mcp-client-smoke.sh native/tests/mcp_client_smoke.py native/tests/mcp_desktop_x11.py "$work/"
 /usr/bin/python3 -m venv --system-site-packages "$work/sdk"
 "$work/sdk/bin/python" -m pip install --disable-pip-version-check 'mcp==1.30.0'
 dpkg-deb -x "${deb[0]}" "$work/deb"
