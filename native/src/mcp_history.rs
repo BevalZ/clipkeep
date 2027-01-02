@@ -314,7 +314,8 @@ mod tests {
             scope.spawn(|| {
                 handle_mcp_connection(&core, peer, &stopped, |_| panic!("unexpected prompt"));
             });
-            let mut reader = BufReader::new(client);
+            let connection = client;
+            let mut reader = BufReader::new(&connection);
             let challenge = read_message(&mut reader);
             assert_eq!(challenge["kind"], "challenge");
             assert!(challenge["challenge"].is_string());
@@ -322,7 +323,7 @@ mod tests {
             start_mcp_worker(&core, |_, _| {}).unwrap();
             assert!(core.mcp.lock().unwrap().enabled());
             let auth = json!({"kind":"auth","challenge":challenge["challenge"]});
-            write_mcp_line(&mut reader.get_ref(), &auth).unwrap();
+            write_mcp_line(&mut &connection, &auth).unwrap();
             assert_eq!(
                 read_message(&mut reader),
                 json!({"kind":"ready","ok":false})
