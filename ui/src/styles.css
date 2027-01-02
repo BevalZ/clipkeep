@@ -204,6 +204,7 @@ button:focus-visible {
 .menu-row.danger:hover > svg,
 .menu-row.danger:focus-visible > svg { color: var(--danger); }
 .menu-row.dim:disabled { color: var(--muted); opacity: .7; }
+.menu-row.primary { color: var(--text); }
 .menu-row.primary > svg { color: var(--accent); }
 .menu-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .menu-shortcut { margin-left: auto; flex: none; color: var(--muted); font-size: var(--fs-xs); }
