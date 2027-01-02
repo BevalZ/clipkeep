@@ -26,6 +26,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
 
+#[path = "win/combo.rs"]
+pub mod combo;
+
 const VK_V: u16 = 0x56;
 /// Unassigned virtual key. Windows opens the Start menu (Win) or the focused app's menu bar (Alt)
 /// when the modifier is released with no other key seen in between; tapping this first prevents it.
@@ -241,6 +244,9 @@ pub fn install_hotkey_hook(callback: impl Fn() + Send + Sync + 'static) {
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_TIMER && msg.hwnd.is_null() {
+                if combo::timer(msg.wParam) {
+                    continue;
+                }
                 let fresh = install_hook();
                 if !fresh.is_null() {
                     let old_hook = hook;
@@ -320,6 +326,9 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         _ => return unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) },
     };
     let vk = kb.vkCode as u16;
+    if combo::intercept(vk, down, kb.time) {
+        return 1;
+    }
     let win_side = match vk {
         VK_LWIN => 1,
         VK_RWIN => 2,

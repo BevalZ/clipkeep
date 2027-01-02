@@ -236,6 +236,29 @@ impl Action {
     }
 }
 
+/// A combo starts at the actual double-V destination. Only an explicit Tab
+/// may advance to a different control within that same top-level window.
+pub fn combo_target(window: usize, previous: Option<Action>) -> Result<Action, String> {
+    let target = capture()
+        .filter(|t| t.window == window && t.control != 0 && target_is_focused(*t))
+        .ok_or("粘贴 Combo 已停止，输入位置已变化")?;
+    let mut session = SESSION.lock().map_err(|e| e.to_string())?;
+    if let Some(action) = previous {
+        let old = action.target.ok_or(CANCELLED)?;
+        if action.generation != session.generation
+            || old.process != target.process
+            || old.thread != target.thread
+            || old.window != target.window
+        {
+            return Err(CANCELLED.into());
+        }
+    } else if session.busy {
+        return Err("正在处理上一条记录".into());
+    }
+    session.reset(Some(target));
+    session.claim()
+}
+
 pub fn dismiss() -> Result<Action, String> {
     let mut session = SESSION.lock().map_err(|e| e.to_string())?;
     let target = session.target;
@@ -464,7 +487,7 @@ pub fn wait_ready(action: Action, paste: bool) -> Result<(), String> {
     }
 }
 
-fn modifiers_released() -> bool {
+pub fn modifiers_released() -> bool {
     [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
         .iter()
         .all(|key| unsafe { GetAsyncKeyState(*key as i32) } >= 0)

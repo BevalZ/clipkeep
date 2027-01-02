@@ -26,10 +26,15 @@ mockIPC(async (cmd, args = {}) => {
     };
   });
   if (cmd === 'create_group') throw '无法创建分组 ' + 'x'.repeat(128);
+  if (cmd === 'arm_paste_combo') {
+    if (qa.comboFailure) throw '组合中有记录被修改或移除，请重新选择';
+    await emit('window-hidden');
+    return;
+  }
   if (cmd === 'list_clips') return ['甲', '乙', '丙', '图片'].map((preview, i) => ({
     ...qa.details?.[i+1], preview, id:i+1, kind:i === 3 ? 'image' : 'text', size:2048, updatedAt:Date.now(),
     pinned:qa.pins && i < 2, appName:'chrome.exe', useCount:7, masked:qa.settings.maskSensitive && i === 0
-  })).filter(row => !qa.deleted?.includes(row.id));
+  })).filter(row => !qa.deleted?.includes(row.id) && (!qa.combo || row.preview.includes(args.query)));
   if (cmd === 'batch_update' && args.action === 'delete') {
     qa.deleted = args.ids;
     await emit('clips-changed');
@@ -118,6 +123,46 @@ with sync_playwright() as playwright:
     page.goto('http://127.0.0.1:1420/')
     rows = page.locator('.item')
     expect(rows.first).to_be_visible()
+    page.evaluate('qa.combo = true')
+    page.get_by_role("button", name="粘贴 Combo").click()
+    combo = page.locator(".combo")
+    search = combo.get_by_role("textbox")
+    expect(search).to_be_focused()
+    expect(combo.locator(".confirm")).to_be_disabled()
+    for text in ["丙", "甲", "乙"]:
+        search.fill(text)
+        expect(combo.locator(".candidate")).to_have_count(1)
+        expect(combo.locator(".candidate .name")).to_have_text(text)
+        combo.locator(".candidate").click()
+    order = combo.locator("ol .name")
+    expect(order).to_have_text(["丙", "甲", "乙"])
+    combo.locator("ol li").first.drag_to(combo.locator("ol li").nth(1))
+    expect(order).to_have_text(["甲", "丙", "乙"])
+    combo.get_by_role("button", name="上移第 3 条").click()
+    expect(order).to_have_text(["甲", "乙", "丙"])
+    combo.get_by_role("button", name="移除第 2 条").click()
+    expect(order).to_have_text(["甲", "丙"])
+    assert combo.evaluate("el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight")
+    combo.locator("select").select_option("space")
+    page.evaluate("qa.comboFailure = true")
+    combo.locator(".confirm").click()
+    expect(combo.get_by_role("alert")).to_contain_text("重新选择")
+    expect(order).to_have_text(["甲", "丙"])
+    page.evaluate("qa.comboFailure = false")
+    combo.locator(".confirm").click()
+    expect(combo).to_have_count(0)
+    request = calls("arm_paste_combo")[-1]
+    assert request["separator"] == "space" and [p["id"] for p in request["picks"]] == [1, 3]
+    assert all(set(p) == {"id", "updatedAt"} for p in request["picks"])
+    assert not calls("paste_clip")
+    page.evaluate('qa.combo = false; qa.emit("window-shown", false)')
+    expect(rows.first).to_be_visible()
+    page.get_by_role("button", name="粘贴 Combo").click()
+    expect(search).to_be_focused()
+    expect(order).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(page.locator(".search input")).to_be_focused()
+    print("PASS Combo: search, order, drag, move, remove, stale, confirm, clear, Escape")
     check_preview_parts(page, calls)
 
     # A focused button can receive a native click independently of list shortcuts.

@@ -35,6 +35,7 @@ import type { PreviewPart } from "./previewParts";
 
 const DuplicateReview = defineAsyncComponent(() => import("./components/DuplicateReview.vue"));
 const reviewingDuplicates = ref(false);
+const PasteCombo = defineAsyncComponent(() => import("./components/PasteCombo.vue"));
 const SettingsView = defineAsyncComponent(() => import("./components/SettingsView.vue"));
 const { newer: newerVersion } = useUpdate();
 const notesOpen = ref(false);
@@ -47,7 +48,7 @@ let pendingFocusError = "";
 let visibilityGeneration = 0;
 let groupGeneration = 0;
 let restoring = false;
-const page = ref<"list" | "settings">("list");
+const page = ref<"list" | "settings" | "combo">("list");
 const scope = ref<Scope>("all");
 const activeGroup = ref<number | null>(null);
 const query = ref("");
@@ -2196,6 +2197,7 @@ function onKeyUp(e: KeyboardEvent) {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (page.value === "combo") return;
   if (e.key !== "Alt" || !e.repeat) cancelAlt();
   const space = e.key === " " || e.code === "Space";
   const ctrl = e.ctrlKey || e.metaKey;
@@ -2722,6 +2724,18 @@ function closeNotes() {
   });
 }
 
+function openCombo() {
+  if (!windows || transferBusy.value || sequencing.value) return;
+  clearSelection();
+  closeMenus();
+  rememberCard();
+  restoreScroll = historyScroll();
+  cancelRead();
+  clips.value = [];
+  hasMore.value = false;
+  page.value = "combo";
+}
+
 function openSettings(about = false) {
   clearSelection();
   closeMenus();
@@ -2892,7 +2906,8 @@ onUnmounted(() => {
 <template>
   <div v-if="windows || windowShown" class="shell" :class="[density, { preparing: !windowShown }]" :style="{ '--slot-limit': slotLimit + 'px', '--card-gap': cardGap + 'px' }">
     <ReleaseNotes v-if="notesOpen" @shown="notesShown" @close="closeNotes" />
-    <SettingsView :focus-about="focusAbout" v-if="page === 'settings'" @back="backToList" @dedup="reviewingDuplicates = true" @notes="notesOpen = true" />
+    <PasteCombo v-if="page === 'combo'" @back="backToList" />
+    <SettingsView :focus-about="focusAbout" v-else-if="page === 'settings'" @back="backToList" @dedup="reviewingDuplicates = true" @notes="notesOpen = true" />
 
     <template v-else>
       <header v-if="windowShown" class="topbar" @mousedown.self.left="startWindowDrag">
@@ -2955,6 +2970,9 @@ onUnmounted(() => {
           <button v-if="windowShown && query" class="icon-btn clear" title="清除" aria-label="清除搜索" @click="clearSearch"><ClipIcon name="close" /></button>
           <button v-if="showBackToTop && clips.length" class="icon-btn back-to-top" type="button"
             title="回到顶部" aria-label="回到列表顶部" @click="backToTop"><ClipIcon name="back-to-top" /></button>
+          <button v-if="windows && windowShown && !picked.length && !query && !preserveExplorerRename"
+            class="filter-trigger combo-trigger" title="粘贴 Combo" aria-label="粘贴 Combo"
+            :disabled="transferBusy" @click.stop="openCombo">Combo</button>
           <button v-if="windowShown" type="button" class="filter-trigger"
             aria-label="快速筛选" aria-haspopup="dialog" aria-keyshortcuts="Control+Shift+F"
             :aria-expanded="quickFiltersOpen" :aria-controls="quickFiltersOpen ? 'quick-filters' : undefined"

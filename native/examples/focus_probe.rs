@@ -147,6 +147,18 @@ mod windows_probe {
                 win::force_foreground(window);
                 Ok(json!(focus::owns_foreground()))
             }
+            "double_v" | "single_v" | "repeat_v" => {
+                let mut keys = vec![(0x11, false), (0x56, false)];
+                if command == "repeat_v" { keys.push((0x56, false)); }
+                keys.push((0x56, true));
+                if command == "double_v" { keys.extend([(0x56, false),(0x56, true)]); }
+                keys.push((0x11, true));
+                let inputs = keys.into_iter().map(|(vk, up)| INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, ..Default::default() } },
+                }).collect::<Vec<_>>();
+                Ok(json!(unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) } == inputs.len() as u32))
+            }
             "hotkey" => {
                 let keys = [(0x11, false), (0x12, false), (0x56, false), (0x56, true), (0x12, true), (0x11, true)];
                 let inputs = keys.map(|(vk, up)| INPUT {
@@ -479,6 +491,15 @@ mod windows_probe {
                     && windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) < 0
                 {
                     STATE.with(|cell| cell.borrow_mut().paste_count += 1);
+                }
+                if message.message == WM_KEYDOWN && message.wParam == 9 {
+                    STATE.with(|cell| {
+                        let state = cell.borrow();
+                        let next = state.fields[usize::from(message.hwnd as usize == state.fields[0])] as HWND;
+                        SetFocus(next);
+                        SendMessageW(next, 0x00B1, 1, 1);
+                    });
+                    continue;
                 }
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
