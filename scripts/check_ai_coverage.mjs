@@ -10,6 +10,7 @@ const sources = {
   api: read("ui/src/api.ts"), native: read("native/src/lib.rs"), db: read("native/src/db.rs"),
   store: read(android + "ClipStore.java"), activity: read(android + "MainActivity.java"),
   mcp: read("native/src/mcp.rs"), history: read("native/src/mcp_history.rs"),
+  session: read("native/src/mcp_session.rs"),
 };
 const words = s => s.split(/\s+/).filter(Boolean);
 const sorted = values => [...new Set(values)].sort();
@@ -22,7 +23,7 @@ function block(src, pattern) {
   return match[1];
 }
 
-function scan({api, native, db, store, activity, mcp, history}) {
+function scan({api, native, db, store, activity, mcp, history, session}) {
   const signatures = {}, records = {};
   const source = ts.createSourceFile("api.ts", api, ts.ScriptTarget.Latest, true);
   requireThat(!source.parseDiagnostics.length, "Cannot parse api.ts");
@@ -102,7 +103,7 @@ function scan({api, native, db, store, activity, mcp, history}) {
     requireThat(!signatures[key], "Duplicate MCP tool " + key);
     signatures[key] = Object.keys(tool.inputSchema.properties).sort().join(" ");
   }
-  const init = block(native, /serde_json::json!\(\{\s*("protocolVersion":[\s\S]*?)\n\s*\}\),/);
+  const init = block(session, /serde_json::json!\(\{\s*("protocolVersion":[\s\S]*?)\n\s*\}\),/);
   records.Protocol = [...init.matchAll(/^\s*"(\w+)":/gm)].map(m => m[1]).concat(Object.keys(registry)).join(" ");
   records.DesktopPrompt = [...block(mcp, /pub struct Prompt \{([^}]+)/).matchAll(/pub (\w+):/g)]
     .map(m => m[1].replace(/_(\w)/g, (_, c) => c.toUpperCase())).join(" ");
@@ -140,6 +141,7 @@ if (process.argv.includes("--self-test")) {
     ["activity", "private void reload()", "private void probe() {}\n    private void reload()", "activity.probe"],
     ["mcp", '"tools": [', '"tools": [{"name":"probe","inputSchema":{"properties":{}}},', "tool.probe"],
     ["history", '"itemRef":', '"unexpected": 0, "itemRef":', "unexpected"],
+    ["session", '"serverInfo":', '"unexpected": 0,\n"serverInfo":', "unexpected"],
   ]) {
     const changed = sources[file].replace(before, after) + (file === "native" ? "\nfn probe() {}" : "");
     const drift = [];

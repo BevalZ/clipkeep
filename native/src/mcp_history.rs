@@ -199,18 +199,18 @@ mod tests {
         let mut core = Core::for_test(dir.path());
         let run_dir = dir.path().join("mcp");
         let socket = run_dir.join("clipferry.sock");
-        assert!(crate::start_mcp_worker(&core, |_| {}).is_err());
+        assert!(crate::mcp_session::start_mcp_worker(&core, |_| {}).is_err());
         assert!(!run_dir.exists());
         let path = dir.path().join("history.db");
         core.db = std::sync::Mutex::new(db::open(&path).unwrap());
         core.history = Some(HistoryReader::open(&path).unwrap());
         std::fs::create_dir(&run_dir).unwrap();
         std::fs::write(&socket, b"fixture").unwrap();
-        assert!(crate::start_mcp_worker(&core, |_| {}).is_err());
+        assert!(crate::mcp_session::start_mcp_worker(&core, |_| {}).is_err());
         assert!(!core.mcp.lock().unwrap().enabled());
         assert_eq!(std::fs::read(&socket).unwrap(), b"fixture");
         std::fs::remove_file(&socket).unwrap();
-        crate::start_mcp_worker(&core, |_| {}).unwrap();
+        crate::mcp_session::start_mcp_worker(&core, |_| {}).unwrap();
         assert!(socket.exists() && core.mcp.lock().unwrap().enabled());
         crate::stop_mcp_listener(&core);
         assert!(!socket.exists() && !core.mcp.lock().unwrap().enabled());
@@ -221,13 +221,12 @@ mod tests {
     fn unix_socket_checks_permissions_and_confirms_each_read() {
         use std::io::{BufRead, BufReader};
         use std::os::unix::fs::PermissionsExt;
-        use std::os::unix::net::UnixStream;
         use std::time::Duration;
 
         let (dir, core, _) = fixture();
         let id = add(&core, "selected synthetic text");
         core.select_mcp_history(vec![id]).unwrap();
-        let listener = mcp::bind_local_listener(dir.path()).unwrap();
+        let mut listener = mcp::transport::Listener::bind(dir.path()).unwrap();
         let run_dir = dir.path().join("mcp");
         let path = run_dir.join("clipferry.sock");
         assert_eq!(
@@ -235,16 +234,16 @@ mod tests {
             0o700
         );
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-        let mut stream = UnixStream::connect(path).unwrap();
-        assert!(mcp::peer_is_current_user(&stream));
+        let mut stream = mcp::transport::connect(&path).unwrap();
+        assert!(mcp::transport::peer_is_current_user(&stream));
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let (peer, _) = listener.accept().unwrap();
+        let peer = listener.try_accept().unwrap();
         let prompts = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                crate::handle_mcp_connection(&core, peer, |prompt| {
+                crate::mcp_session::handle_mcp_connection(&core, peer, |prompt| {
                     assert_eq!(prompt.count, 1);
                     let mut broker = core.mcp.lock().unwrap();
                     match prompts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
@@ -264,7 +263,7 @@ mod tests {
             let challenge = receive();
             assert_eq!(challenge["kind"], "challenge");
             let mut exchange = |frame| {
-                crate::write_mcp_line(&mut stream, &frame).unwrap();
+                crate::mcp_session::write_mcp_line(&mut stream, &frame).unwrap();
                 receive()
             };
             assert_eq!(
@@ -294,16 +293,15 @@ mod tests {
     #[test]
     fn negotiated_session_requires_notice_then_returns_atomic_tool_results() {
         use std::io::BufReader;
-        use std::os::unix::net::UnixStream;
         use std::time::Duration;
 
         let (dir, core, _) = fixture();
         let text = "selected line\n\"quoted\"";
         let selected = add(&core, text);
         let _other = add(&core, "hidden text");
-        let listener = mcp::bind_local_listener(dir.path()).unwrap();
-        let mut stream = UnixStream::connect(dir.path().join("mcp/clipferry.sock")).unwrap();
-        let (peer, _) = listener.accept().unwrap();
+        let mut listener = mcp::transport::Listener::bind(dir.path()).unwrap();
+        let mut stream = mcp::transport::connect(&dir.path().join("mcp/clipferry.sock")).unwrap();
+        let peer = listener.try_accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
@@ -315,7 +313,7 @@ mod tests {
         };
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                crate::handle_mcp_connection(&core, peer, |prompt| {
+                crate::mcp_session::handle_mcp_connection(&core, peer, |prompt| {
                     core.mcp
                         .lock()
                         .unwrap()
@@ -325,9 +323,10 @@ mod tests {
                 })
             });
             let auth = json!({"kind":"auth","challenge":read()["challenge"]});
-            crate::write_mcp_line(&mut stream, &auth).unwrap();
+            crate::mcp_session::write_mcp_line(&mut stream, &auth).unwrap();
             assert_eq!(read()["ok"], true);
-            let mut send = |message| crate::write_mcp_line(&mut stream, &message).unwrap();
+            let mut send =
+                |message| crate::mcp_session::write_mcp_line(&mut stream, &message).unwrap();
             let call = |id| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"history_read_selected"}});
             send(call(0));
             assert_eq!(read()["error"]["message"], "not_initialized");

@@ -12,7 +12,7 @@
 
 ### 传输与身份
 
-- [本地传输](native/src/lib.rs)使用数据目录下的 `mcp/clipferry.sock`。目录权限 `0700`，套接字权限 `0600`。Linux 通过 `SO_PEERCRED`、macOS 通过 `getpeereid` 核对两端的有效用户，随后进行一次连接挑战，每条请求检查会话。没有 TCP 监听，不复用 LAN。
+- [Unix 本地传输](native/src/mcp/unix.rs)使用数据目录下的 `mcp/clipferry.sock`。目录权限 `0700`，套接字权限 `0600`。Linux 通过 `SO_PEERCRED`、macOS 通过 `getpeereid` 核对两端的有效用户，随后由[桌面会话](native/src/mcp_session.rs)发起连接挑战，每条请求检查会话。没有 TCP 监听，不复用 LAN。
 - 同用户核验无法证明具体客户端的来源或离线策略。确认框提示客户端可能继续处理数据。尚未验证程序签名、登录会话切换、锁屏自动撤权或第三方客户端断网。只用合成文本做内部验证。
 - [协议解析器](native/src/mcp.rs)接受每行一条 UTF-8 JSON-RPC 2.0 消息。按[握手流程](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)发送含 `protocolVersion`、`capabilities`、`clientInfo` 的 `initialize`。支持 `2025-11-25` 和 `2025-06-18`，其他请求版本回复 `2025-11-25`，由客户端决定是否继续。随后发送无 ID 的 `notifications/initialized`，不要等回复。支持 `ping`、`tools/list` 和只读 `tools/call`。客户端声明不参与授权。
 - 空参数或省略参数的旧 `initialize` 保留原标识 `2026-07-28`、免初始化通知、原始 `result.items` 和原错误行为。此标识仅用于兼容。尚未实现[无状态协议](https://modelcontextprotocol.io/specification/2026-07-28/changelog)，`server/discover` 探测返回 `-32601`，可在同一连接改用握手。

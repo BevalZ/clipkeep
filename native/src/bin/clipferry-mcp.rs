@@ -2,13 +2,10 @@
 
 #[cfg(unix)]
 fn main() {
-    use clipkeep_lib::mcp::{
-        RpcMethod, parse_rpc_request, peer_is_current_user, protocol_error, read_frame,
-    };
+    use clipkeep_lib::mcp::{RpcMethod, parse_rpc_request, protocol_error, read_frame, transport};
     use serde::Deserialize;
     use std::env;
     use std::io::{self, BufReader, Write};
-    use std::os::unix::net::UnixStream;
     use std::path::PathBuf;
 
     #[derive(Deserialize)]
@@ -44,14 +41,10 @@ fn main() {
         eprintln!("clipferry-mcp: --socket is required");
         std::process::exit(2);
     };
-    let stream = UnixStream::connect(socket).unwrap_or_else(|_| {
+    let stream = transport::connect(&socket).unwrap_or_else(|_| {
         eprintln!("clipferry-mcp: ClipFerry MCP is unavailable");
         std::process::exit(3);
     });
-    if !peer_is_current_user(&stream) {
-        eprintln!("clipferry-mcp: ClipFerry MCP is unavailable");
-        std::process::exit(3);
-    }
     let mut writer = &stream;
     let mut reader = BufReader::new(&stream);
     let mut line = Vec::new();

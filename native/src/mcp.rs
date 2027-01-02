@@ -4,11 +4,11 @@ use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 #[cfg(unix)]
 use std::io::{self, BufRead, Read};
-#[cfg(unix)]
-use std::os::unix::net::{UnixListener, UnixStream};
-#[cfg(unix)]
-use std::path::Path;
 use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+#[path = "mcp/unix.rs"]
+pub mod transport;
 
 pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 pub const AUDIT_CAPACITY: usize = 100;
@@ -362,85 +362,6 @@ fn nonce(prefix: &str) -> String {
 
 // Compatibility marker for the original empty-params client only.
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
-
-#[cfg(unix)]
-pub(crate) fn remove_local_socket(data_dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::FileTypeExt;
-    let path = data_dir.join("mcp").join("clipferry.sock");
-    match std::fs::symlink_metadata(&path) {
-        Ok(meta) if meta.file_type().is_socket() => std::fs::remove_file(path),
-        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-#[cfg(unix)]
-pub fn bind_local_listener(data_dir: &Path) -> io::Result<UnixListener> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    let run_dir = data_dir.join("mcp");
-    match std::fs::DirBuilder::new().mode(0o700).create(&run_dir) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
-    }
-    let meta = std::fs::symlink_metadata(&run_dir)?;
-    // SAFETY: geteuid takes no arguments and cannot fail.
-    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    std::fs::set_permissions(&run_dir, std::fs::Permissions::from_mode(0o700))?;
-    let path = run_dir.join("clipferry.sock");
-    remove_local_socket(data_dir)?;
-    let listener = UnixListener::bind(&path)?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
-}
-
-#[cfg(target_os = "linux")]
-pub fn peer_is_current_user(stream: &UnixStream) -> bool {
-    use std::mem::size_of;
-    use std::os::fd::AsRawFd;
-    let mut cred = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut length = size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: `cred` and `length` point to writable values of the size supplied to
-    // getsockopt, and the descriptor belongs to the accepted Unix stream.
-    let result = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut cred as *mut libc::ucred).cast(),
-            &mut length,
-        )
-    };
-    result == 0 && cred.uid == unsafe { libc::geteuid() }
-}
-
-#[cfg(target_os = "macos")]
-pub fn peer_is_current_user(stream: &UnixStream) -> bool {
-    use std::os::fd::AsRawFd;
-    let mut uid = 0;
-    let mut gid = 0;
-    // SAFETY: both output pointers remain valid for the duration of the syscall.
-    unsafe {
-        libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == libc::geteuid()
-    }
-}
-
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-pub fn peer_is_current_user(_stream: &UnixStream) -> bool {
-    false
-}
-
-#[cfg(not(unix))]
-pub fn peer_is_current_user() -> bool {
-    false
-}
 
 /// Limit the allocation before parsing, including while waiting for a newline.
 #[cfg(unix)]
