@@ -82,7 +82,7 @@ try:
     find('AtlasTarget')
     snapshot('01-legacy')
     shell('am','force-stop',pkg)
-    install('0.24.1',12,'d35e6d8c9dd947a69951edae1ce0110d57da3c69672068e15f023166448017cc')
+    install('0.24.1',12,'6963895c7f8a4d8bfacc4ba1959bd004dfcf4ea757f044fdf5c6ec0390a43f32')
     launch()
     find('AtlasTarget')
     find('AtlasOther')
