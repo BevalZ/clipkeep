@@ -123,7 +123,8 @@ with sync_playwright() as p:
     assert count('hide_window')==0
     page.get_by_role('button',name='选择分组',exact=True).click()
     page.keyboard.press('Escape')
-    expect(page.locator('.group-picker')).to_have_count(0)
+    expect(page.locator('.directory')).to_have_count(0)
+    expect(page.locator('nav.tabs .primary-tab.active')).to_have_text('剪贴板')
     assert count('hide_window')==0
     page.keyboard.press('Escape')
     assert count('hide_window')==1

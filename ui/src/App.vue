@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
+import GroupDirectory from "./components/GroupDirectory.vue";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type EventCallback, type UnlistenFn } from "@tauri-apps/api/event";
 import { api, loadAppearanceSettings, loadUi, releaseNotesPending, rememberRelease, saveUi, type BatchAction, type CleanPreview, type Clip, type Density, type Group, type LanPeer, type OcrDraft, type Scope, type TemplatePreview } from "./api";
@@ -51,6 +52,8 @@ let restoring = false;
 const page = ref<"list" | "settings" | "combo">("list");
 const scope = ref<Scope>("all");
 const activeGroup = ref<number | null>(null);
+const directoryFilter = ref("");
+const directoryRoot = computed(() => scope.value === "group" && activeGroup.value === null);
 const query = ref("");
 const clips = shallowRef<Clip[]>([]);
 const groups = ref<Group[]>([]);
@@ -60,7 +63,7 @@ const confirmDelete = ref(true);
 const searchEl = ref<HTMLInputElement | null>(null);
 const paletteEl = ref<HTMLElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
-const searchState = computed(() => parseSearchState(query.value));
+const searchState = computed(() => parseSearchState(directoryRoot.value ? "" : query.value));
 const activeKeyword = computed(() => highlightPattern(searchState.value.keyword));
 const commandSuggestions = computed(() => filterSuggestions(searchState.value));
 const knownTags = shallowRef<string[]>([]);
@@ -97,7 +100,7 @@ const suggestionsOpen = computed(() => tagsOpen.value || (windowShown.value && p
 const resultsPending = ref(false);
 const historyError = ref("");
 const resultCountLabel = computed(() => {
-  if (resultsPending.value || historyError.value || paletteOpen.value) return "";
+  if (directoryRoot.value || resultsPending.value || historyError.value || paletteOpen.value) return "";
   if (searchState.value.clean && cleanSummary.value) return `待清理 ${cleanSummary.value.count} 条`;
   if (!query.value.trim()) return "";
   return `${clips.value.length}${hasMore.value ? "+" : ""} 条`;
@@ -139,9 +142,8 @@ watch(listEl, (element, previous) => {
   if (previous) listResize.unobserve(previous);
   if (element) listResize.observe(element);
 });
-const groupPicker = reactive({ open: false, x: 0, y: 0 });
-const groupPickerSearchEl = ref<HTMLInputElement | null>(null);
-const groupFilter = ref("");
+const draggedCard = ref<number | null>(null);
+const dropGroup = ref<number | null>(null);
 const moveFilter = ref("");
 
 const groupInput = ref<HTMLInputElement | null>(null);
@@ -158,10 +160,6 @@ const menuClipUrl = computed(() =>
 );
 const moveClip = computed(() => clips.value.find((c) => c.id === moveMenu.clipId));
 const menuGroup = computed(() => groups.value.find((g) => g.id === groupMenu.groupId));
-const visibleGroups = computed(() => {
-  const filter = groupFilter.value.trim().toLocaleLowerCase();
-  return groups.value.map((group, index) => ({ group, index })).filter(({ group }) => !filter || group.name.toLocaleLowerCase().includes(filter));
-});
 const visibleMoveGroups = computed(() => {
   const filter = moveFilter.value.trim().toLocaleLowerCase();
   return groups.value.filter((group) => !filter || group.name.toLocaleLowerCase().includes(filter));
@@ -318,7 +316,7 @@ const previewUrl = computed(() =>
 const previewColorVariants = computed(() =>
   previewClip.value?.color ? formatColorVariants(previewClip.value.color) : null,
 );
-let dragIndex = -1;
+
 let searchTimer: number | undefined;
 let scrollTimer: number | undefined;
 let restoreScroll = 0;
@@ -581,6 +579,10 @@ async function showLocation(id: number, seq: number, request: string) {
 async function reload(keepScroll = false) {
   if (!windowShown.value || page.value !== "list" || sequencing.value) return;
   cancelRead();
+  if (directoryRoot.value) {
+    resultsPending.value = false;
+    return;
+  }
   const seq = loadSeq;
   const request = startRead();
   const stillCurrent = () => windowShown.value && page.value === "list" &&
@@ -766,7 +768,7 @@ async function reloadGroups() {
   const rows = await api.listGroups();
   if (!windowShown.value || visibility !== visibilityGeneration || generation !== groupGeneration) return;
   groups.value = rows;
-  if (scope.value === "group" && !groups.value.some((g) => g.id === activeGroup.value)) selectScope("all");
+  if (scope.value === "group" && activeGroup.value !== null && !rows.some(g => g.id === activeGroup.value)) selectScope("group");
 }
 
 function clearSearch() {
@@ -785,6 +787,8 @@ function recoverSearch(action: "retry" | "all" | "clear") {
 }
 
 function selectScope(s: Scope, groupId: number | null = null) {
+  if (directoryRoot.value && directoryFilter.value) query.value = "";
+  directoryFilter.value = "";
   scope.value = s;
   activeGroup.value = groupId;
   saveUi({ scope: s, groupId });
@@ -793,6 +797,7 @@ function selectScope(s: Scope, groupId: number | null = null) {
 // Invalidate synchronously with the new view, before the debounce or IPC.
 // Removing stale rows protects pointer actions as well as keyboard shortcuts.
 function invalidateResults() {
+  endCardDrag();
   browsedId = null;
   cancelRead();
   historyError.value = "";
@@ -820,6 +825,8 @@ watch([scope, activeGroup], () => {
 // Skip querying while the user is mid-typing a slash command with the palette open.
 watch(query, (next) => {
   if (restoring || !windowShown.value) return;
+  // Keep an existing history search across tabs. Only new input filters folder names.
+  if (directoryRoot.value) directoryFilter.value = next;
   invalidateResults();
   paletteDismissed.value = false;
   paletteIndex.value = 0;
@@ -1719,26 +1726,16 @@ function openNewGroup(e: MouseEvent) {
   showGroupEditor("create", null, r.right - 228, r.bottom + 5);
 }
 
-function openGroupPicker(e: MouseEvent) {
-  e.stopPropagation();
-  if (groupPicker.open) {
-    groupPicker.open = false;
-    return;
-  }
+function openGroups() {
   closeMenus();
-  groupFilter.value = "";
-  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  groupPicker.open = true;
-  placeMenu(groupPicker, r.left, r.bottom + 5, ".group-picker");
-  nextTick(() => {
-    if (groups.value.length >= 7) groupPickerSearchEl.value?.focus();
-    else (document.querySelector(".group-picker .group-picker-row.active .group-picker-name, .group-picker .group-picker-name, .group-picker .group-picker-add") as HTMLButtonElement | null)?.focus();
-  });
+  selectScope("group");
+  searchEl.value?.focus({ preventScroll: true });
 }
 
 function chooseGroup(id: number) {
   closeMenus();
-  selectScope("group", id);
+  selectScope("group", activeGroup.value === id ? null : id);
+  searchEl.value?.focus({ preventScroll: true });
 }
 
 function closeGroupEditor() {
@@ -1778,7 +1775,7 @@ async function saveGroup() {
     else await api.renameGroup(groupEditor.groupId, name);
     if (windowShown.value) await reloadGroups();
     if (generation !== menuGeneration || !groupEditor.open) return;
-    if (created) selectScope("group", created.id);
+    if (created) chooseGroup(created.id);
     closeGroupEditor();
   } catch (error) {
     if (generation === menuGeneration && groupEditor.open) groupEditor.error = String(error);
@@ -1822,22 +1819,19 @@ async function deleteGroup() {
   }
 }
 
-function onDragStart(i: number, e: DragEvent) {
-  dragIndex = i;
-  e.dataTransfer!.effectAllowed = "move";
-}
-// Like the pin handler, keep this callback outside the row's render scope.
-function endGroupDrag() {
-  dragIndex = -1;
-}
-async function onDrop(i: number) {
-  if (dragIndex < 0 || dragIndex === i) return;
+async function reorderGroups(fromId: number, toId: number) {
   const arr = [...groups.value];
-  const [moved] = arr.splice(dragIndex, 1);
-  arr.splice(i, 0, moved);
+  const from = arr.findIndex(g => g.id === fromId);
+  const to = arr.findIndex(g => g.id === toId);
+  if (from < 0 || to < 0 || from === to) return;
+  const [moved] = arr.splice(from, 1);
+  arr.splice(to, 0, moved);
   groups.value = arr;
-  endGroupDrag();
-  await api.reorderGroups(arr.map((g) => g.id));
+  try { await api.reorderGroups(arr.map(g => g.id)); }
+  catch (error) {
+    flash("分组排序失败：" + String(error));
+    await reloadGroups();
+  }
 }
 
 function openMoveMenu(c: Clip | null, e: MouseEvent) {
@@ -1851,7 +1845,7 @@ function openMoveMenu(c: Clip | null, e: MouseEvent) {
 }
 
 function dismissMenuBeforeItemClick(e: MouseEvent) {
-  if (!quickFiltersOpen.value && !batchMenu.open && !pauseMenu.open && !paletteOpen.value && !clipMenu.open && !moveMenu.open && !sendMenu.open && !groupMenu.open && !groupEditor.open && !groupPicker.open) return;
+  if (!quickFiltersOpen.value && !batchMenu.open && !pauseMenu.open && !paletteOpen.value && !clipMenu.open && !moveMenu.open && !sendMenu.open && !groupMenu.open && !groupEditor.open) return;
   e.preventDefault();
   e.stopImmediatePropagation();
   if (quickFiltersOpen.value || pauseMenu.open) searchEl.value?.focus({ preventScroll: true });
@@ -1867,7 +1861,6 @@ function closeMenus() {
   smartMenu.value = false;
   lanPeers.value = [];
   paletteDismissed.value = true;
-  groupPicker.open = false;
   moveMenu.open = false;
   sendMenu.open = false;
   sendLoading.value = false;
@@ -2062,21 +2055,43 @@ async function ignoreSource(name: string) {
   } catch (error) { reportFocusError(error); }
 }
 
-// An inline dragend callback cached inside v-for keeps the first row alive.
-function endPinDrag() {
+function endCardDrag() {
   pinDrag.value = null;
+  draggedCard.value = null;
+  dropGroup.value = null;
 }
 
-function dragPin(c: Clip, event: DragEvent) {
-  if (!canSortPins.value || !c.pinned || !event.dataTransfer) return;
-  pinDrag.value = c.id;
+function dragCard(c: Clip, event: DragEvent) {
+  if (!event.dataTransfer || transferBusy.value || batchBusy.value) {
+    event.preventDefault();
+    return;
+  }
+  closeMenus();
+  draggedCard.value = c.id;
+  if (canSortPins.value && c.pinned) pinDrag.value = c.id;
   event.dataTransfer.effectAllowed = "move";
-  event.dataTransfer.setData("application/x-clipferry-pin", String(c.id));
+  event.dataTransfer.setData("application/x-clipferry-card", String(c.id));
+}
+
+async function dropCard(group: Group) {
+  const id = draggedCard.value;
+  endCardDrag();
+  const clip = clips.value.find(c => c.id === id);
+  if (id === null || !clip || !groups.value.some(g => g.id === group.id) ||
+      !windowShown.value || page.value !== "list") return;
+  if (picked.value.includes(id)) return applyBatch("move", group.id);
+  if (clip.groupId === group.id) return;
+  try {
+    await api.moveClip(id, group.id);
+    if (windowShown.value) flash("已移到「" + group.name + "」");
+  } catch (error) {
+    if (windowShown.value) flash("移动失败：" + String(error));
+  }
 }
 
 async function dropPin(c: Clip) {
   const id = pinDrag.value;
-  endPinDrag();
+  endCardDrag();
   if (!id || id === c.id || !canSortPins.value || !c.pinned) return;
   const ids = clips.value.filter((row) => row.pinned).map((row) => row.id);
   const from = ids.indexOf(id);
@@ -2151,7 +2166,7 @@ function move(delta: number) {
 const tabKeys = computed<Array<Scope | number>>(() => ["all", "fav", ...groups.value.map((g) => g.id)]);
 function cycleTab(dir: number) {
   const keys = tabKeys.value;
-  const cur = scope.value === "group" ? activeGroup.value! : scope.value;
+  const cur = scope.value === "group" ? (activeGroup.value ?? "fav") : scope.value;
   const next = keys[(keys.indexOf(cur) + dir + keys.length) % keys.length];
   if (next === "all" || next === "fav") selectScope(next);
   else selectScope("group", next as number);
@@ -2412,14 +2427,6 @@ function onKey(e: KeyboardEvent) {
     }
     return;
   }
-  if (groupPicker.open) {
-    if (e.key === "Escape") {
-      groupPicker.open = false;
-      e.preventDefault();
-      nextTick(() => searchEl.value?.focus());
-    }
-    return;
-  }
   if (page.value === "settings") {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -2536,8 +2543,13 @@ function onKey(e: KeyboardEvent) {
     return;
   }
   let handled = true;
-  if (e.key === "Escape") query.value ? clearSearch() : hideWindow();
-  else if (back && searchOrigin.value) {
+  if (e.key === "Escape") {
+    if (query.value) clearSearch();
+    else if (scope.value === "group") {
+      selectScope(activeGroup.value === null ? "all" : "group");
+      searchEl.value?.focus();
+    } else hideWindow();
+  } else if (back && searchOrigin.value) {
     if (!e.repeat) void returnToResults();
   } else if (!ctrl && !e.shiftKey && (e.key === "F2" || e.key === "F4") && current?.kind === "text" &&
              !preserveExplorerRename.value && !transferBusy.value && !resultsPending.value) {
@@ -2549,7 +2561,7 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === "PageDown") move(8);
   else if (e.key === "PageUp") move(-8);
   else if (e.key === "Enter" && !ctrl) e.shiftKey ? copyOnly(current) : paste(current);
-  else if (e.key === "Tab" && !ctrl && !(e.target instanceof HTMLElement && e.target.closest(".search-wrap, .topbar .actions"))) {
+  else if (e.key === "Tab" && !ctrl && !(e.target instanceof HTMLElement && e.target.closest(".search-wrap, .topbar .actions, .folder-row, .directory > header"))) {
     e.preventDefault();
     cycleTab(e.shiftKey ? -1 : 1);
     return;
@@ -2625,8 +2637,7 @@ function onHidden() {
   knownTags.value = [];
   sequenceIndex.value = -1;
   resetDetails();
-  endGroupDrag();
-  endPinDrag();
+  endCardDrag();
   clearSelection();
   showPause(0);
   ++visibilityGeneration;
@@ -2661,14 +2672,13 @@ function onHidden() {
   paletteDismissed.value = false;
   paletteIndex.value = 0;
   discardPreview();
-  groupFilter.value = "";
+  directoryFilter.value = "";
   moveFilter.value = "";
   // Closed menus no longer render. Refresh their lazy results against the
   // empty lists so the hidden WebView releases the last row and group arrays.
   void menuClipUrl.value;
   void moveClip.value;
   void menuGroup.value;
-  void visibleGroups.value;
   void visibleMoveGroups.value;
   notice.value = "";
   window.clearTimeout(noticeTimer);
@@ -2920,8 +2930,10 @@ onUnmounted(() => {
           <button class="tab primary-tab" :class="{ active: scope === 'all' }" aria-label="剪贴板" title="拾贴 ClipFerry · 剪贴板" :aria-current="scope === 'all' ? 'page' : undefined" @click="selectScope('all')"><img src="/brand/clipferry.svg" alt="" draggable="false" /><span>剪贴板</span></button>
           <button class="tab primary-tab" :class="{ active: scope === 'fav' }" aria-label="收藏" title="收藏" :aria-current="scope === 'fav' ? 'page' : undefined" @click="selectScope('fav')"><ClipIcon name="star" /><span>收藏</span></button>
           <span class="tab-sep"></span>
-          <button class="tab group-trigger" :class="{ active: scope === 'group', open: groupPicker.open }" :title="scope === 'group' ? groupName(activeGroup) ?? '分组' : `查看分组（${groups.length}）`" aria-label="选择分组" :aria-current="scope === 'group' ? 'page' : undefined" :aria-expanded="groupPicker.open" @click="openGroupPicker">
-            <ClipIcon name="folder" /><span class="group-trigger-name">{{ scope === 'group' ? groupName(activeGroup) ?? '分组' : '分组' }}</span><ClipIcon name="chevron-down" class="group-trigger-chevron" />
+          <button class="tab group-trigger" :class="{ active: scope === 'group' }"
+            :title="`查看分组（${groups.length}）`" aria-label="选择分组"
+            :aria-current="scope === 'group' ? 'page' : undefined" @click.stop="openGroups">
+            <ClipIcon name="folder" /><span class="group-trigger-name">{{ scope === 'group' ? groupName(activeGroup) ?? '分组' : '分组' }}</span>
           </button>
         </nav>
         <div class="spacer" @mousedown.left="startWindowDrag"></div>
@@ -2957,10 +2969,10 @@ onUnmounted(() => {
             :key="`search-${searchGeneration}`"
             :disabled="preserveExplorerRename"
             v-model="query"
-            placeholder="搜索内容或备注，输入 / 筛选…" title='空格组合关键词，-排除，双引号匹配短语，=精确匹配'
+            :placeholder="directoryRoot ? '搜索分组，展开后搜索组内记录' : '搜索内容或备注，输入 / 筛选…'" title='空格组合关键词，-排除，双引号匹配短语，=精确匹配'
             spellcheck="false"
             role="combobox"
-            aria-label="搜索内容或备注"
+            :aria-label="directoryRoot ? '搜索分组' : '搜索内容或备注'"
             aria-autocomplete="list"
             :aria-expanded="suggestionsOpen"
             :aria-controls="suggestionsOpen ? 'search-suggestions' : undefined"
@@ -3131,7 +3143,9 @@ onUnmounted(() => {
       <div v-else-if="windowShown && transferBusy" class="notice-banner" role="status">正在准备内容…</div>
       <div v-else-if="preserveExplorerRename" class="notice-banner" role="status">资源管理器正在重命名，点击记录粘贴；键盘仍由资源管理器接收</div>
 
-      <ul v-if="windowShown" ref="listEl" class="list" @scroll="onScroll">
+      <GroupDirectory v-if="windowShown" :enabled="scope === 'group'" :groups="groups" :active="activeGroup"
+        :filter="directoryFilter" @toggle="chooseGroup" @manage="openGroupMenu" @create="openNewGroup" @reorder="reorderGroups">
+      <ul ref="listEl" class="list" @scroll="onScroll">
         <!-- Keep the scroll range stable until new card measurements and the
              scroll anchor can be applied together, even at the very end. -->
         <li v-if="clips.length" aria-hidden="true" :style="{ height: `${listHeight}px` }"></li>
@@ -3146,11 +3160,11 @@ onUnmounted(() => {
           @mousemove="selected = i; browsedId = c.id"
           @click.capture="dismissMenuBeforeItemClick"
           @click="chooseClip(c, $event)"
-          :draggable="canSortPins && c.pinned"
-          @dragstart="dragPin(c, $event)"
+          :draggable="!!groups.length || (canSortPins && c.pinned)"
+          @dragstart="dragCard(c, $event)"
           @dragover="pinDrag && c.pinned && $event.preventDefault()"
           @drop.prevent="dropPin(c)"
-          @dragend="endPinDrag"
+          @dragend="endCardDrag"
           @contextmenu="openClipMenu(c, $event)"
         >
           <div class="body" :class="{ 'image-body': c.kind === 'image' && c.thumb, annotated: c.note || c.template }">
@@ -3209,22 +3223,17 @@ onUnmounted(() => {
           :filtered="!!searchState.active.length" :error="historyError"
           @retry="recoverSearch('retry')" @all="recoverSearch('all')" @clear="recoverSearch('clear')" />
       </ul>
+      </GroupDirectory>
     </template>
 
-    <div v-if="groupPicker.open" class="menu menu-surface group-picker" :style="{ left: groupPicker.x + 'px', top: groupPicker.y + 'px' }" @click.stop>
-      <div class="menu-label group-picker-head">分组 <span>{{ groups.length }}</span></div>
-      <div v-if="groups.length >= 7" class="menu-search"><ClipIcon name="search" /><input ref="groupPickerSearchEl" v-model="groupFilter" aria-label="搜索分组" placeholder="查找分组…" spellcheck="false" /></div>
-      <div class="group-picker-scroll" @dragover.prevent>
-        <div v-for="{ group: g, index: i } in visibleGroups" :key="g.id" class="group-picker-row" :class="{ active: scope === 'group' && activeGroup === g.id }" :draggable="!groupFilter" :title="groupFilter ? g.name : `${g.name} · 拖动排序`" @dragstart="onDragStart(i, $event)" @dragend="endGroupDrag" @drop.prevent="onDrop(i)" @contextmenu="openGroupMenu(g, $event)">
-          <button class="group-picker-name" :aria-label="`打开分组 ${g.name}`" :title="g.name" @click.stop="chooseGroup(g.id)"><ClipIcon name="folder" /><span>{{ g.name }}</span></button>
-          <button class="group-picker-more" :aria-label="`管理分组 ${g.name}`" :title="`管理 ${g.name}`" @click.stop="openGroupMenu(g, $event)"><ClipIcon name="more" /></button>
-        </div>
-        <p v-if="!groups.length" class="group-picker-empty">还没有分组</p>
-        <p v-else-if="!visibleGroups.length" class="group-picker-empty">没有匹配的分组</p>
+    <aside v-if="draggedCard !== null && groups.length" class="group-drop" aria-label="拖到分组">
+      <strong>拖到分组</strong>
+      <div v-for="g in groups" :key="g.id" class="drop-row" :class="{ target: dropGroup === g.id }"
+        :title="g.name" @dragover.prevent="dropGroup = g.id" @dragleave="dropGroup = null"
+        @drop.stop.prevent="dropCard(g)">
+        <ClipIcon name="folder" /><span>{{ g.name }}</span>
       </div>
-      <div class="menu-divider"></div>
-      <button class="menu-row group-picker-add" @click.stop="openNewGroup($event)"><ClipIcon name="folder-plus" /><span class="menu-text">新建分组</span></button>
-    </div>
+    </aside>
 
     <div v-if="batchMenu.open && picked.length" class="menu menu-surface batch-menu" :style="{ left: batchMenu.x + 'px', top: batchMenu.y + 'px' }" @click.stop>
       <div v-if="batchMenu.confirming" class="group-confirm">
@@ -3571,8 +3580,6 @@ onUnmounted(() => {
 }
 .group-trigger { width: auto; max-width: 120px; min-width: 0; }
 .group-trigger-name { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.group-trigger .group-trigger-chevron { width: 12px; height: 12px; }
-.group-trigger.open { background: var(--hover); }
 .actions {
   display: flex;
   gap: 1px;
@@ -4185,29 +4192,23 @@ onUnmounted(() => {
 .send-menu-message { padding: 7px 9px; color: var(--muted); font-size: var(--fs-xs); line-height: 1.45; overflow-wrap: anywhere; }
 .send-menu-error { color: var(--danger); }
 .group-menu { width: 184px; }
-.group-picker { width: 248px; overflow: hidden; }
-.group-picker-head { justify-content: space-between; }
-.group-picker-head span { font-variant-numeric: tabular-nums; font-weight: 500; }
-.group-picker-scroll,
+.group-drop {
+  position: absolute; z-index: 40; top: 42px; right: 7px; width: min(42%, 184px);
+  max-height: calc(100% - 51px); overflow-y: auto; padding: 5px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  box-shadow: 0 6px 22px rgb(0 0 0 / .18); color: var(--text);
+}
+.group-drop strong { display: block; padding: 5px 8px; font-size: var(--fs-sm); color: var(--muted); }
+.drop-row { display: flex; gap: 7px; align-items: center; padding: 8px; border-radius: var(--r-sm); }
+.drop-row svg { width: 15px; height: 15px; flex: none; }
+.drop-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drop-row > * { pointer-events: none; }
+.drop-row.target { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .move-menu-scroll { max-height: min(240px, calc(100vh - 210px)); overflow-y: auto; }
 .menu-search { display: flex; align-items: center; gap: 6px; height: 30px; margin: 3px 4px 6px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--muted); }
 .menu-search:focus-within { border-color: var(--accent); }
 .menu-search svg { width: 13px; height: 13px; }
 .menu-search input { min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font-size: var(--fs-sm); }
-.group-picker-row { display: flex; align-items: center; min-width: 0; gap: 2px; border-radius: var(--r-sm); }
-.group-picker-row:hover,
-.group-picker-row.active { background: var(--accent-soft); }
-.group-picker-name { display: flex; align-items: center; min-width: 0; flex: 1; gap: 8px; padding: 6px 8px; color: var(--text); text-align: left; }
-.group-picker-row.active .group-picker-name { color: var(--accent); font-weight: 600; }
-.group-picker-name svg { width: 14px; height: 14px; flex: none; color: var(--text-2); }
-.group-picker-row.active .group-picker-name svg { color: var(--accent); }
-.group-picker-name span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-picker-more { display: grid; place-items: center; width: 26px; height: 26px; margin-right: 3px; border-radius: var(--r-sm); color: var(--muted); flex: none; }
-.group-picker-more svg { width: 14px; height: 14px; }
-.group-picker-more:hover { color: var(--accent); background: var(--surface); }
-.group-picker-empty { margin: 0; padding: 13px 8px; color: var(--muted); font-size: var(--fs-sm); }
-.group-picker-add { color: var(--accent); }
-.group-picker-add > svg { color: var(--accent); }
 .group-menu-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-confirm { padding: 3px 7px 7px; }
 .group-confirm p { margin: 2px 0 10px; color: var(--text-2); font-size: var(--fs-xs); line-height: 1.5; }

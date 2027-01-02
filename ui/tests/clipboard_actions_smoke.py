@@ -3,6 +3,7 @@ import os
 import re
 from playwright.sync_api import expect, sync_playwright
 from batch_delete import check_batch_delete
+from group_directory import check_group_directory
 from preview_parts import check_preview_parts
 
 MOCK = r'''
@@ -17,6 +18,11 @@ qa.details = {1:{note:'客户回复 #售后 #退款'}, 2:{note:'常用地址 #�
 mockIPC(async (cmd, args = {}) => {
   qa.calls.push({cmd, args});
   if (cmd === 'plugin:window|is_visible') return true;
+  if (cmd === 'move_clip' && qa.assigned) {
+    qa.assigned[args.id] = args.groupId;
+    await emit('clips-changed');
+    return;
+  }
   if (cmd === 'list_groups') return qa.groups ?? [];
   if (cmd === 'create_group' && qa.holdGroup) return new Promise((resolve, reject) => {
     qa.finishGroup = ok => {
@@ -35,7 +41,9 @@ mockIPC(async (cmd, args = {}) => {
   if (cmd === 'list_clips') return ['甲', '乙', '丙', '图片'].map((preview, i) => ({
     ...qa.details?.[i+1], preview, id:i+1, kind:i === 3 ? 'image' : 'text', size:2048, updatedAt:Date.now(),
     pinned:qa.pins && i < 2, appName:'chrome.exe', useCount:7, masked:qa.settings.maskSensitive && i === 0
-  })).filter(row => !qa.deleted?.includes(row.id) && (!qa.combo || row.preview.includes(args.query)));
+  })).filter(row => !qa.deleted?.includes(row.id) && (!qa.combo || row.preview.includes(args.query))
+    && (!qa.assigned || args.scope !== 'group' ||
+        (qa.assigned[row.id] === args.groupId && row.preview.includes(args.query))));
   if (cmd === 'delete_clip' || (cmd === 'batch_update' && args.action === 'delete')) {
     if (qa.deleteError) throw qa.deleteError;
     qa.deleted = cmd === 'delete_clip' ? [args.id] : args.ids;
@@ -125,6 +133,10 @@ with sync_playwright() as playwright:
 
     def calls(cmd):
         return page.evaluate('cmd => qa.calls.filter(c => c.cmd === cmd).map(c => c.args)', cmd)
+
+    page = open_panel()
+    check_group_directory(page, calls)
+    page.close()
 
     page = open_panel()
     check_batch_delete(page, calls)

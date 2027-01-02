@@ -1,6 +1,11 @@
-## 拾贴 ClipFerry v0.24.0 · 自定义 Combo 分隔（Windows x64）
+## 拾贴 ClipFerry v0.24.0 · 分组目录与自定义 Combo（Windows x64）
 
 **[下载安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.0/clipkeep-0.24.0-windows-x64-setup.exe)**　·　[下载便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.0/clipkeep-0.24.0-windows-x64-portable.exe)　·　[SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.24.0/SHA256SUMS)
+
+### 拖放卡片，直接归组
+
+- 点「分组」直接进入目录页。每个分组占一行，点击后在下方展开缩进卡片。收起时可搜索分组名称，展开后可搜索组内记录、预览、多选或粘贴。
+- 拖动卡片时右侧会显示分组栏。移到高亮的目标目录后松开，就能把卡片移过去，原分组归属会被替换。拖动已选卡片可以整组移动。按 Esc 可取消归组。
 
 ### 同一组里，先用顿号，再按 Tab
 
