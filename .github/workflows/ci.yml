@@ -31,6 +31,7 @@ jobs:
           key: combo-qa
           cache-on-failure: true
       - run: npm --prefix ui ci
+      - run: python -Bu native/tests/prepare_combo.py
       - run: npm --prefix ui run build
       - run: python -m pip install playwright==1.65.2
       - run: cargo build --manifest-path native/Cargo.toml --locked --features tauri/custom-protocol --bin clipkeep --example focus_probe
