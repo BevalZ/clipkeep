@@ -1,6 +1,6 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2027-01-02（UTC）。[Windows 粘贴 Combo](#windows-粘贴-combo)已通过隔离实窗验证，未发布。[P4 Windows 短测](#p4-windows-短测)已完成，唤起仍有退化风险。[P6 列表查询与正文匹配](#p6-列表查询与正文匹配)已完成。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+更新于 2027-01-02（UTC）。[Windows 列表多选删除](#windows-列表多选删除)已修复并通过浏览器回归，[Windows 粘贴 Combo](#windows-粘贴-combo)已通过隔离实窗验证，两项均未发布。[P4 Windows 短测](#p4-windows-短测)已完成，唤起仍有退化风险。[P6 列表查询与正文匹配](#p6-列表查询与正文匹配)已完成。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
 
 ## 后续会话的开发与验证方式
 
@@ -10,6 +10,16 @@
 
 仓内已记录的长测命令仅供追溯。P4 阶段 1 的五场景百轮长测已按负责人指令提前终止，保留已采集数据，不续跑或补齐。文本、图片、已保存图片文字、设置各有两组完整对照，托盘仅有一组。托盘第二组基线只记录到第 10 轮，候选未测。
 
+## Windows 列表多选删除
+
+2027-01-02 UTC。[修复与组件回归 `8f11895`](https://github.com/BevalZ/clipkeep/commit/8f1189524307697f22389010daea8a9aaf7fd550) 已推送到 `main`。只改列表前端和测试，保持 0.22.0，未改 Rust、schema 或协议，未打标签、未发布。
+
+- **复现**　在 `bbbbf61` 上用 Shift 点第 1、3 条，界面选中 3 条，多选键盘分支提前返回，Del 触发 0 次确认、0 次删除。从空选区开始用 Alt 间隔点选两条，误发 2 次粘贴请求。
+- **修复**　Windows 下 Alt 可直接开始多选。选好后松开修饰键按 Del，默认展示批量确认并聚焦「取消」。Esc 返回原选区，Tab 后按 Enter 可确认。关闭 Delete 提示后按键直接删除，菜单「批量删除」仍需确认。按选中 ID 一次提交 `batch_update`，成功后清空多选及起点，5 秒内可整组撤销。失败保留选区。
+- **短验**　Manjaro Linux x86_64，`npm --prefix ui run build` 类型检查和构建通过。Vite 启动后运行 `python3 -B ui/tests/clipboard_actions_smoke.py`，Chromium 161、Windows UA、340×380、模拟 Tauri IPC。[定向组件测试](ui/tests/batch_delete.py)用 4 条合成记录核对 ID，Shift 删 3 留 1、Alt 删 2 留 2、单选删 1 留 3，Ctrl+Z 恢复 3/3。取消、关闭提示、失败重试、修饰键、按键重复、分隔符输入、顺序粘贴及既有剪贴板回归通过。另补查倒序连选 4→2、悬停未选行 1、搜索框内删除字符，3/3 通过。
+- **[push CI 53295854215](https://github.com/BevalZ/clipkeep/actions/runs/53295854215)**　Windows、browser、storage、Android 4/4 通过。[浏览器作业](https://github.com/BevalZ/clipkeep/actions/runs/53295854215/job/165050391974)已核对新增用例的 PASS 输出。[Windows 作业](https://github.com/BevalZ/clipkeep/actions/runs/53295854215/job/165050391988)的 Rust 测试通过 193 项、失败 0 项、忽略 1 项，含批量删除原子性与连续撤销回归。2027-01-02 12:18 UTC 核对时 macOS 仍排队，执行 0 步，按已知运行器容量问题记录，未计为通过。
+- **未覆盖**　未在 Windows 实窗用 WebView2、物理键鼠或真实剪贴板库联测本次操作。未跑长测或大样本基准。
+
 ## Windows 粘贴 Combo
 
 2027-01-02 UTC。负责人确认按住 Ctrl 连按两次 V 后自动粘贴整组。本轮只推 main 跟 CI，保持 0.22.0，不打标签、不发版。[使用说明](README.md)见 README 的「粘贴 Combo」条目。Windows 主面板清空搜索后点 Combo，选 2–32 条，支持跨搜索保留点选顺序、拖拽、上下移动和移除。Tab、Space 或不插入只用于两条记录之间。原有逐条顺序粘贴保留。
@@ -18,7 +28,7 @@
 - Rust 双击识别 3/3，前端类型检查与构建通过。Chromium 340×380 模拟 IPC 通过搜索、顺序、拖拽、移动、移除、过期、确认、清空和 Esc 9 项及原剪贴板操作回归。Windows 构建、定向单测及 Clippy 通过。
 - [隔离 QA 分支 `a9784d1`](https://github.com/BevalZ/clipkeep/tree/a9784d13ac11be05cc1008ae0d4c12c1d2c038ec/native/tests)的 [Windows 实窗作业](https://github.com/BevalZ/clipkeep/actions/runs/53292432628)通过。合成文本乱序点选后通过箭头改序，真实 WebView2 和原生 EDIT 控件验证单按、长按重复、连按、三种切换、末尾无附加键、一次性消费及重开取消。拖拽由浏览器回归覆盖。测试脚本和工作流仅在隔离分支。
 - 第一次 QA 的调试端口连接失败，改用应用内探针。第二次向两个框送三条，Tab 绕回第一格后覆盖内容，另有探针被 Cargo 当成独立测试的问题。最终用三个框核对三个值，并把探针移出 Cargo 独立测试范围。目标软件的焦点顺序和异步读取速度无法保证，未覆盖所有表单、物理键盘、图片或模板组合实窗。
-- 前一项 P4 证据提交 [`c619ec1`](https://github.com/BevalZ/clipkeep/commit/c619ec16f0f526019aee89f2ead00016d0827451) 的 [push CI](https://github.com/BevalZ/clipkeep/actions/runs/53289396368) 首轮 4 项通过，macOS 前两次未分配到运行器，均执行 0 步，已单独跟进。
+- 2027-01-02 UTC 接手多选修复时复核，Combo [`bbbbf61`](https://github.com/BevalZ/clipkeep/commit/bbbbf61e405744a689b87c95c84f621196a56eb7) 的 [CI 53292921937](https://github.com/BevalZ/clipkeep/actions/runs/53292921937) 和 P4 证据 [`c619ec1`](https://github.com/BevalZ/clipkeep/commit/c619ec16f0f526019aee89f2ead00016d0827451) 的 [CI 53289396368](https://github.com/BevalZ/clipkeep/actions/runs/53289396368) 均为 Windows、browser、storage、Android 4 项通过，macOS 排队、执行 0 步。P4 的 macOS 前两次也未分配到运行器。本轮仅记录，未等待或重跑。
 
 ## P6 列表查询与正文匹配
 

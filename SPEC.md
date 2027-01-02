@@ -109,6 +109,7 @@
 | P4 | 常规隐藏与峰值 RSS p50 各降低至少 5%，首屏和唤起不退化。检查窗口、列表与预览的对象留存 | [Linux X11 显式软件渲染](PERFORMANCE.md#p4-正反序对照)正序 / 反序隐藏 RSS 降 27.58% / 27.49%，峰值降 26.41% / 26.33%，USS 单列。热首屏和唤起 p50 均缩短，反序唤起 p95 增加 1.35 ms，仍有退化风险。[设置页与 OCR 生命周期修复](HANDOFF.md#p4-内存与生命周期)通过定向回归，未重测 Linux 内存。五场景长测按指令提前终止，完整 18/20 次。[Windows WebView2 短测](PERFORMANCE.md#p4-windows-webview2-短测)4 对，隐藏和峰值工作集降 0.21% 和 0.14%，私有提交量降 0.53% 和 1.86%。唤起中位数增加 5.15 ms，3 对较慢 | 不发布 | 进行中 |
 | P5 | 补齐 Windows 主题实窗。检查设置、底色和预览焦点 | 三种材质、浅深色、100% 和 150% 缩放。用双色桌面对照 82%、88%、100% 轻透背景，正文和菜单不透，取消不写入、重启后值正确，输入法与预览焦点正常 | 不发布 | 待执行 |
 | P6 | 消除列表查询两份字段投影与位置映射漂移的风险。限 `db.rs` 与存储测试 | [逐列核对与回归](HANDOFF.md#p6-列表查询与正文匹配)通过。普通列表和正文匹配共用 18 列及对应列号，原文只供匹配器借用。备注、OCR 标记、分组、截断、偏移、排序和清理均通过定向验证 | 不发布 | 已完成 |
+| Windows 列表 | 修复 Shift 连选或 Alt 间隔点选后按 Del 删除所选记录 | [`8f11895` 组件回归](HANDOFF.md#windows-列表多选删除)通过。保留未选项、单选与确认设置，成功后清空选区，失败可重试，整组可撤销。未测 Windows 实窗 | 不发布 | 已完成 |
 
 #### 验证命令
 
@@ -120,6 +121,7 @@ P3 和 P5 使用隔离的 Windows 桌面，以 [QA 分支的 `9e87600`](https://
 - **P4**　按[复算说明](PERFORMANCE.md#p4-证据与复算)只读核对已有计时及[五场景进程数、RSS 和 USS](PERFORMANCE.md#p4-五场景已有结果)。托盘第二组基线中止、候选未测，不补跑。安装 UI 依赖和 Playwright Chromium 后在仓根运行 `python3 -B ui/tests/lifecycle_smoke.py`。按 [Windows 短测复算](PERFORMANCE.md#windows-短测口径与复算)核对工作集、私有提交量、首屏和唤起，预热单列。后续验证遵守[短测约定](HANDOFF.md#后续会话的开发与验证方式)。
 - **P5**　先按[浏览器回归](HANDOFF.md#第二轮验证)运行 `python3 -B ui/tests/upstream_smoke.py`，再于 Windows QA 扩展并执行 `python -Bu native/tests/preview_qa.py native/tests/window-fixture/target/debug/focus_probe.exe`，留存截图和设置差异。
 - **P6**　`cargo test --locked --manifest-path native/core-tests/Cargo.toml --test search_contract --test ocr_paging --test image_paging`、`cargo test --locked --manifest-path native/Cargo.toml --lib db::tests`、`cargo fmt --manifest-path native/core-tests/Cargo.toml --check` 和 `cargo fmt --manifest-path native/Cargo.toml --check`。
+- **Windows 列表**　`npm --prefix ui run build`。安装 Playwright Chromium 后，用 `npm --prefix ui run dev -- --host 127.0.0.1` 启动 Vite，另在仓根执行 `python3 -B ui/tests/clipboard_actions_smoke.py`，包含[多选删除回归](ui/tests/batch_delete.py)。
 
 ### 5.2 桌面适配与 MCP
 
