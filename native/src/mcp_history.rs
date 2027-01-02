@@ -122,6 +122,56 @@ mod tests {
     }
 
     #[test]
+    fn selection_and_text_boundaries_preserve_order_and_cap_results() {
+        let (_dir, core, session) = fixture();
+        assert_eq!(
+            core.select_mcp_history(vec![]),
+            Err(BrokerError::InvalidRequest)
+        );
+        let mut ids: Vec<_> = (0..20).map(|i| add(&core, &format!("item {i}"))).collect();
+        ids.reverse();
+        let page = approve(&core, &session, ids.clone());
+        let result = core.mcp_history_response(json!(1), page).result.unwrap();
+        let items = result["items"].as_array().unwrap();
+        assert_eq!(items.len(), 10);
+        for (i, item) in items.iter().enumerate() {
+            assert_eq!(item["text"], format!("item {}", 19 - i));
+        }
+        ids.push(add(&core, "excess"));
+        assert_eq!(
+            core.select_mcp_history(ids),
+            Err(BrokerError::InvalidRequest)
+        );
+        let text = "文".repeat(2730) + "ab";
+        assert_eq!(text.len(), 8192);
+        let max = add(&core, &text);
+        let grant = approve(&core, &session, vec![max]);
+        let result = core.mcp_history_response(json!(2), grant).result.unwrap();
+        assert_eq!(result["items"][0]["text"], text);
+    }
+
+    #[test]
+    fn disable_revokes_pending_and_already_approved_reads_across_reenable() {
+        let (_dir, core, session) = fixture();
+        let selected = add(&core, "only before disable");
+        let grant = approve(&core, &session, vec![selected]);
+        let mut broker = core.mcp.lock().unwrap();
+        let pending = broker.request_history_list(&session, 1, 5).unwrap();
+        broker.set_enabled(false, 6);
+        broker.set_enabled(true, 7);
+        assert!(broker.approve(&pending.request_id, 8).is_err());
+        assert!(broker.require_authenticated(&session).is_err());
+        let (other, challenge) = broker.open_session(true).unwrap();
+        broker.authenticate(&other, &challenge).unwrap();
+        assert_eq!(
+            broker.request_history_list(&other, 1, 9),
+            Err(BrokerError::SelectionMissing)
+        );
+        drop(broker);
+        assert!(core.mcp_history_response(json!(5), grant).result.is_none());
+    }
+
+    #[test]
     fn selected_sensitive_tail_rejects_the_whole_confirmed_read() {
         let (_dir, core, session) = fixture();
         let first = add(&core, "ordinary text");
@@ -383,8 +433,8 @@ mod tests {
             core.select_mcp_history(ids).unwrap();
             send(call(5));
             assert_eq!(read()["result"], unavailable["result"]);
-            send(json!({"jsonrpc":"2.0","id":6,"method":"ping"}));
-            assert_eq!(read(), json!({"jsonrpc":"2.0","id":6,"result":{}}));
+            send(json!({"jsonrpc":"2.0","id":6,"method":"tools/list"}));
+            assert_eq!(read()["result"], mcp::standard_tools());
             core.mcp.lock().unwrap().set_enabled(false, 5);
             core.mcp.lock().unwrap().set_enabled(true, 6);
             send(call(7));

@@ -885,10 +885,14 @@ mod tests {
     #[test]
     fn protocol_accepts_only_the_advertised_read_arguments() {
         for (params, limit) in [
-            (r#"{"name":"history_read_selected"}"#, MAX_PAGE),
+            (r#"{"name":"history_read_selected"}"#, 10),
             (
                 r#"{"name":"history_read_selected","arguments":{"limit":1}}"#,
                 1,
+            ),
+            (
+                r#"{"name":"history_read_selected","arguments":{"limit":10}}"#,
+                10,
             ),
         ] {
             let line =
@@ -931,6 +935,10 @@ mod tests {
     #[test]
     fn frames_require_a_terminator_and_never_buffer_an_unbounded_line() {
         let mut line = Vec::new();
+        let mut exact = vec![b'a'; 64 * 1024];
+        exact.push(b'\n');
+        assert!(read_frame(&mut exact.as_slice(), &mut line).unwrap());
+        assert_eq!(line, exact);
         let input = vec![b'a'; MAX_MESSAGE_BYTES * 2];
         assert!(read_frame(&mut input.as_slice(), &mut line).is_err());
         assert_eq!(line.len(), MAX_MESSAGE_BYTES + 1);

@@ -58,4 +58,4 @@ jobs:
             if ($rule.Enabled -ne 'True') { throw 'Failed to isolate test programs' }
           }
           $env:CLIPFERRY_ISOLATED = '1'
-          python -IBu native/tests/mcp_client_smoke.py (Join-Path $root 'clipkeep.exe') installed
+          python -IBu -X utf8 native/tests/mcp_client_smoke.py (Join-Path $root 'clipkeep.exe') installed
