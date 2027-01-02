@@ -37,6 +37,7 @@ fn patch(core: &Core, json: &str) {
                 Err(TryLockError::WouldBlock)
             ));
         },
+        || panic!("unrelated patch started MCP"),
     )
     .unwrap();
 }
@@ -87,6 +88,7 @@ fn failed_settings_replacement_restores_the_hotkey_and_skips_runtime_changes() {
             true
         },
         |_| panic!("capture flag changed after failed save"),
+        || panic!("MCP started after failed save"),
     );
     assert!(result.is_err());
     assert_eq!(attempts, [false, true]);
@@ -95,6 +97,44 @@ fn failed_settings_replacement_restores_the_hotkey_and_skips_runtime_changes() {
     patch(&core, change);
     let saved = core.settings_file.load();
     assert!(!saved.hotkey_enabled && !saved.capture_images);
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[test]
+fn mcp_transitions_are_serialized_with_settings_and_failed_bind_stays_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::for_test(dir.path());
+    let enable = |core: &Core| {
+        commit_settings(
+            core,
+            serde_json::from_str(r#"{"mcpEnabled":true}"#).unwrap(),
+            |_, _| true,
+            |_| {},
+            || {
+                assert!(matches!(
+                    core.settings.try_write(),
+                    Err(TryLockError::WouldBlock)
+                ));
+                mcp_session::start_mcp_worker(core, |_, _| {})
+            },
+        )
+    };
+    let path = dir.path().join("history.db");
+    core.db = Mutex::new(db::open(&path).unwrap());
+    core.history = Some(history::HistoryReader::open(&path).unwrap());
+    core.data_dir = dir.path().join("unavailable");
+    assert!(enable(&core).is_err());
+    assert!(!core.settings().mcp_enabled && !core.settings_file.load().mcp_enabled);
+    assert!(!core.mcp.lock().unwrap().enabled());
+
+    core.data_dir = dir.path().to_owned();
+    enable(&core).unwrap();
+    assert!(core.mcp.lock().unwrap().enabled());
+    assert!(core.settings_file.load().mcp_enabled);
+    patch(&core, r#"{"mcpEnabled":false}"#);
+    assert!(!core.mcp.lock().unwrap().enabled());
+    assert!(core.mcp_listener.lock().unwrap().is_none());
+    assert!(!core.settings().mcp_enabled && !core.settings_file.load().mcp_enabled);
 }
 
 #[test]

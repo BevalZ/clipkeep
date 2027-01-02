@@ -80,6 +80,8 @@ mod tests {
     use super::*;
     use crate::history::HistoryReader;
     use serde_json::json;
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    use std::sync::atomic::AtomicBool;
 
     fn fixture() -> (tempfile::TempDir, Core, String) {
         let dir = tempfile::tempdir().unwrap();
@@ -242,6 +244,46 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn connect(dir: &std::path::Path) -> mcp::transport::Stream {
+        #[cfg(windows)]
+        let stream = mcp::transport::connect_profile(dir);
+        #[cfg(unix)]
+        let stream = mcp::transport::connect(&dir.join("mcp/clipferry.sock"));
+        stream.unwrap()
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn delayed_connection_from_a_stopped_listener_never_gets_a_challenge() {
+        use crate::mcp_session::{handle_mcp_connection, start_mcp_worker, stop_mcp_listener};
+        use std::io::{self, Read};
+        use std::time::Duration;
+
+        let (dir, core, _) = fixture();
+        let (tx, rx) = std::sync::mpsc::channel();
+        start_mcp_worker(&core, move |stream, stopped| {
+            tx.send((stream, stopped)).unwrap()
+        })
+        .unwrap();
+        let client = connect(dir.path());
+        let timeout = Duration::from_secs(2);
+        let (peer, stopped) = rx.recv_timeout(timeout).unwrap();
+        stop_mcp_listener(&core);
+        start_mcp_worker(&core, |_, _| {}).unwrap();
+        handle_mcp_connection(&core, peer, &stopped, |_| panic!("unexpected prompt"));
+        stop_mcp_listener(&core);
+        client.set_read_timeout(Some(timeout)).unwrap();
+        match (&client).read(&mut [0]) {
+            Ok(bytes) => assert_eq!(bytes, 0),
+            Err(e) => assert!(matches!(
+                e.kind(),
+                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+            )),
+        }
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn listener_start_and_stop_keep_the_broker_in_sync() {
@@ -249,18 +291,18 @@ mod tests {
         let mut core = Core::for_test(dir.path());
         let run_dir = dir.path().join("mcp");
         let socket = run_dir.join("clipferry.sock");
-        assert!(crate::mcp_session::start_mcp_worker(&core, |_| {}).is_err());
+        assert!(crate::mcp_session::start_mcp_worker(&core, |_, _| {}).is_err());
         assert!(!run_dir.exists());
         let path = dir.path().join("history.db");
         core.db = std::sync::Mutex::new(db::open(&path).unwrap());
         core.history = Some(HistoryReader::open(&path).unwrap());
         std::fs::create_dir(&run_dir).unwrap();
         std::fs::write(&socket, b"fixture").unwrap();
-        assert!(crate::mcp_session::start_mcp_worker(&core, |_| {}).is_err());
+        assert!(crate::mcp_session::start_mcp_worker(&core, |_, _| {}).is_err());
         assert!(!core.mcp.lock().unwrap().enabled());
         assert_eq!(std::fs::read(&socket).unwrap(), b"fixture");
         std::fs::remove_file(&socket).unwrap();
-        crate::mcp_session::start_mcp_worker(&core, |_| {}).unwrap();
+        crate::mcp_session::start_mcp_worker(&core, |_, _| {}).unwrap();
         assert!(socket.exists() && core.mcp.lock().unwrap().enabled());
         crate::stop_mcp_listener(&core);
         assert!(!socket.exists() && !core.mcp.lock().unwrap().enabled());
@@ -293,7 +335,8 @@ mod tests {
         let prompts = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                crate::mcp_session::handle_mcp_connection(&core, peer, |prompt| {
+                let stopped = AtomicBool::new(false);
+                crate::mcp_session::handle_mcp_connection(&core, peer, &stopped, |prompt| {
                     assert_eq!(prompt.count, 1);
                     let mut broker = core.mcp.lock().unwrap();
                     match prompts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
@@ -350,17 +393,15 @@ mod tests {
         let selected = add(&core, text);
         let _other = add(&core, "hidden text");
         let mut listener = mcp::transport::Listener::bind(dir.path()).unwrap();
-        #[cfg(windows)]
-        let stream = mcp::transport::connect_profile(dir.path()).unwrap();
-        #[cfg(unix)]
-        let stream = mcp::transport::connect(&dir.path().join("mcp/clipferry.sock")).unwrap();
+        let stream = connect(dir.path());
         let peer = listener.try_accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                crate::mcp_session::handle_mcp_connection(&core, peer, |prompt| {
+                let stopped = AtomicBool::new(false);
+                crate::mcp_session::handle_mcp_connection(&core, peer, &stopped, |prompt| {
                     core.mcp
                         .lock()
                         .unwrap()

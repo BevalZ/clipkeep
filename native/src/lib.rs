@@ -2338,6 +2338,7 @@ fn commit_settings(
     patch: SettingsPatch,
     mut set_hotkey: impl FnMut(bool, &str) -> bool,
     set_capture_images: impl FnOnce(bool),
+    start_mcp: impl FnOnce() -> CmdResult<()>,
 ) -> CmdResult<(Settings, Settings)> {
     let mut current = core.settings.write().map_err(to_err)?;
     let old = current.clone();
@@ -2364,24 +2365,31 @@ fn commit_settings(
     }
     *current = new.clone();
     set_capture_images(new.capture_images);
-    Ok((old, new))
-}
-
-fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> {
-    let core = app.state::<Core>();
-    let (old, new) = commit_settings(&core, patch, win::set_hotkey, clipboard::set_capture_images)?;
+    // Keep the listener transition under the same write lock. A later disable
+    // must never finish while the previous enable is still binding its endpoint.
     if new.mcp_enabled != old.mcp_enabled {
         if new.mcp_enabled {
-            if let Err(error) = start_mcp_listener(app) {
-                let mut current = core.settings.write().map_err(to_err)?;
+            if let Err(error) = start_mcp() {
                 current.mcp_enabled = false;
                 core.settings_file.save(&current).map_err(to_err)?;
                 return Err(error);
             }
         } else {
-            stop_mcp_listener(&core);
+            stop_mcp_listener(core);
         }
     }
+    Ok((old, new))
+}
+
+fn apply_settings(app: &AppHandle, patch: SettingsPatch) -> CmdResult<Settings> {
+    let core = app.state::<Core>();
+    let (old, new) = commit_settings(
+        &core,
+        patch,
+        win::set_hotkey,
+        clipboard::set_capture_images,
+        || start_mcp_listener(app),
+    )?;
     let _ = app.emit("settings-changed", ());
     #[cfg(target_os = "macos")]
     if new.mac_simulated_paste != old.mac_simulated_paste {

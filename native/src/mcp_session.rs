@@ -2,15 +2,16 @@
 use crate::mcp::{self, transport, transport::Stream};
 use crate::{CmdResult, Core, McpWorker, db, to_err};
 use std::io::{self, Write};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub(crate) fn start_mcp_listener(app: &AppHandle) -> CmdResult<()> {
     let handle = app.clone();
-    start_mcp_worker(&app.state::<Core>(), move |stream| {
+    start_mcp_worker(&app.state::<Core>(), move |stream, stopped| {
         let app = handle.clone();
         std::thread::spawn(move || {
-            handle_mcp_connection(&app.state::<Core>(), stream, |prompt| {
+            handle_mcp_connection(&app.state::<Core>(), stream, &stopped, |prompt| {
                 app.emit("mcp-confirmation-request", prompt).is_ok()
             });
         });
@@ -19,7 +20,7 @@ pub(crate) fn start_mcp_listener(app: &AppHandle) -> CmdResult<()> {
 
 pub(crate) fn start_mcp_worker(
     core: &Core,
-    accept: impl Fn(Stream) + Send + 'static,
+    accept: impl Fn(Stream, Arc<AtomicBool>) + Send + 'static,
 ) -> CmdResult<()> {
     if !mcp::SUPPORTED || core.history.is_none() {
         return Err("本机 MCP 需要受支持的平台和独立的只读历史连接".into());
@@ -29,7 +30,7 @@ pub(crate) fn start_mcp_worker(
         return Ok(());
     }
     let mut listener = transport::Listener::bind(&core.data_dir).map_err(to_err)?;
-    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
     core.mcp
         .lock()
@@ -38,7 +39,7 @@ pub(crate) fn start_mcp_worker(
     let join = std::thread::spawn(move || {
         while !stop_thread.load(Ordering::Relaxed) {
             match listener.try_accept() {
-                Ok(stream) => accept(stream),
+                Ok(stream) => accept(stream, stop_thread.clone()),
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     std::thread::sleep(std::time::Duration::from_millis(30));
                 }
@@ -97,17 +98,20 @@ pub(crate) fn write_mcp_line<T: serde::Serialize>(
 pub(crate) fn handle_mcp_connection(
     core: &Core,
     stream: Stream,
+    stopped: &AtomicBool,
     prompt: impl Fn(mcp::Prompt) -> bool,
 ) {
     if !transport::peer_is_current_user(&stream) {
         return;
     }
-    let Some((session_id, challenge)) = core
-        .mcp
-        .lock()
-        .ok()
-        .and_then(|mut broker| broker.open_session(true).ok())
-    else {
+    let Some((session_id, challenge)) = core.mcp.lock().ok().and_then(|mut broker| {
+        // The handler can be scheduled after a full disable/enable cycle.
+        // Check its original listener while holding the session lock.
+        if stopped.load(Ordering::Relaxed) {
+            return None;
+        }
+        broker.open_session(true).ok()
+    }) else {
         return;
     };
     let _ = serve_mcp_session(core, stream, &session_id, &challenge, prompt);
