@@ -1,6 +1,6 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2026-12-31（UTC）。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+更新于 2027-01-02（UTC）。[P6 列表查询与正文匹配](#p6-列表查询与正文匹配)已完成。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
 
 ## 后续会话的开发与验证方式
 
@@ -9,6 +9,19 @@
 小步快走。先列出步骤和顺序，每步只做一项明确改动，写完立即做一次短验证，通过后再继续。每完成一步就在终端输出一行，列出步名、改动、验证结果数字和剩余步数。遇到阻塞立即在终端说明原因。中断后先核对后台进程、工作区和已落盘结果，保留已完成的工作。
 
 仓内已记录的长测命令仅供追溯。P4 阶段 1 的五场景百轮长测已按负责人指令提前终止，保留已采集数据，不续跑或补齐。文本、图片、已保存图片文字、设置各有两组完整对照，托盘仅有一组。托盘第二组基线只记录到第 10 轮，候选未测。
+
+## P6 列表查询与正文匹配
+
+2027-01-02 UTC，[代码与存储测试 `d83ef13`](https://github.com/BevalZ/clipkeep/commit/d83ef13188b9b419abf16e4f9d2c21e59447830f) 已推送到 `main`。[push CI 5/5](https://github.com/BevalZ/clipkeep/actions/runs/53275532668) 通过。storage、browser、Windows、Android 首轮通过。GitHub 托管 ARM64 运行器容量不足，macOS 前六次排队各约 15 分钟后取消，均未执行构建步骤。只重试 macOS，[第七次作业](https://github.com/BevalZ/clipkeep/actions/runs/53275532668/job/165017620963)在 3 分 20 秒内通过。
+
+**基线核对**　在 [`183a870` 的两条查询](https://github.com/BevalZ/clipkeep/blob/183a870c4be7596c9941834499e85f692abbe254/native/src/db.rs#L1235-L1273)中，前 18 列的表达式、顺序和读取位置全部一致。从 0 起算，ID 在 0，预览或图片文件名在 2，截断标记在 4，主分组在 11，备注、模板、OCR 标记和附加分组依次在 14–17。仅正文匹配路径在 18 追加 `content`。
+
+**改动**　[同一份定义](https://github.com/BevalZ/clipkeep/blob/d83ef13188b9b419abf16e4f9d2c21e59447830f/native/src/db.rs#L667-L746)在编译时生成 SQL 投影和 Rust 列号。逐项复核 18 个表达式和 18 个读取位置均与基线一致。[正文匹配](https://github.com/BevalZ/clipkeep/blob/d83ef13188b9b419abf16e4f9d2c21e59447830f/native/src/db.rs#L1267-L1314)按语句定位一次 `match_content`，逐行借用原文，匹配后才计入偏移。文本仍返回预览，图片列表只标记有无 OCR，不返回识别正文。筛选、排序和清理逻辑未改。
+
+- 先在原实现上验证[搜索契约](https://github.com/BevalZ/clipkeep/blob/d83ef13188b9b419abf16e4f9d2c21e59447830f/native/core-tests/tests/search_contract.rs#L11-L92) 3/3 和[分页断言](https://github.com/BevalZ/clipkeep/blob/d83ef13188b9b419abf16e4f9d2c21e59447830f/native/src/db.rs#L3224-L3265) 1/1。覆盖 400 字预览外的链接、两路字段一致、主分组和附加分组、图片来源与备注及 OCR 跨字段命中、序列化排除原文尾部与 OCR 正文、SQL 预筛通过但匹配失败时的翻页。
+- 重构后按 [SPEC §5.1 验证命令](SPEC.md#验证命令)定向通过 **63/63**，其中 `search_contract` 3/3、`ocr_paging` 4/4、`image_paging` 5/5、`db::tests` 51/51。两个 Cargo 项目的格式检查及 `cargo clippy --locked --manifest-path native/core-tests/Cargo.toml --test search_contract -- -D warnings` 通过。
+
+**证据边界**　Manjaro Linux x86_64、Rust 1.101.0，临时使用经包索引摘要校验的 GCC 和 pkgconf。本机仅跑定向测试，使用合成数据和临时库。正文匹配限文本，含 OCR 的图片走普通列表路径，`/ocr /link` 和 `/ocr /note` 仍无结果。未做性能长测或实机 UI 验收。保留 schema 6、协议、UI、备份和版本 `0.22.0`，未打标签、未发布。
 
 ## MCP 只读试点 · 2026-12-31 UTC
 
