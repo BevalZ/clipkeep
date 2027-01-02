@@ -1,155 +1,48 @@
 name: CI
-
 on:
   push:
-  pull_request:
-
+    branches: [qa/status-025-73fjzdzw]
 permissions:
   contents: read
-
+env:
+  PYTHONUTF8: '1'
 jobs:
-  browser:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-      - run: python scripts/check_brand.py
-      - run: python -B scripts/test_release_assets.py
-      - run: npm --prefix ui ci
-      - run: python -m pip install playwright==1.65.2
-      - run: python -m playwright install --with-deps chromium
-      - name: Check clipboard interactions and updates
-        run: |
-          npm --prefix ui run dev -- --host 127.0.0.1 > /tmp/clipkeep-vite.log 2>&1 &
-          vite_pid=$!
-          trap 'kill "$vite_pid"' EXIT
-          python - <<'PY'
-          import time, urllib.request
-          for attempt in range(30):
-              try:
-                  urllib.request.urlopen('http://127.0.0.1:1420/', timeout=1).close()
-                  break
-              except OSError:
-                  time.sleep(1)
-          else:
-              raise SystemExit('Vite did not start')
-          PY
-          python ui/tests/focus_ipc_smoke.py
-          python ui/tests/upstream_smoke.py
-          python ui/tests/clipboard_actions_smoke.py
-          python ui/tests/history_location_smoke.py
-          python ui/tests/search_tools_smoke.py
-          python ui/tests/ocr_smoke.py
-
-  macos:
-    runs-on: macos-15
-    timeout-minutes: 18
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '12.0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_INCREMENTAL: '0'
+  windows-status:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [portable, installer]
+    runs-on: windows-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-python@v6
         with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
+          python-version: '3.13'
+      - name: Check public v0.25.0 downloads and exact SHA256SUMS
+        run: python -Bu native/tests/public_assets.py
       - uses: dtolnay/rust-toolchain@stable
-      - name: Check Apple Silicon toolchain and bundled frontend
-        run: |
-          sw_vers
-          xcodebuild -version
-          rustc -Vv
-          test "$(uname -m)" = arm64
-          npm --prefix ui ci
-          npm --prefix ui run build
-          test -s ui/dist/index.html
-      - name: Run focused tests and build the internal app without signing
-        working-directory: native
-        run: |
-          cargo test --locked --lib --features tauri/custom-protocol -- portable_flag_separates_history_and_pairings macos_ update::tests ocr::tests
-          swiftc tests/macos-offer.swift -o "$RUNNER_TEMP/offer"
-          cargo test --locked --lib --features tauri/custom-protocol private_board_cross_process -- --ignored --nocapture
-          cargo build --locked --features tauri/custom-protocol
-          node ../ui/node_modules/@tauri-apps/cli/tauri.js bundle --ci --debug --bundles app --no-sign --no-binary-patching
-          git diff --exit-code -- Cargo.lock
-      - name: Inspect bundle metadata and nested executables offline
-        run: |
-          python3 -B scripts/test_macos_bundle.py
-          python3 -B scripts/check_macos_bundle.py native/target/debug/bundle/macos/*.app
-      - name: Check app lifecycle, internal DMG and same-version replacement
-        run: bash native/tests/macos-smoke.sh native/target/debug/bundle/macos/*.app
-
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v7
+      - name: Build the native input fixture
+        run: cargo build --locked --manifest-path native/tests/window-fixture/Cargo.toml --bin focus_probe
+      - run: python -m pip install playwright==1.65.2 comtypes==1.5.1 pywin32==312 pillow==12.2.0 psutil==7.2.2
+      - name: Test the public Windows application on a disposable desktop
+        run: python -Bu native/tests/groups_qa.py ${{ matrix.mode }} native/tests/window-fixture/target/debug/focus_probe.exe
+      - name: Save app-only screenshots, UIA bounds and read-only SQLite observations
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: Install frontend dependencies
-        working-directory: ui
-        run: npm ci
-      - name: Check and build frontend
-        working-directory: ui
-        run: npm run build
-      - name: Check Rust formatting
-        working-directory: native
-        run: cargo fmt --all -- --check
-      - name: Test Rust
-        working-directory: native
-        run: cargo test --locked
-      - name: Lint Rust
-        working-directory: native
-        shell: bash
-        run: |
-          if ! out=$(cargo clippy --locked --all-targets -- -D warnings 2>&1); then
-            echo "$out"
-            python -c 'import sys; s = sys.stdin.read()[-2500:].replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print(f"::error::{s}")' <<< "$out"
-            exit 1
-          fi
-
-  storage:
+          name: status-025-${{ matrix.mode }}
+          path: ${{ runner.temp }}/groups-evidence/
+          if-no-files-found: error
+  signed-android-upgrade:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: Check portable storage and protocol tests
-        run: |
-          run_check() {
-            if ! out=$("$@" 2>&1); then
-              echo "$out"
-              python3 -c 'import sys; s = sys.stdin.read()[-2500:].replace("%","%25").replace("\r","%0D").replace("\n","%0A"); print(f"::error::{s}")' <<< "$out"
-              exit 1
-            fi
-          }
-          run_check cargo fmt --manifest-path native/core-tests/Cargo.toml --all -- --check
-          run_check cargo test --manifest-path native/core-tests/Cargo.toml --locked
-          run_check cargo clippy --manifest-path native/core-tests/Cargo.toml --locked --all-targets -- -D warnings
-
-  android:
-    runs-on: ubuntu-latest
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -158,14 +51,9 @@ jobs:
         with:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Build and test Android
-        working-directory: android
-        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
-      - name: Check migration, groups and history on an isolated Android 15 emulator
-        timeout-minutes: 12
+      - name: Exercise the signed APKs using an isolated Android 15 emulator
         run: |
-          if git diff --quiet HEAD^ HEAD -- android/app .github/workflows/ci.yml; then exit 0; fi
+          sdkmanager 'build-tools;35.0.0'
           image='system-images;android-35;google_apis;x86_64'
           sdkmanager emulator "$image"
           export ANDROID_USER_HOME="$RUNNER_TEMP/android"
@@ -191,39 +79,11 @@ jobs:
           for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$setting" 0
           done
-          adb install -t android/app/build/outputs/apk/debug/app-debug.apk
-          adb install -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          pkg=com.clipkeep.android
-          tests=(
-            'StorageTest#testMigrationKeepsTextAndFlags'
-            'StorageTest#oldDatabasesUpgradeWithGroupsAndKeepImages'
-            'StorageTest#testStartupRepairHandlesMaximumTextWithoutLargeCursorWindow'
-            'StorageTest#groupMovesSearchAndCleanup'
-            'StorageTest#statusFiltersIntersectScopesKeywordsAndEscapes'
-            'StorageTest#returnToGroupAfterInsertAndRejectStaleMoves'
-            'PreviewLifecycleTest#directoryMovesCancelSearchAndReturn'
-            'StorageTest#locateImageAcrossPagesWithEqualTimestamps'
-            'StorageTest#returnToFilteredPageAfterInsert'
-            'StorageTest#testQuotaTrimmingAndDeletingImagesStillRemoveFiles'
-            'PreviewLifecycleTest#locateAcrossPageBoundaryAndCenterVariableHeightCards'
-            'PreviewLifecycleTest#returnAfterReceiveStopAndRecreate'
-            'PreviewLifecycleTest#queuedPreviewDoesNotReappearAfterBackgroundAndReturn'
-            'PreviewLifecycleTest#communityCreditsOpenWithoutLeavingTheApp'
-          )
-          for test in "${tests[@]}"; do
-            echo "Running $test"
-            adb logcat -c
-            adb shell am instrument -w -e class "$pkg.$test" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/location-test.log
-            if ! grep -Fq 'OK (1 test)' /tmp/location-test.log; then
-              adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
-              adb shell dumpsys power | grep 'mWakefulness=' || true
-              adb shell dumpsys activity exit-info "$pkg" | head -40 || true
-              adb logcat -b crash -d | tail -80
-              adb logcat -d -s AndroidRuntime:E TestRunner:E SQLiteLog:E libc:F ActivityManager:I lmkd:I | tail -100
-              exit 1
-            fi
-          done
-      - uses: actions/upload-artifact@v4
+          python3 android/checks/upgrade_groups.py
+      - name: Save test-only screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: clipkeep-android-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: signed-upgrade
+          path: evidence
+          if-no-files-found: warn

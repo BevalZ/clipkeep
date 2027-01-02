@@ -1,0 +1,21 @@
+{
+  "assets": {
+    "0.25.0": {
+      "clipkeep-0.25.0-windows-x64-portable.exe": [
+        8681472,
+        "b618b4607c58caee163d9899abc8ab4ff31e2c8fe07ed1572457748cd8a2c364"
+      ],
+      "clipkeep-0.25.0-windows-x64-setup.exe": [
+        3067252,
+        "caafc4d4fa51f09c68d4c6232bbaf6d8e4f7c4118befeef73f0603145f992c6e"
+      ],
+      "SHA256SUMS": [
+        684,
+        "08cb38a3c26b233a2278e6a987a262f759e3830188e30edcba7fa94d85257897"
+      ]
+    }
+  },
+  "installed": {
+    "0.25.0": "9f982e6f17a333c1f5922d65d38dd325fd4a85e9bfeaaea415598b532126455a"
+  }
+}
