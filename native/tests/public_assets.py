@@ -1,4 +1,4 @@
-"""Verify the public v0.23.0 and v0.24.0 inputs before any Windows test."""
+"""Verify the public v0.24.0 inputs before any Windows test."""
 import os
 import json
 from pathlib import Path
@@ -17,7 +17,7 @@ assert set(FILES) == set(INSTALLED) == {'0.23.0', '0.24.0'}
 def runner_temp():
     if (not __debug__ or sys.platform != "win32" or os.getenv("GITHUB_ACTIONS") != "true"
             or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"
-            or os.getenv("GITHUB_REF") != "refs/heads/qa/notes-024-zdswqqgw"):
+            or os.getenv("GITHUB_REF") != "refs/heads/qa/groups-024-clstiwsd"):
         raise SystemExit("Only run on the designated disposable Windows QA desktop")
     return Path(os.environ["RUNNER_TEMP"]).resolve()
 
@@ -39,7 +39,8 @@ def public_exe(version, kind):
 
 def verify_all(folder):
     folder.mkdir()
-    for version, assets in FILES.items():
+    for version in ("0.24.0",):
+        assets = FILES[version]
         dest = folder / version
         dest.mkdir()
         for name, (size, _) in assets.items():

@@ -89,7 +89,7 @@ def screenshot(label):
     assert active()
     image = ImageGrab.grab(bbox=win32gui.GetWindowRect(hwnd), all_screens=True)
     assert active() and hwnd == user32.GetForegroundWindow()
-    folder = runner_temp() / 'notes-evidence'
+    folder = runner_temp() / 'groups-evidence'
     folder.mkdir(exist_ok=True)
     image.save(folder / (label + '.png'))
 
@@ -191,7 +191,7 @@ def launch(version, install=True, restarted=False):
         if portable:
             shutil.copyfile(public_exe(version, 'portable'), exe)
         else:
-            auto = version == new
+            auto = version == new and exe.exists()
             args = ['/P', '/R'] if auto else ['/S', f'/D={dest}']
             subprocess.run([str(public_exe(version, 'setup')), *args], check=True, timeout=90)
             (dest / 'autostart.pending').unlink(missing_ok=True)
@@ -423,14 +423,20 @@ def run():
     print('PASS',mode,'0.23.0 -> 0.24.0, one automatic display, Ctrl+1 isolated, Esc, reopen, manual replay, restart and history')
 
 
-target = Probe(fixture, '--target')
-keys = Probe(fixture)
-try:
-    run()
-finally:
+def exercise(test):
+    global target, keys
+    target = Probe(fixture, '--target')
+    keys = Probe(fixture)
     try:
-        if mode != 'clean':
-            keys.call('restore-clipboard')
+        test()
     finally:
-        keys.close()
-        target.close()
+        try:
+            if mode != 'clean':
+                keys.call('restore-clipboard')
+        finally:
+            keys.close()
+            target.close()
+
+
+if __name__ == '__main__':
+    exercise(run)
