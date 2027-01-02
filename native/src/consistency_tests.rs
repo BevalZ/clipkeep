@@ -11,7 +11,7 @@ impl Core {
             images: ImageStore::new(path).unwrap(),
             lan: lan::LanService::new(path),
             mcp: Mutex::new(mcp::Broker::default()),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             mcp_listener: Mutex::new(None),
             settings: Default::default(),
             settings_file: SettingsFile::new(path),

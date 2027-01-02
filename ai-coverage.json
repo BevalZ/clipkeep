@@ -6,10 +6,6 @@
       "linux",
       "macos"
     ],
-    "unix": [
-      "linux",
-      "macos"
-    ],
     "windows": [
       "windows"
     ],
@@ -33,7 +29,6 @@
       "android"
     ],
     "unsupported": [
-      "windows",
       "android"
     ]
   },
@@ -65,6 +60,7 @@
     "broker": "native/src/mcp.rs",
     "selection": "native/src/mcp_history.rs",
     "bridge": "native/tests/mcp_stdio_smoke.py",
+    "pipe": "native/src/mcp/windows.rs",
     "sdk": "native/tests/mcp_client_smoke.py",
     "storage": "android/app/src/androidTest/java/com/clipkeep/android/StorageTest.java",
     "mobile": "android/app/src/androidTest/java/com/clipkeep/android/PreviewLifecycleTest.java",
@@ -109,10 +105,10 @@
     "app.links": {"platforms": "desktop", "status": "ui", "entries": ["api.openReleasePage", "api.openExternalUrl"], "fields": ["UpdateState.version"], "permission": "app.local", "limits": "系统浏览器，外链仅 http/https，最多 4096 字节。", "failureCodes": [], "tests": ["focus"]},
     "update.check": {"platforms": "desktop", "status": "ui", "entries": ["api.getUpdateState", "api.checkUpdate", "type.UpdateState"], "fields": ["UpdateState", "Settings.checkUpdateOnStart"], "permission": "app.local", "limits": "状态事件和版本检查，包可用性随平台变化。", "failureCodes": [], "tests": ["updates"]},
     "update.install": {"platforms": "windows", "status": "ui", "entries": ["api.downloadUpdate", "api.cancelUpdate", "api.installUpdate"], "fields": ["UpdateState"], "permission": "app.local", "limits": "安装版原地更新。便携版和其他平台手动下载。", "failureCodes": [], "tests": ["updates"]},
-    "mcp.selection": {"platforms": "unix", "status": "ui", "entries": ["api.mcpSetSelection"], "fields": ["Clip.id", "Settings.mcpEnabled"], "permission": "desktop.user", "limits": "只读连接，仅用户手选 1–20 条，换选撤销旧确认。", "failureCodes": ["mcp_disabled", "invalid_request", "selection_unavailable"], "tests": ["sdk", "selection", "actions"]},
-    "mcp.approve": {"platforms": "unix", "status": "ui", "entries": ["api.mcpRespondConfirmation"], "fields": ["Settings.mcpEnabled", "DesktopPrompt"], "permission": "desktop.user", "limits": "逐次确认，60 秒超时，默认拒绝。", "failureCodes": ["confirmation_unavailable", "mcp_unavailable"], "tests": ["sdk", "broker", "actions"]},
-    "mcp.discovery": {"platforms": "unix", "status": "direct", "entries": ["mcp.methods"], "fields": ["Protocol"], "permission": "local.offline", "limits": "协商 2025-06-18 或 2025-11-25，通知无应答，兼容空参数。单行 64 KiB，同用户本机连接，默认关闭。", "failureCodes": ["exit:2", "exit:3", "-32700", "-32600", "-32601", "-32602", "-32000", "not_initialized", "mcp_unavailable"], "tests": ["sdk", "bridge", "broker"]},
-    "history_read_selected": {"platforms": "unix", "status": "confirm", "entries": ["tool.history_read_selected", "tool.history_read_selected.output"], "fields": ["SelectedText"], "permission": "history.text", "limits": "只读手选前 1–10 条，默认 10，单条最多 8 KiB。整批拒绝敏感、缺失、变更及待删项。", "failureCodes": ["-32602", "-32000", "mcp_unavailable", "selection_unavailable"], "tests": ["sdk", "selection", "broker", "bridge"]},
+    "mcp.selection": {"platforms": "desktop", "status": "ui", "entries": ["api.mcpSetSelection"], "fields": ["Clip.id", "Settings.mcpEnabled"], "permission": "desktop.user", "limits": "只读连接，仅用户手选 1–20 条，换选撤销旧确认。", "failureCodes": ["mcp_disabled", "invalid_request", "selection_unavailable"], "tests": ["sdk", "selection", "actions"]},
+    "mcp.approve": {"platforms": "desktop", "status": "ui", "entries": ["api.mcpRespondConfirmation"], "fields": ["Settings.mcpEnabled", "DesktopPrompt"], "permission": "desktop.user", "limits": "逐次确认，60 秒超时，默认拒绝。", "failureCodes": ["confirmation_unavailable", "mcp_unavailable"], "tests": ["sdk", "broker", "actions"]},
+    "mcp.discovery": {"platforms": "desktop", "status": "direct", "entries": ["mcp.methods"], "fields": ["Protocol"], "permission": "local.offline", "limits": "协商 2025-06-18 或 2025-11-25，通知无应答，兼容空参数。单行 64 KiB，同用户本机连接，默认关闭。Windows 另核对登录会话、程序目录和资料目录。", "failureCodes": ["exit:2", "exit:3", "-32700", "-32600", "-32601", "-32602", "-32000", "not_initialized", "mcp_unavailable"], "tests": ["sdk", "bridge", "broker", "pipe"]},
+    "history_read_selected": {"platforms": "desktop", "status": "confirm", "entries": ["tool.history_read_selected", "tool.history_read_selected.output"], "fields": ["SelectedText"], "permission": "history.text", "limits": "只读手选前 1–10 条，默认 10，单条最多 8 KiB。整批拒绝敏感、缺失、变更及待删项。", "failureCodes": ["-32602", "-32000", "mcp_unavailable", "selection_unavailable"], "tests": ["sdk", "selection", "broker", "bridge", "pipe"]},
     "android.storage": {"platforms": "android", "status": "ui", "entries": ["store.onConfigure", "store.onOpen", "store.onCreate", "store.addGroups", "store.onUpgrade", "store.mergeEqual", "store.deduplicate", "store.idForHash"], "fields": ["Android.clips", "Android.Group"], "permission": "app.local", "limits": "升级保留历史，去重合并保护状态及一个归属。", "failureCodes": [], "tests": ["storage"]},
     "android.search": {"platforms": "android", "status": "ui", "entries": ["store.list", "store.keyword", "store.separator", "store.filter", "store.filters", "activity.setFilters", "activity.loadPage", "activity.reload", "activity.refreshHistory", "activity.resetResults", "activity.clearRows", "activity.updateScope", "activity.switchScope"], "fields": ["Android.Row", "Android.Page", "Android.state"], "permission": "app.local", "limits": "每页 80 条加一条探测，状态筛选和关键词，搜索框最多 512 字符。", "failureCodes": [], "tests": ["storage", "mobile"]},
     "android.locate": {"platforms": "android", "status": "ui", "entries": ["store.locate", "activity.locate", "activity.returnToResults", "activity.centerLocatedRow"], "fields": ["Android.Anchor", "Android.Page"], "permission": "app.local", "limits": "同排序定位并核对 ID 和摘要，保留查询、收藏和组内范围。", "failureCodes": [], "tests": ["storage", "mobile"]},
@@ -126,21 +122,21 @@
     "android.devices": {"platforms": "android", "status": "ui", "entries": ["activity.lanDialog", "activity.scanDialog", "activity.localCodes", "activity.receiveKey", "activity.peers", "activity.addPeer", "activity.managePeers", "activity.peerNames"], "fields": ["Android.preferences.scan_hosts", "Android.preferences.key", "Android.preferences.sync_peer"], "permission": "app.local", "limits": "扫描、配对、测试、移除及重置。禁止导出密钥。", "failureCodes": [], "tests": ["protocol", "transfer"]},
     "android.send": {"platforms": "android", "status": "ui", "entries": ["activity.sendDialog"], "fields": ["Android.Row.id", "Android.clips.content", "Android.preferences.sync_peer"], "permission": "app.local", "limits": "手动选择已配对设备，离开应用取消发送。", "failureCodes": [], "tests": ["transfer"]},
     "android.shell": {"platforms": "android", "status": "ui", "entries": ["activity.onCreate", "activity.onStart", "activity.onStop", "activity.onWindowFocusChanged", "activity.onLowMemory", "activity.onTrimMemory", "activity.onRetainNonConfigurationInstance", "activity.onSaveInstanceState", "activity.task", "activity.showCredits", "activity.show", "activity.dp", "activity.column", "activity.row", "activity.weight", "activity.label", "activity.button", "activity.toast"], "fields": ["Android.state", "Android.Anchor"], "permission": "app.local", "limits": "仅本机界面、关于、生命周期、页面状态及后台任务。", "failureCodes": [], "tests": ["mobile"]},
-    "history_search": {"platforms": "unix", "status": "forbidden", "entries": [], "fields": ["query", "limit", "cursor", "itemRef"], "permission": "history.search", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
-    "history_get_text": {"platforms": "unix", "status": "forbidden", "entries": [], "fields": ["itemRef", "text"], "permission": "history.text", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
-    "groups_list": {"platforms": "unix", "status": "forbidden", "entries": [], "fields": ["limit", "cursor", "groupRef", "name"], "permission": "groups.list", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
-    "clipboard_read_text": {"platforms": "unix", "status": "forbidden", "entries": [], "fields": ["text"], "permission": "clipboard.read", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
-    "clipboard_write_text": {"platforms": "unix", "status": "forbidden", "entries": [], "fields": ["text", "operationId"], "permission": "clipboard.write", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
-    "history_set_pinned": {"platforms": "unix", "status": "forbidden", "entries": [], "fields": ["itemRef", "pinned", "operationId"], "permission": "history.pin", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
-    "history_set_group": {"platforms": "unix", "status": "forbidden", "entries": [], "fields": ["itemRef", "groupRef", "operationId"], "permission": "history.group", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
+    "history_search": {"platforms": "desktop", "status": "forbidden", "entries": [], "fields": ["query", "limit", "cursor", "itemRef"], "permission": "history.search", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
+    "history_get_text": {"platforms": "desktop", "status": "forbidden", "entries": [], "fields": ["itemRef", "text"], "permission": "history.text", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
+    "groups_list": {"platforms": "desktop", "status": "forbidden", "entries": [], "fields": ["limit", "cursor", "groupRef", "name"], "permission": "groups.list", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
+    "clipboard_read_text": {"platforms": "desktop", "status": "forbidden", "entries": [], "fields": ["text"], "permission": "clipboard.read", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
+    "clipboard_write_text": {"platforms": "desktop", "status": "forbidden", "entries": [], "fields": ["text", "operationId"], "permission": "clipboard.write", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
+    "history_set_pinned": {"platforms": "desktop", "status": "forbidden", "entries": [], "fields": ["itemRef", "pinned", "operationId"], "permission": "history.pin", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
+    "history_set_group": {"platforms": "desktop", "status": "forbidden", "entries": [], "fields": ["itemRef", "groupRef", "operationId"], "permission": "history.group", "limits": "仅工具契约候选，未注册且未获授权。", "failureCodes": ["-32602", "exit:2"], "tests": ["broker", "catalog"]},
     "mcp.credentials": {"platforms": "all", "status": "forbidden", "entries": [], "fields": ["key", "code", "token"], "permission": "none", "limits": "凭据不作为业务数据交换。", "failureCodes": [], "tests": ["catalog"]},
-    "mcp.unsupported": {"platforms": "unsupported", "status": "missing", "entries": [], "fields": ["transport"], "permission": "none", "limits": "Windows 无命名管道，Android 无 Agent 服务。", "failureCodes": [], "tests": ["settings", "catalog"]}
+    "mcp.unsupported": {"platforms": "unsupported", "status": "missing", "entries": [], "fields": ["transport"], "permission": "none", "limits": "Android 无 Agent 服务。", "failureCodes": [], "tests": ["settings", "catalog"]}
   },
   "fieldPlatforms": {
     "Settings.linuxLocalCapture": "linux",
     "Settings.macLocalCapture": "macos",
     "Settings.macSimulatedPaste": "macos",
-    "Settings.mcpEnabled": "unix",
+    "Settings.mcpEnabled": "desktop",
     "SettingsView.linuxBackend": "linux",
     "SettingsView.linuxMonitor": "linux",
     "SettingsView.linuxShortcuts": "linux",

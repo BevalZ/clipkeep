@@ -23,9 +23,9 @@ mod mac_focus;
 mod mac_paste;
 pub mod mcp;
 mod mcp_history;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod mcp_session;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use mcp_session::{start_mcp_listener, stop_mcp_listener};
 mod ocr;
 #[cfg(windows)]
@@ -101,7 +101,7 @@ static TRAY_MENU_VISIBLE: AtomicBool = AtomicBool::new(false);
 static TRAY_MENU_EPOCH: AtomicU64 = AtomicU64::new(0);
 static TRAY_MENU_BLUR_GRACE_UNTIL: AtomicI64 = AtomicI64::new(0);
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 struct McpWorker {
     stop: std::sync::Arc<AtomicBool>,
     join: std::thread::JoinHandle<()>,
@@ -113,7 +113,7 @@ struct Core {
     images: ImageStore,
     lan: lan::LanService,
     mcp: Mutex<mcp::Broker>,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     mcp_listener: Mutex<Option<McpWorker>>,
     settings: RwLock<Settings>,
     settings_file: SettingsFile,
@@ -451,12 +451,12 @@ fn on_local_copy(app: &AppHandle, captured: clipboard::Capture) {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn start_mcp_listener(_app: &AppHandle) -> CmdResult<()> {
-    Err("本机 MCP 当前仅支持 Unix 本地套接字".into())
+    Err("当前平台不支持本机 MCP".into())
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn stop_mcp_listener(_core: &Core) {}
 
 fn scope_of(scope: &str, group_id: Option<i64>) -> Scope {
@@ -3624,7 +3624,7 @@ pub fn run() {
                 images,
                 lan: lan::LanService::new(&lan_dir),
                 mcp: Mutex::new(mcp::Broker::default()),
-                #[cfg(unix)]
+                #[cfg(any(unix, windows))]
                 mcp_listener: Mutex::new(None),
                 portable_data,
                 next_expiry_check: AtomicI64::new(0),

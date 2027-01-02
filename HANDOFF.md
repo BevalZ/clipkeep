@@ -4,7 +4,7 @@
 
 **P0-3 已通过，接续 P0-4 Windows 本机命名管道。** 先看 [SPEC §5.2](SPEC.md#52-桌面适配与-mcp) 和 [MCP 六项授权](MCP_SERVER.md#六项授权)。只用隔离账号、空库、合成文本和本机离线客户端。保持默认关闭、手选文本、逐次确认，禁止写入和整理。审计只留内存最近 100 项。本轮不发布、不打标签。
 
-1. [桌面会话](native/src/mcp_session.rs)已与 [Unix 传输](native/src/mcp/unix.rs)分离。Windows 核对用户、登录会话和资料目录，拒绝不匹配的连接。关闭即撤权，保留 Unix 回归。
+1. [桌面会话](native/src/mcp_session.rs)已与 [Unix 传输](native/src/mcp/unix.rs)分离。已接入 [Windows 管道](native/src/mcp/windows.rs)，需核对双端身份、登录会话、资料隔离和关闭撤权的实测结果。
 2. 验收 Windows 安装版与便携版隔离、macOS 内部 DMG 和跨平台撤权。P1 至 P3 等待单独授权。
 3. [Windows Combo 保存与重编](SPEC.md#51-既有功能与未结项)已列入计划。组合可存成单独的复制条目，支持收藏、备注和空格重编。现有版本仍为一次性组合。
 

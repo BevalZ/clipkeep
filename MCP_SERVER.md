@@ -1,18 +1,20 @@
 # ClipFerry 本机 MCP 服务设计
 
-**内部只读试点，本轮协议修复未发布。** [六项授权](#六项授权)均选 A。Linux 和 macOS 桌面的开关默认关闭，其他平台隐藏开关和多选入口。初装不创建端点，不授权任何客户端。只有 `history_read_selected` 已注册。MCP 不读当前剪贴板，不写入、不整理、不联网，也不转发桌面命令。[审计基线](https://github.com/BevalZ/clipkeep/tree/58f54041b33b3cfd2cdccf12aa589514915f527e)与[本轮验收](#linux-隔离客户端回归)分别记录设计起点和实测范围。
+**内部只读试点，本轮协议修复未发布。** [六项授权](#六项授权)均选 A。Windows、Linux 和 macOS 桌面的开关默认关闭。Android 无 MCP 服务。初装不创建端点，不授权任何客户端。只有 `history_read_selected` 已注册。MCP 不读当前剪贴板，不写入、不整理、不联网，也不转发桌面命令。[审计基线](https://github.com/BevalZ/clipkeep/tree/58f54041b33b3cfd2cdccf12aa589514915f527e)与[本轮验收](#linux-隔离客户端回归)分别记录设计起点和实测范围。
 
 ## 安装与调用路径
 
 1. 仅在隔离资料中试用。先核验接收程序、模型和插件都只在本机处理。无法确认时保持关闭。公开 v0.25.0 Linux deb 含旧桥。真实客户端回归使用本轮内部构建的桌面与配套桥。
 2. 在「设置 → 隐私」显式开启「本机 AI 接入（MCP）」。在历史列表逐条选中文本，点击「提供给本机 MCP」。桌面只记录所选条目的内部编号和内容版本。重选会撤销旧确认，重启后须重新手选。
-3. 客户端在本机直接启动独立的 [stdio 桥](native/src/bin/clipferry-mcp.rs)。使用程序和套接字的绝对路径。桥不启动第二个桌面实例，不直接打开数据库或系统剪贴板。
+3. 客户端在本机直接启动独立的 [stdio 桥](native/src/bin/clipferry-mcp.rs)。使用桥程序的绝对路径。Linux、macOS 另指定套接字的绝对路径，Windows 只传 `--stdio`。桥不启动第二个桌面实例，不直接打开数据库或系统剪贴板。
 4. 保持桌面面板可见，每次申请读取都要在面板选择「仅允许这一次」。确认框显示条数，默认聚焦「拒绝」。按 Esc、隐藏面板、拒绝、确认超时或关闭 MCP 均不能批准读取。关闭开关使已有会话、选集和待确认请求失效。
 5. [桌面读取](native/src/mcp_history.rs)只用独立的只读连接，在一次快照内核对所选正文和内容版本。敏感、待删除、缺失、超限或已修改的条目会让整次返回失败。读取前后都要核验授权。已经交出的文字无法收回。
 
 ### 传输与身份
 
 - [Unix 本地传输](native/src/mcp/unix.rs)使用数据目录下的 `mcp/clipferry.sock`。目录权限 `0700`，套接字权限 `0600`。Linux 通过 `SO_PEERCRED`、macOS 通过 `getpeereid` 核对两端的有效用户，随后由[桌面会话](native/src/mcp_session.rs)发起连接挑战，每条请求检查会话。没有 TCP 监听，不复用 LAN。
+- [Windows 本地传输](native/src/mcp/windows.rs)只允许本机命名管道。按[登录 SID 限制访问](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)，两端从系统取得对方的进程与会话，核对用户、登录 SID、会话号及程序目录。桌面仅接受同目录的 `clipferry-mcp.exe`。客户端不接受管道名或资料路径参数。
+- Windows 桥沿用桌面的 `portable.flag` 规则。管道名由程序和资料目录、用户与登录会话及每次开启的新随机值决定。启用时在本机资料目录独占新建 `.clipferry-mcp-*`，仅存 16 字节的临时寻址信息。关闭时随句柄释放。找不到对应标记、已有同名文件或无法确认身份时拒绝连接。没有跨资料回退。
 - 同用户核验无法证明具体客户端的来源或离线策略。确认框提示客户端可能继续处理数据。尚未验证程序签名、登录会话切换、锁屏自动撤权或第三方客户端断网。只用合成文本做内部验证。
 - [协议解析器](native/src/mcp.rs)接受每行一条 UTF-8 JSON-RPC 2.0 消息。按[握手流程](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)发送含 `protocolVersion`、`capabilities`、`clientInfo` 的 `initialize`。支持 `2025-11-25` 和 `2025-06-18`，其他请求版本回复 `2025-11-25`，由客户端决定是否继续。随后发送无 ID 的 `notifications/initialized`，不要等回复。支持 `ping`、`tools/list` 和只读 `tools/call`。客户端声明不参与授权。
 - 空参数或省略参数的旧 `initialize` 保留原标识 `2026-07-28`、免初始化通知、原始 `result.items` 和原错误行为。此标识仅用于兼容。尚未实现[无状态协议](https://modelcontextprotocol.io/specification/2026-07-28/changelog)，`server/discover` 探测返回 `-32601`，可在同一连接改用握手。
@@ -50,7 +52,7 @@
 }
 ```
 
-移除时先关闭 ClipFerry 的 MCP 开关，再从客户端删除条目并退出子进程。Windows 命名管道尚未实现。
+移除时先关闭 ClipFerry 的 MCP 开关，再从客户端删除条目并退出子进程。内部 Windows 构建使用同目录的桥，启动参数只有 `--stdio`。安装版和便携版的分发验收见 [P0-5](SPEC.md#52-桌面适配与-mcp)。
 
 ## 功能和字段清单
 
@@ -129,7 +131,7 @@ node scripts/check_ai_coverage.mjs --json > /tmp/clipferry-coverage.json
 | MCP-1 | 六项授权与 [broker](native/src/mcp.rs) | 默认拒绝，未核验的连接不能读取，内存审计只保留最近 100 条 |
 | MCP-2 | 平台与设置 | 不支持的平台忽略旧开关。未启用时无确认监听，启动失败时保持关闭 |
 | MCP-3 | [手选历史](native/src/mcp_history.rs) | 正文末尾的敏感标记、确认后编辑、换选、待删除和超限均整批拒绝，成功结果无备注及未选正文 |
-| MCP-4 | 本机传输与确认 | 临时 Unix 套接字核对权限和同用户身份。同一连接逐次批准或拒绝，过期及撤权后拒绝 |
+| MCP-4 | 本机传输与确认 | Unix 套接字核对权限和同用户身份。Windows 管道核对双端身份和资料隔离。同一连接逐次批准或拒绝，过期及撤权后拒绝 |
 | MCP-5 | 配置示例 | 两段 JSON 按示例解析，未更改实际客户端配置 |
 | MCP-6 | [stdio 冒烟](native/tests/mcp_stdio_smoke.py) | 独立桥接程序对接合成服务，覆盖未启动、握手、三类请求、非法工具和超限消息。桌面端另用合成客户端验证 |
 

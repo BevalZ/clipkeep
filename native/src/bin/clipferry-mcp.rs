@@ -1,12 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn main() {
     use clipkeep_lib::mcp::{RpcMethod, parse_rpc_request, protocol_error, read_frame, transport};
     use serde::Deserialize;
     use std::env;
     use std::io::{self, BufReader, Write};
-    use std::path::PathBuf;
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -26,25 +25,47 @@ fn main() {
         ok: bool,
     }
 
-    let mut args = env::args().skip(1);
-    let mut socket = None;
-    while let Some(arg) = args.next() {
-        if arg == "--socket" {
-            socket = args.next().map(PathBuf::from);
-        } else if arg != "--stdio" {
-            eprintln!("clipferry-mcp: unsupported argument");
+    #[cfg(unix)]
+    let connection = {
+        use std::path::PathBuf;
+        let mut args = env::args().skip(1);
+        let mut socket = None;
+        while let Some(arg) = args.next() {
+            if arg == "--socket" {
+                socket = args.next().map(PathBuf::from);
+            } else if arg != "--stdio" {
+                eprintln!("clipferry-mcp: unsupported argument");
+                std::process::exit(2);
+            }
+        }
+        let socket = socket.or_else(|| env::var_os("CLIPFERRY_MCP_SOCKET").map(PathBuf::from));
+        let Some(socket) = socket else {
+            eprintln!("clipferry-mcp: --socket is required");
+            std::process::exit(2);
+        };
+        transport::connect(&socket)
+    };
+    #[cfg(windows)]
+    let connection = {
+        // Never let client-supplied paths select another profile or a remote pipe.
+        if !env::args_os().skip(1).eq(["--stdio"]) {
+            eprintln!("clipferry-mcp: expected --stdio");
             std::process::exit(2);
         }
-    }
-    let socket = socket.or_else(|| env::var_os("CLIPFERRY_MCP_SOCKET").map(PathBuf::from));
-    let Some(socket) = socket else {
-        eprintln!("clipferry-mcp: --socket is required");
-        std::process::exit(2);
+        transport::connect()
     };
-    let stream = transport::connect(&socket).unwrap_or_else(|_| {
+    let stream = connection.unwrap_or_else(|_| {
         eprintln!("clipferry-mcp: ClipFerry MCP is unavailable");
         std::process::exit(3);
     });
+    let timeout = Some(std::time::Duration::from_secs(5));
+    if stream
+        .set_read_timeout(timeout)
+        .and_then(|_| stream.set_write_timeout(timeout))
+        .is_err()
+    {
+        disconnected();
+    }
     let mut writer = &stream;
     let mut reader = BufReader::new(&stream);
     let mut line = Vec::new();
@@ -83,6 +104,9 @@ fn main() {
         std::process::exit(3);
     }
 
+    if stream.set_read_timeout(None).is_err() {
+        disconnected();
+    }
     let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
     let mut standard = false;
@@ -146,7 +170,7 @@ fn main() {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn main() {
     eprintln!("clipferry-mcp: local stdio bridge is not available on this platform yet");
     std::process::exit(3);

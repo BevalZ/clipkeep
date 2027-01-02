@@ -2,15 +2,18 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::io::{self, BufRead, Read};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+#[path = "mcp/windows.rs"]
+pub mod transport;
 #[cfg(unix)]
 #[path = "mcp/unix.rs"]
 pub mod transport;
 
-pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+pub const SUPPORTED: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 pub const AUDIT_CAPACITY: usize = 100;
 pub const MAX_SELECTION: usize = 20;
 pub const MAX_PAGE: usize = 10;
@@ -364,7 +367,7 @@ fn nonce(prefix: &str) -> String {
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
 
 /// Limit the allocation before parsing, including while waiting for a newline.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<bool> {
     line.clear();
     let size = reader
@@ -924,7 +927,7 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn frames_require_a_terminator_and_never_buffer_an_unbounded_line() {
         let mut line = Vec::new();

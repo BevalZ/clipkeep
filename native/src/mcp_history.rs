@@ -1,7 +1,7 @@
 //! The desktop owns the selection. Only read its text after local confirmation.
 use crate::Core;
 use crate::mcp::{self, BrokerError, SelectedText};
-#[cfg(any(unix, test))]
+#[cfg(any(unix, windows, test))]
 use crate::{db, search};
 
 impl Core {
@@ -31,7 +31,7 @@ impl Core {
         broker.set_desktop_selection(items)
     }
 
-    #[cfg(any(unix, test))]
+    #[cfg(any(unix, windows, test))]
     pub(crate) fn mcp_history_response(
         &self,
         id: serde_json::Value,
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(prompts.into_inner(), 2);
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn negotiated_session_requires_notice_then_returns_atomic_tool_results() {
         use std::io::BufReader;
@@ -300,17 +300,14 @@ mod tests {
         let selected = add(&core, text);
         let _other = add(&core, "hidden text");
         let mut listener = mcp::transport::Listener::bind(dir.path()).unwrap();
-        let mut stream = mcp::transport::connect(&dir.path().join("mcp/clipferry.sock")).unwrap();
+        #[cfg(windows)]
+        let stream = mcp::transport::connect_profile(dir.path()).unwrap();
+        #[cfg(unix)]
+        let stream = mcp::transport::connect(&dir.path().join("mcp/clipferry.sock")).unwrap();
         let peer = listener.try_accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut read = || {
-            let mut frame = Vec::new();
-            assert!(mcp::read_frame(&mut reader, &mut frame).unwrap());
-            serde_json::from_slice::<serde_json::Value>(&frame).unwrap()
-        };
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 crate::mcp_session::handle_mcp_connection(&core, peer, |prompt| {
@@ -322,6 +319,14 @@ mod tests {
                     true
                 })
             });
+            let connection = stream;
+            let mut stream = &connection;
+            let mut reader = BufReader::new(&connection);
+            let mut read = || {
+                let mut frame = Vec::new();
+                assert!(mcp::read_frame(&mut reader, &mut frame).unwrap());
+                serde_json::from_slice::<serde_json::Value>(&frame).unwrap()
+            };
             let auth = json!({"kind":"auth","challenge":read()["challenge"]});
             crate::mcp_session::write_mcp_line(&mut stream, &auth).unwrap();
             assert_eq!(read()["ok"], true);
@@ -380,7 +385,10 @@ mod tests {
             assert_eq!(read()["result"], unavailable["result"]);
             send(json!({"jsonrpc":"2.0","id":6,"method":"ping"}));
             assert_eq!(read(), json!({"jsonrpc":"2.0","id":6,"result":{}}));
-            stream.shutdown(std::net::Shutdown::Both).unwrap();
+            core.mcp.lock().unwrap().set_enabled(false, 5);
+            core.mcp.lock().unwrap().set_enabled(true, 6);
+            send(call(7));
+            assert_eq!(read()["error"]["code"], -32000);
         });
     }
 }
