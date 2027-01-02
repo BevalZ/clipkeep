@@ -1,5 +1,5 @@
 #!/bin/bash
-# Internal Apple Silicon disk image. Input must already be a bundled app.
+# Create a read-only Apple Silicon disk image from the finished app bundle.
 set -euo pipefail
 [[ $# == 2 && -d "$1/Contents/MacOS" && $1 == *.app && $(uname -m) == arm64 ]]
 app=$1

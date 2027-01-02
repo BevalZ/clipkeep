@@ -2,10 +2,10 @@
   <img src="assets/brand/clipferry-512.png" width="96" alt="拾贴的蓝绿色双页纸飞机图标">
 </p>
 <h1 align="center">拾贴 ClipFerry</h1>
-<p align="center">按 Win+V 找回复制过的文字和图片，在 Windows 与 Android 之间加密互传。</p>
+<p align="center">在 Windows、Linux、macOS 和 Android 上整理复制过的文字和图片。</p>
 <p align="center">
-  <a href="https://github.com/BevalZ/clipkeep/releases/latest">下载 Windows 版</a> ·
-  <a href="https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0">下载 Android 版</a> ·
+  <a href="https://github.com/BevalZ/clipkeep/releases/latest">下载最新版本</a> ·
+  <a href="#开始使用">按平台选择安装包</a> ·
   <a href="RELEASE_NOTES.md">更新说明</a> ·
   <a href="https://github.com/BevalZ/clipkeep/issues">反馈问题</a>
 </p>
@@ -36,17 +36,21 @@
 
 ## 开始使用
 
-历史记录保存在本机，无需注册账号。两端可以独立使用，配对后可以按条发送文字和图片。
+**v0.24.1**　历史和分组保存在本机，无需注册账号。收起目录时可搜组名，展开后只搜当前组。桌面上把卡片拖到目标分组，Android 上长按记录选「移动到分组」。跨设备传送只发送文字或图片。[Android 分组操作](android/README.md#整理分组)
 
 | 平台 | 下载文件 | 第一次使用 |
 | --- | --- | --- |
-| Windows x64 安装版 | `clipkeep-<版本>-windows-x64-setup.exe` | 安装后复制一段文字，按 `Win+V` 呼出面板，点击记录即可粘贴。支持应用内更新。 |
-| Windows x64 便携版 | `clipkeep-<版本>-windows-x64-portable.exe` | 直接运行，点击托盘图标打开面板。更新时退出应用并替换程序文件。 |
-| Android 9 及以上 | `clipkeep-<版本>-android.apk` | 复制内容后点「粘贴保存」，或从其他应用分享给拾贴。点记录复制，长按可预览、收藏、置顶或发送。 |
+| Windows x64 安装版 | [clipkeep-0.24.1-windows-x64-setup.exe](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-windows-x64-setup.exe) | 安装后复制一段文字，按 `Win+V` 呼出面板，点击记录即可粘贴。支持应用内更新。 |
+| Windows x64 便携版 | [clipkeep-0.24.1-windows-x64-portable.exe](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-windows-x64-portable.exe) | 直接运行，点击托盘图标打开面板。更新时退出应用并替换程序文件。 |
+| Linux x64 | [deb](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-linux-x64.deb) · [AppImage](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-linux-x64.AppImage) | X11 可在设置开启本机记录。复制后请手动粘贴。Wayland 和 XWayland 不支持后台记录、全局快捷键或模拟粘贴。 |
+| macOS · Apple Silicon | [DMG](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-macos-arm64.dmg) | 目标系统为 macOS 12 及以上。仅 ad hoc 签名，无 Developer ID 和 Apple 公证，系统可能阻止打开。剪贴板记录和模拟粘贴默认关闭。 |
+| Android 9 及以上 | [clipkeep-0.24.1-android.apk](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-android.apk) | 复制内容后点「粘贴保存」，或从其他应用分享给拾贴。点记录复制，长按可预览、收藏、置顶或发送。 |
 
-Windows 需要 WebView2 Runtime，启动时会请求管理员权限，以便向管理员窗口粘贴。当前 Windows 发布包未做 Authenticode 签名。Android 的 `.aab` 用于商店分发，手机安装请选择 APK。两端分别发布，部分版本只包含 Windows。校验文件 `SHA256SUMS` 随安装包提供。[全部版本](https://github.com/BevalZ/clipkeep/releases) · [Android 签名指纹](RELEASE_NOTES.md#安装包)
+Windows 需要 WebView2 Runtime，启动时会请求管理员权限，以便向管理员窗口粘贴。当前 Windows 发布包未做 Authenticode 签名。Android 的 `.aab` 用于商店分发，手机安装请选择 APK。部分历史版本只包含 Windows。校验文件 `SHA256SUMS` 随安装包提供。[全部版本](https://github.com/BevalZ/clipkeep/releases) · [Android 签名指纹](RELEASE_NOTES.md#安装包)
 
-**校验 Windows 下载**　在下载目录打开 PowerShell，运行 `Get-FileHash .\clipkeep-0.24.0-windows-x64-setup.exe -Algorithm SHA256`。便携版请改用对应文件名。将结果与[同版 SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.24.0/SHA256SUMS) 中同名文件的摘要逐位比较，忽略大小写。若不一致，请勿运行。
+**校验 Windows 下载**　在下载目录打开 PowerShell，运行 `Get-FileHash .\clipkeep-0.24.1-windows-x64-setup.exe -Algorithm SHA256`。便携版请改用对应文件名。将结果与[同版 SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/SHA256SUMS) 中同名文件的摘要逐位比较，忽略大小写。若不一致，请勿运行。
+
+**校验其他平台下载**　Linux 运行 `sha256sum 文件名`，macOS 运行 `shasum -a 256 文件名`，与上方清单逐位比较。
 
 **退回 Windows v0.17.0 前请[另存原始备份](#数据备份与升级)。** 旧版重新导出的备份会丢失已保存的图片文字。
 
@@ -148,13 +152,13 @@ Windows 的「标准」和「舒适」列表会按文字行数调整卡片高度
 - **隐私**　默认只在当前预览中保留草稿。识别、编辑、复制和粘贴都不会自动保存文字。主动保存的文字会写入本机数据库和之后导出的明文 `.ckbak` 备份，发送图片给其他设备时不会附带。移除文字不会改动已有备份，重新导入旧备份可能恢复其中的文字。
 - **容量和清理**　图片大小包含已保存文字的 UTF-8 字节数。保存文字不会改变图片在历史中的位置。普通图片仍受容量和保留天数限制。若保存会超出上限，请先收藏图片或调高上限。`/ocr clean` 会永久删除匹配的普通图片及其文字。只想去掉文字时，请使用「移出搜索」。
 
-Android 继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
+该版发布时，Android 沿用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
 
 ## v0.17.0 · 深层搜索和筛选分页
 
 Windows 的搜索、收藏和分组列表现在可以继续滚动到第 1000 条以后。每次只读取一小页，前端最多保留 1000 条已加载记录，向上滚动会取回较新的记录。新记录进入当前筛选时，正在查看的卡片按记录 ID 恢复，原记录已删除或移出结果会提示重新选择。多选和清理确认仍保持原来的边界。
 
-Android 用户继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
+该版发布时，Android 沿用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
 
 ## v0.16.0 · 图片 OCR 结果预览与编辑
 
@@ -164,7 +168,7 @@ Android 用户继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases
 - **粘贴**　点「粘贴」或按 `Ctrl+Enter` 发到原输入位置。若原图已删除、输入目标已改变，拾贴会停止自动粘贴。面板仍打开时，可以继续修改或仅复制。
 - **草稿**　识别和编辑本身不会改动系统剪贴板、原图或历史。关闭预览、隐藏面板或成功定位到历史记录后会丢弃未保存的修改。复制、剪切和粘贴都会把相应文字放到系统剪贴板，拾贴不会把这些文字另存为历史记录。
 
-右键「识别并粘贴为文字」仍可一步完成。Android 继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
+右键「识别并粘贴为文字」仍可一步完成。该版发布时，Android 沿用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。
 
 <p align="center">
   <img src="assets/screenshots/clipferry-ocr-image.png" width="45%" alt="在活动安排的图片预览中选择识别文字">
@@ -350,7 +354,7 @@ Android 用户继续使用 [v0.15.0](https://github.com/BevalZ/clipkeep/releases
 | --- | --- | --- |
 | 数据位置 | 默认使用 `%APPDATA%\com.clipkeep.clipboard\` | 应用私有目录 |
 | 普通历史容量 | 默认 500 MiB，可调整，设为 `0` 表示不限容量 | 默认 50 MiB |
-| 自动清理时保留 | 收藏、置顶、已分组的记录 | 收藏、置顶的记录 |
+| 自动清理时保留 | 收藏、置顶、已分组的记录 | 收藏、置顶、已分组的记录 |
 | 备份 | 在设置中导出或合并导入 `.ckbak`，包含记录、图片、已保存的图片文字、收藏、分组、备注和模板。跨分组合并的记录只导出主分组 | 暂不支持桌面备份格式 |
 
 两端按完整文本和图片内容去重，超出容量时从最早的普通记录开始清理。本地数据库和备份文件均为明文，跨设备传输采用认证加密。

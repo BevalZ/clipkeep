@@ -7,13 +7,15 @@ import re
 import subprocess
 
 
-def asset_names(version, windows_only, include_linux=False):
+def asset_names(version, windows_only, include_linux=False, include_macos=False):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Invalid release version")
     names = {f"clipkeep-{version}-windows-x64-{kind}.exe" for kind in ("portable", "setup")}
     if include_linux:
         names.update({f"clipkeep-{version}-linux-x64.deb",
                       f"clipkeep-{version}-linux-x64.AppImage"})
+    if include_macos:
+        names.add(f"clipkeep-{version}-macos-arm64.dmg")
     if not windows_only:
         names.update({f"clipkeep-{version}-android.apk", f"clipkeep-{version}-android.aab",
                       "android-signature.txt"})
@@ -50,13 +52,13 @@ def fetch(url, path, limit):
 
 
 def verify_public(repo, version, windows_only, expected_digest, folder: Path, *, info=None,
-                  include_linux=False):
+                  include_linux=False, include_macos=False):
     """Verify a fresh download. The expected manifest digest must come from outside this download."""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("Expected owner/repository")
     if not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
         raise ValueError("Missing or invalid build manifest digest")
-    names = asset_names(version, windows_only, include_linux)
+    names = asset_names(version, windows_only, include_linux, include_macos)
     tag = f"v{version}"
     folder.mkdir()
     if info is None:

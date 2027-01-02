@@ -2,7 +2,7 @@
 # Only run on an ephemeral GitHub macOS runner, never on a developer desktop.
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == macOS ]]
-[[ $# == 1 && -d $1 ]]
+[[ ( $# == 1 || $# == 2 ) && -d $1 ]]
 plist="$1/Contents/Info.plist"
 read_key() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist"; }
 [[ $(read_key CFBundleIdentifier) == com.clipkeep.clipboard ]]
@@ -93,11 +93,15 @@ mkdir "$work/Applications" "$work/mount"
 app=$1
 original_exe=$exe
 installed="$work/Applications/${app##*/}"
-bash scripts/package-macos.sh "$app" "$work/internal"
-hdiutil attach -quiet -readonly -nobrowse -mountpoint "$work/mount" "$work"/internal/*.dmg
+images=${2:-"$work/internal"}
+bash scripts/package-macos.sh "$app" "$images"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$work/mount" "$images"/*.dmg
 trap 'stop_app; hdiutil detach -quiet "$work/mount"' EXIT
 [[ $(readlink "$work/mount/Applications") == /Applications ]]
 ditto "$work/mount/${app##*/}" "$installed"
+if [[ $# == 2 ]]; then
+  codesign --verify --deep --strict --verbose=2 "$installed"
+fi
 hdiutil detach -quiet "$work/mount"
 trap stop_app EXIT
 exe="$installed/Contents/MacOS/$(read_key CFBundleExecutable)"

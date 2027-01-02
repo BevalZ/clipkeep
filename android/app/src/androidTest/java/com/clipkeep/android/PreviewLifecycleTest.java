@@ -182,7 +182,7 @@ public class PreviewLifecycleTest {
 
     private EditText search(Activity activity) {
         java.util.ArrayList<View> inputs = new java.util.ArrayList<>();
-        activity.getWindow().getDecorView().findViewsWithText(inputs, "搜索剪贴板历史", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        activity.getWindow().getDecorView().findViewsWithText(inputs, "搜索", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
         return (EditText) inputs.get(0);
     }
     private void awaitTarget(ActivityScenario<MainActivity> scenario, long id, int count, String query) throws Exception {
@@ -209,6 +209,101 @@ public class PreviewLifecycleTest {
             throw new AssertionError("Expected centered ID " + id + ", " + state[0], error);
         }
     }
+    private void longPress(String text) throws Exception {
+        Rect bounds = awaitText(text);
+        long now = android.os.SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, bounds.centerX(), bounds.centerY(), 0);
+        down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try {
+            assertTrue(ui.injectInputEvent(down, true));
+            Thread.sleep(ViewConfiguration.getLongPressTimeout() + 250L);
+            MotionEvent up = MotionEvent.obtain(now, android.os.SystemClock.uptimeMillis(),
+                MotionEvent.ACTION_UP, bounds.centerX(), bounds.centerY(), 0);
+            up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { assertTrue(ui.injectInputEvent(up, true)); }
+            finally { up.recycle(); }
+        } finally { down.recycle(); }
+    }
+    private void awaitEntries(ActivityScenario<MainActivity> scenario, String query, long... ids) throws Exception {
+        await(() -> {
+            boolean[] ready = {false};
+            scenario.onActivity(activity -> {
+                ListView view = list(activity.getWindow().getDecorView());
+                if (!query.contentEquals(search(activity).getText()) || view.getCount() != ids.length) return;
+                for (int i = 0; i < ids.length; i++)
+                    if (view.getItemIdAtPosition(i) != ids[i]) return;
+                ready[0] = true;
+            });
+            return ready[0];
+        });
+    }
+
+    @Test public void directoryMovesCancelSearchAndReturn() throws Exception {
+        ClipkeepApp app = (ClipkeepApp)InstrumentationRegistry.getInstrumentation().getTargetContext().getApplicationContext();
+        ClipStore store = app.store;
+        store.clearHistory();
+        long inbox = store.createGroup("Inbox", null);
+        long project = store.createGroup("Project", null);
+        long other = store.save("atlas notes");
+        store.move(store.list("notes", false, 0).get(0), inbox);
+        long extra = store.save("other record");
+        store.move(store.list("other", false, 0).get(0), project);
+        long target = store.save("atlas target");
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            longPress("atlas target");
+            click("移动到分组");
+            click("取消");
+            awaitText("atlas target");
+            assertEquals(0, store.list("target", false, 0).get(0).groupId);
+            longPress("atlas target");
+            click("移动到分组");
+            click("Project");
+            awaitText("atlas target");
+            click("分组");
+            awaitEntries(scenario, "", -inbox, -project);
+            scenario.onActivity(activity -> search(activity).setText("pro"));
+            awaitEntries(scenario, "pro", -project);
+            click("Project");
+            awaitEntries(scenario, "", -inbox, -project, target, extra);
+            Rect title = awaitText("Project");
+            Rect card = awaitText("atlas target");
+            assertTrue("card must follow the group row", card.top >= title.bottom);
+            scenario.onActivity(activity -> {
+                ListView view = list(activity.getWindow().getDecorView());
+                int first = view.getFirstVisiblePosition();
+                assertTrue(view.getChildAt(2 - first).getPaddingLeft() > view.getChildAt(1 - first).getPaddingLeft());
+                search(activity).setText("atlas");
+            });
+            awaitEntries(scenario, "atlas", -inbox, -project, target);
+            click("Inbox");
+            awaitEntries(scenario, "atlas", -inbox, other, -project);
+            click("Project");
+            awaitEntries(scenario, "atlas", -inbox, -project, target);
+            longPress("atlas target");
+            click("定位到历史记录");
+            awaitTarget(scenario, target, 3, "");
+            scenario.recreate();
+            awaitTarget(scenario, target, 3, "");
+            click("返回搜索结果");
+            awaitTarget(scenario, target, 3, "atlas");
+            awaitEntries(scenario, "atlas", -inbox, -project, target);
+            longPress("atlas target");
+            click("移动到分组");
+            click("Inbox");
+            awaitEntries(scenario, "atlas", -inbox, -project);
+            awaitText("无匹配记录");
+            click("Inbox");
+            awaitEntries(scenario, "atlas", -inbox, target, other, -project);
+            click("Inbox");
+            awaitEntries(scenario, "", -inbox, -project);
+            assertEquals(inbox, store.list("target", false, 0).get(0).groupId);
+        } finally {
+            store.deleteGroup(inbox);
+            store.deleteGroup(project);
+            store.clearHistory();
+        }
+    }
+
     @Test public void returnAfterReceiveStopAndRecreate() throws Exception {
         Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         ClipkeepApp app = (ClipkeepApp)instrumentation.getTargetContext().getApplicationContext();

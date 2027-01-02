@@ -18,6 +18,10 @@ on:
         description: Also build and publish Linux x64 deb and AppImage artifacts
         type: boolean
         default: false
+      include_macos:
+        description: Also build and publish the Apple Silicon DMG (ad hoc, not notarized)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +37,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       include_android: ${{ steps.version.outputs.include_android }}
       include_linux: ${{ steps.version.outputs.include_linux }}
+      include_macos: ${{ steps.version.outputs.include_macos }}
       should_publish: ${{ steps.version.outputs.should_publish }}
     steps:
       - uses: actions/checkout@v6
@@ -43,6 +48,7 @@ jobs:
           INPUT_PUBLISH: ${{ inputs.publish }}
           INPUT_INCLUDE_ANDROID: ${{ inputs.include_android }}
           INPUT_INCLUDE_LINUX: ${{ inputs.include_linux }}
+          INPUT_INCLUDE_MACOS: ${{ inputs.include_macos }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import os, subprocess
@@ -58,10 +64,12 @@ jobs:
               android_gradle = Path("android/app/build.gradle").read_text(encoding="utf-8")
               include_android = f"versionName '{ver}'" in android_gradle
               include_linux = False
+              include_macos = False
               should_publish = True
           else:
               include_android = os.environ.get("INPUT_INCLUDE_ANDROID") == "true"
               include_linux = os.environ.get("INPUT_INCLUDE_LINUX") == "true"
+              include_macos = os.environ.get("INPUT_INCLUDE_MACOS") == "true"
               should_publish = os.environ.get("INPUT_PUBLISH") == "true"
               cmd = ["python3", "scripts/release.py", "version"]
               if not include_android:
@@ -71,6 +79,7 @@ jobs:
           print(f"version={ver}")
           print(f"include_android={'true' if include_android else 'false'}")
           print(f"include_linux={'true' if include_linux else 'false'}")
+          print(f"include_macos={'true' if include_macos else 'false'}")
           print(f"should_publish={'true' if should_publish else 'false'}")
           PY
 
@@ -220,6 +229,64 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
 
+  macos:
+    if: ${{ needs.version.outputs.include_macos == 'true' }}
+    needs: version
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          key: macos-arm64
+      - name: Test and build the Apple Silicon release
+        run: |
+          test "$(uname -m)" = arm64
+          npm --prefix ui ci
+          npm --prefix ui run build
+          python3 -B scripts/test_macos_bundle.py
+          swiftc native/tests/macos-offer.swift -o "$RUNNER_TEMP/offer"
+          cd native
+          cargo test --locked --lib --features tauri/custom-protocol -- macos_ update::tests ocr::tests
+          cargo build --locked --release --features tauri/custom-protocol
+          node ../ui/node_modules/@tauri-apps/cli/tauri.js bundle --ci --bundles app --no-sign --no-binary-patching
+          git diff --exit-code -- Cargo.lock
+      - name: Apply an ad hoc signature and test the exact DMG before upload
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          apps=(native/target/release/bundle/macos/*.app)
+          test "${#apps[@]}" -eq 1
+          app="${apps[0]}"
+          python3 -B scripts/check_macos_bundle.py "$app"
+          helper="$app/Contents/MacOS/clipferry-mcp"
+          if test -f "$helper"; then
+            codesign --force --sign - --options runtime --timestamp=none "$helper"
+          fi
+          codesign --force --sign - --options runtime --timestamp=none "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv --verbose=2 "$app"
+          bash native/tests/macos-smoke.sh "$app" "$RUNNER_TEMP/verified-dmg"
+          mkdir release-assets
+          cp "$RUNNER_TEMP/verified-dmg/clipkeep-$VERSION-macos-arm64.dmg" release-assets/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: release-assets/*
+          if-no-files-found: error
+
   publish:
     if: >-
       ${{ always() && needs.version.result == 'success' &&
@@ -227,8 +294,10 @@ jobs:
           (needs.version.outputs.include_android == 'true' && needs.android.result == 'success' ||
            needs.version.outputs.include_android == 'false' && needs.android.result == 'skipped') &&
           (needs.version.outputs.include_linux == 'true' && needs.linux.result == 'success' ||
-           needs.version.outputs.include_linux == 'false' && needs.linux.result == 'skipped') }}
-    needs: [version, desktop, android, linux]
+           needs.version.outputs.include_linux == 'false' && needs.linux.result == 'skipped') &&
+          (needs.version.outputs.include_macos == 'true' && needs.macos.result == 'success' ||
+           needs.version.outputs.include_macos == 'false' && needs.macos.result == 'skipped') }}
+    needs: [version, desktop, android, linux, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -247,6 +316,7 @@ jobs:
           args=()
           if [ "${{ needs.version.outputs.include_android }}" != "true" ]; then args+=(--windows-only); fi
           if [ "${{ needs.version.outputs.include_linux }}" = "true" ]; then args+=(--include-linux); fi
+          if [ "${{ needs.version.outputs.include_macos }}" = "true" ]; then args+=(--include-macos); fi
           python3 scripts/release.py publish "${args[@]}"
 
   verify:
@@ -271,4 +341,5 @@ jobs:
           args=()
           if [ "${{ needs.version.outputs.include_android }}" != "true" ]; then args+=(--windows-only); fi
           if [ "${{ needs.version.outputs.include_linux }}" = "true" ]; then args+=(--include-linux); fi
+          if [ "${{ needs.version.outputs.include_macos }}" = "true" ]; then args+=(--include-macos); fi
           python3 scripts/release.py verify "${args[@]}"

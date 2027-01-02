@@ -36,12 +36,13 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.url = f"https://github.com/{self.repo}/releases/download/{self.tag}/"
         self.build(True)
 
-    def build(self, windows_only, include_linux=False):
+    def build(self, windows_only, include_linux=False, include_macos=False):
         self.windows_only = windows_only
         self.include_linux = include_linux
-        self.output = self.root / f"build-{windows_only}-{include_linux}"
+        self.include_macos = include_macos
+        self.output = self.root / f"build-{windows_only}-{include_linux}-{include_macos}"
         self.output.mkdir()
-        self.names = release.asset_names(self.version, windows_only, include_linux)
+        self.names = release.asset_names(self.version, windows_only, include_linux, include_macos)
         self.files = {name: name.encode() for name in self.names}
         for name, data in self.files.items():
             (self.output / name).write_bytes(data)
@@ -66,7 +67,7 @@ class ReleaseAssetsTest(unittest.TestCase):
               patch.object(release, "fetch", self.fetch), redirect_stdout(StringIO())):
             dest = Path(directory) / "public"
             release.verify_public(self.repo, self.version, self.windows_only, self.expected, dest,
-                                  include_linux=self.include_linux)
+                                  include_linux=self.include_linux, include_macos=self.include_macos)
             self.assertEqual({p.name: p.read_bytes() for p in dest.iterdir()}, self.files)
 
     def test_windows_and_combined(self):
@@ -86,6 +87,37 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.assertIn("android-signature.txt", self.names)
         self.assertIn("clipkeep-1.2.3-linux-x64.AppImage", self.names)
         self.verify()
+
+    def test_macos_is_explicit_and_included_in_the_full_manifest(self):
+        self.build(True, include_macos=True)
+        dmg = "clipkeep-1.2.3-macos-arm64.dmg"
+        self.assertEqual(len(self.names), 3)
+        self.assertIn(dmg, self.names)
+        self.verify()
+        self.build(False, include_linux=True, include_macos=True)
+        self.assertEqual(len(self.names), 8)
+        self.assertIn(dmg, self.names)
+        self.verify()
+        with (patch.object(cli, "ASSETS", self.output), patch.object(cli, "ROOT", self.root),
+              patch.object(cli, "version", return_value=self.version),
+              patch.dict(os.environ, {"GITHUB_SHA": "a" * 40, "GITHUB_REPOSITORY": self.repo, "GH_TOKEN": ""}),
+              patch.object(release, "fetch", self.fetch), redirect_stdout(StringIO()),
+              patch("release.gh", side_effect=["", "[]", "", "", ""]) as gh):
+            with self.assertRaisesRegex(ValueError, "Unexpected or missing"):
+                cli.publish(include_linux=True)
+            gh.assert_not_called()
+            cli.verify(include_linux=True, include_macos=True)
+            cli.publish(include_linux=True, include_macos=True)
+            self.assertIn(str(self.output / dmg), gh.call_args_list[3].args)
+            self.assertEqual((self.output / "SHA256SUMS").read_bytes(), self.files["SHA256SUMS"])
+
+    def test_missing_dmg_blocks_publication_before_writes(self):
+        self.build(False, include_linux=True)
+        with (patch.object(cli, "ASSETS", self.output), patch.object(cli, "ROOT", self.root),
+              patch.object(cli, "version", return_value=self.version), patch("release.gh") as gh):
+            with self.assertRaisesRegex(ValueError, "macos-arm64"):
+                cli.publish(include_linux=True, include_macos=True)
+            gh.assert_not_called()
 
     def test_collect_linux_renames_tauri_packages(self):
         target = "x86_64-unknown-linux-gnu"

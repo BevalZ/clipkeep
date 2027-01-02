@@ -78,11 +78,11 @@ def gh(*args):
     return subprocess.check_output(["gh", *args], text=True).strip()
 
 
-def publish(windows_only=False, include_linux=False):
+def publish(windows_only=False, include_linux=False, include_macos=False):
     value = version(windows_only=windows_only)
     title, notes = release_notes(value)
     tag = f"v{value}"
-    checksums = manifest(ASSETS, asset_names(value, windows_only, include_linux))
+    checksums = manifest(ASSETS, asset_names(value, windows_only, include_linux, include_macos))
     # Refuse to replace an already published version or move an existing tag.
     releases = gh("api", "repos/{owner}/{repo}/releases", "--paginate", "--jq", ".[].tag_name")
     if tag in releases.splitlines():
@@ -103,15 +103,15 @@ def publish(windows_only=False, include_linux=False):
     print(gh("release", "edit", tag, "--draft=false", "--latest"))
 
 
-def verify(windows_only=False, include_linux=False):
+def verify(windows_only=False, include_linux=False, include_macos=False):
     value = version(windows_only=windows_only)
-    checksums = manifest(ASSETS, asset_names(value, windows_only, include_linux))
+    checksums = manifest(ASSETS, asset_names(value, windows_only, include_linux, include_macos))
     repo = os.environ["GITHUB_REPOSITORY"]
     # Shared runners may exhaust GitHub's anonymous API quota. Only metadata needs gh.
     info = json.loads(gh("api", f"repos/{repo}/releases/tags/v{value}")) if os.getenv("GH_TOKEN") else None
     with tempfile.TemporaryDirectory(prefix="clipferry-verify-") as tmp:
         verify_public(repo, value, windows_only, hashlib.sha256(checksums).hexdigest(),
-                      Path(tmp) / "public", info=info, include_linux=include_linux)
+                      Path(tmp) / "public", info=info, include_linux=include_linux, include_macos=include_macos)
 
 
 if __name__ == "__main__":
@@ -121,6 +121,7 @@ if __name__ == "__main__":
     parser.add_argument("--platform")
     parser.add_argument("--windows-only", action="store_true")
     parser.add_argument("--include-linux", action="store_true")
+    parser.add_argument("--include-macos", action="store_true")
     args = parser.parse_args()
     if args.command == "version":
         value = version(windows_only=args.windows_only)
@@ -130,6 +131,6 @@ if __name__ == "__main__":
         collect(args.target, args.platform, windows_only=args.windows_only,
                 include_linux=args.include_linux)
     elif args.command == "publish":
-        publish(windows_only=args.windows_only, include_linux=args.include_linux)
+        publish(args.windows_only, args.include_linux, args.include_macos)
     else:
-        verify(windows_only=args.windows_only, include_linux=args.include_linux)
+        verify(args.windows_only, args.include_linux, args.include_macos)

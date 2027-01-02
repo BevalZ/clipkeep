@@ -87,8 +87,7 @@ public class StorageTest {
         android.database.sqlite.SQLiteDatabase db = store.getWritableDatabase();
         db.execSQL("INSERT INTO clips(content,preview,hash,bytes,favorite,pinned,updated,kind) SELECT content,preview,'legacy-long',bytes,1,1,9999999999999,kind FROM clips WHERE _id=?", new Object[]{id});
         long survivor = android.database.DatabaseUtils.longForQuery(db, "SELECT _id FROM clips WHERE hash='legacy-long'", null);
-        // Exercise the upgrade used by the previously signed 0.4.1 build.
-        db.setVersion(2); store.close(); store = new ClipStore(getContext());
+        store.close(); store = new ClipStore(getContext());
         List<ClipStore.Row> rows = store.list("", false, 0);
         assertEquals(1, rows.size()); assertEquals(survivor, rows.get(0).id);
         assertTrue(rows.get(0).favorite && rows.get(0).pinned);
@@ -197,6 +196,101 @@ public class StorageTest {
         store.toggle(id, true); store.clearHistory(); assertTrue(store.imageFile(id).exists());
         File file = store.imageFile(id); store.delete(id); assertFalse(file.exists());
         assertThrows(Exception.class, () -> store.saveImage(new byte[]{1,2,3}));
+    }
+    @Test public void oldDatabasesUpgradeWithGroupsAndKeepImages() throws Exception {
+        byte[] original = png();
+        for (int version : new int[]{2, 3}) {
+            long image = store.saveImage(original);
+            File file = store.imageFile(image);
+            String imageHash = store.list("图片", false, 0).get(0).hash;
+            store.close();
+            getContext().deleteDatabase("history.db");
+            android.database.sqlite.SQLiteDatabase db = getContext().openOrCreateDatabase("history.db", 0, null);
+            db.execSQL("CREATE TABLE clips (_id INTEGER PRIMARY KEY, content TEXT NOT NULL, preview TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, bytes INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL, kind INTEGER NOT NULL DEFAULT 0)");
+            db.execSQL("CREATE INDEX clips_loose_bytes ON clips(updated,_id,bytes) WHERE favorite=0 AND pinned=0");
+            db.execSQL("INSERT INTO clips VALUES(1,'旧文本','旧文本','old',9,1,1,100,0)");
+            db.execSQL("INSERT INTO clips VALUES(2,?,'[图片]',?,?,0,0,200,1)", new Object[]{file.getName(), imageHash, original.length});
+            db.setVersion(version); db.close();
+            store = new ClipStore(getContext());
+            assertEquals("旧文本", store.text(1));
+            assertTrue(store.list("", true, 0).get(0).pinned);
+            assertTrue(store.groups("").isEmpty());
+            assertEquals(0, store.list("", false, 0).get(0).groupId);
+            assertArrayEquals(original, store.imageBytes(2));
+            long folder = store.createGroup("历史图片", store.list("图片", false, 0).get(0));
+            store.clearHistory();
+            store.close(); store = new ClipStore(getContext());
+            assertEquals(4, store.getReadableDatabase().getVersion());
+            assertEquals(folder, store.list("图片", false, 0, folder).get(0).groupId);
+            assertArrayEquals(original, store.imageBytes(2));
+            assertEquals(2, store.saveImage(original));
+            store.deleteGroup(folder);
+            assertArrayEquals(original, store.imageBytes(2));
+            assertEquals(0, store.list("图片", false, 0).get(0).groupId);
+            store.clearHistory();
+            assertFalse(file.exists());
+        }
+    }
+    @Test public void groupMovesSearchAndCleanup() throws Exception {
+        long first = store.createGroup("  Inbox  ", null);
+        long second = store.createGroup("项目_%", null);
+        assertEquals(1, store.groups("_%").size());
+        assertEquals("Inbox", store.groups("INb").get(0).name);
+        assertThrows(IOException.class, () -> store.renameGroup(second, "inbox"));
+        assertThrows(IOException.class, () -> store.createGroup(" ", null));
+        assertThrows(IOException.class, () -> store.createGroup("cklan1://example", null));
+        store.renameGroup(second, "项目");
+        long id = store.save("100%_目标");
+        ClipStore.Row clip = store.list("", false, 0).get(0);
+        store.move(clip, first);
+        assertEquals(id, store.save("100%_目标"));
+        store.save("100%_其他");
+        assertEquals(1, store.list("%_", false, 0, first).size());
+        assertEquals(2, store.list("%_", false, 0).size());
+        store.move(clip, second);
+        assertTrue(store.list("", false, 0, first).isEmpty());
+        assertEquals(1, store.groups("项目").get(0).count);
+        assertEquals("项目", store.list("目标", false, 0).get(0).groupName);
+        long image = store.saveImage(png());
+        store.move(store.list("图片", false, 0).get(0), second);
+        store.getWritableDatabase().execSQL("UPDATE clips SET bytes=? WHERE group_id IS NOT NULL", new Object[]{ClipStore.DEFAULT_QUOTA});
+        store.save("ordinary");
+        assertEquals(4, store.list("", false, 0).size());
+        store.clearHistory();
+        assertEquals(2, store.list("", false, 0).size());
+        assertTrue(store.imageFile(image).isFile());
+        assertEquals("100%_目标", store.text(id));
+        store.move(clip, 0);
+        store.clearHistory();
+        assertEquals(1, store.list("", false, 0).size());
+        store.deleteGroup(second);
+        assertThrows(IOException.class, () -> store.move(store.list("", false, 0).get(0), second));
+        assertTrue(store.imageFile(image).isFile());
+        assertEquals(0, store.list("", false, 0).get(0).groupId);
+    }
+    @Test public void returnToGroupAfterInsertAndRejectStaleMoves() throws Exception {
+        long folder = store.createGroup("Project", null);
+        long target = store.save("100%_目标");
+        ClipStore.Row clip = store.list("", false, 0).get(0);
+        store.move(clip, folder);
+        store.save("100%_其他");
+        for (int i = 0; i < ClipStore.PAGE_SIZE; i++) {
+            store.save("100%_新 " + i);
+            store.move(store.list("", false, 0).get(0), folder);
+        }
+        store.getWritableDatabase().execSQL("UPDATE clips SET updated=123");
+        ClipStore.Page page = store.locate(target, "%_", false, folder);
+        assertEquals(80, page.offset);
+        assertEquals(target, page.rows.get(0).id);
+        assertEquals(1, page.rows.size());
+        store.move(clip, 0);
+        assertThrows(IOException.class, () -> store.locate(target, "%_", false, folder));
+        store.delete(target);
+        store.getWritableDatabase().execSQL("INSERT INTO clips(_id,content,preview,hash,bytes,updated) VALUES(?,'new','new','new',3,1)", new Object[]{target});
+        assertThrows(IOException.class, () -> store.move(clip, folder));
+        assertThrows(IOException.class, () -> store.createGroup("stale", clip));
+        assertTrue(store.groups("stale").isEmpty());
+        assertEquals(0, store.list("new", false, 0).get(0).groupId);
     }
     @Test public void testMigrationKeepsTextAndFlags() throws Exception {
         store.close(); getContext().deleteDatabase("history.db");

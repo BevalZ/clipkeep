@@ -1,3 +1,31 @@
+## 拾贴 ClipFerry v0.24.1 · 四端分组目录与 Android 组内搜索
+
+| 平台 | 下载 |
+| --- | --- |
+| Windows x64 | [安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-windows-x64-setup.exe) · [便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-windows-x64-portable.exe) |
+| Linux x64 | [deb](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-linux-x64.deb) · [AppImage](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-linux-x64.AppImage) |
+| macOS · Apple Silicon | [DMG](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-macos-arm64.dmg) · 仅 ad hoc 签名，未经 Apple 公证，系统可能阻止打开 |
+| Android 9 及以上 | [安装 APK](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-android.apk) · [商店分发 AAB](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-android.aab) · [签名信息](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/android-signature.txt) |
+
+下载后用 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/SHA256SUMS) 核对同名文件。
+
+### Android 上整理文字和图片
+
+1. 点「分组 → 新建分组」，或长按记录，选「移动到分组 → ＋ 新建分组并移入」。改选另一个分组会替换原归属，取消不会移动。
+2. 收起目录时搜组名，点开后只搜组内记录。点另一组可用相同关键词继续找。长按记录选「定位到历史记录」，看完上下文后点「返回搜索结果」回到原组。
+3. 长按组名可重命名或删除分组。删除分组会保留记录。普通清理和容量回收都会保留已分组、收藏或置顶的记录。
+
+APK 沿用原签名，覆盖升级时自动迁移旧数据库。分组只保存在本机，设备间传送文字和图片时不附带分组。
+
+### 桌面版
+
+Windows、Linux 和 macOS 共用分组目录，展开后可搜索，拖到高亮的目标分组后松开即可归组。Windows 保留 v0.24.0 的自定义 Combo。Windows 文件未作 Authenticode 签名。
+
+- **Linux**　在 X11 可从设置开启本机记录，选中内容复制后请手动粘贴。Wayland 和 XWayland 不支持后台记录、全局快捷键和模拟粘贴。
+- **macOS**　目标系统为 macOS 12 及以上的 Apple Silicon 机型。未使用 Developer ID 签名。默认关闭剪贴板记录和模拟粘贴，按需在设置中开启。模拟粘贴需要辅助功能权限。
+
+---
+
 ## 拾贴 ClipFerry v0.24.0 · 分组目录与自定义 Combo（Windows x64）
 
 **[下载安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.0/clipkeep-0.24.0-windows-x64-setup.exe)**　·　[下载便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.0/clipkeep-0.24.0-windows-x64-portable.exe)　·　[SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.24.0/SHA256SUMS)

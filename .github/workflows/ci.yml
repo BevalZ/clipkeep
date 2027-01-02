@@ -162,7 +162,7 @@ jobs:
       - name: Build and test Android
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
-      - name: Check history navigation on an isolated Android 15 emulator
+      - name: Check migration, groups and history on an isolated Android 15 emulator
         timeout-minutes: 12
         run: |
           if git diff --quiet HEAD^ HEAD -- android/app .github/workflows/ci.yml; then exit 0; fi
@@ -195,6 +195,12 @@ jobs:
           adb install -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           pkg=com.clipkeep.android
           tests=(
+            'StorageTest#testMigrationKeepsTextAndFlags'
+            'StorageTest#oldDatabasesUpgradeWithGroupsAndKeepImages'
+            'StorageTest#testStartupRepairHandlesMaximumTextWithoutLargeCursorWindow'
+            'StorageTest#groupMovesSearchAndCleanup'
+            'StorageTest#returnToGroupAfterInsertAndRejectStaleMoves'
+            'PreviewLifecycleTest#directoryMovesCancelSearchAndReturn'
             'StorageTest#locateImageAcrossPagesWithEqualTimestamps'
             'StorageTest#returnToFilteredPageAfterInsert'
             'StorageTest#testQuotaTrimmingAndDeletingImagesStillRemoveFiles'
