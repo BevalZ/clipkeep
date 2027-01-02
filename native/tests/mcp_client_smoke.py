@@ -24,6 +24,7 @@ ROOT = Path.home()
 DATA = ROOT / "data/com.clipkeep.clipboard"
 SOCKET = DATA / "mcp/clipferry.sock"
 DB = DATA / "clipkeep.db"
+SETTINGS = DATA / "settings.json"
 TOOL = "history_read_selected"
 TEXT = 'Offline sample "alpha"'
 OTHER = "Unselected example"
@@ -74,8 +75,11 @@ async def toggle(enabled):
     await until(lambda: SOCKET.is_socket() == enabled, "toggle endpoint")
     await activate("返回 (Esc)")
     if enabled:
+        assert SOCKET.stat().st_uid == SOCKET.parent.stat().st_uid == os.getuid()
         assert SOCKET.stat().st_mode & 0o777 == 0o600
         assert SOCKET.parent.stat().st_mode & 0o777 == 0o700
+    else:
+        assert not SOCKET.exists()
 
 
 def snapshot():
@@ -96,7 +100,7 @@ async def select_text():
 
 @asynccontextmanager
 async def connect(bridge):
-    params = StdioServerParameters(command=bridge, args=["--stdio", "--socket", str(SOCKET)])
+    params = StdioServerParameters(command=str(bridge), args=["--stdio", "--socket", str(SOCKET)])
     async with stdio_client(params) as pipes, ClientSession(*pipes) as client:
         init = await asyncio.wait_for(client.initialize(), 5)
         assert init.protocolVersion == "2025-11-25" and init.capabilities.tools
@@ -107,6 +111,54 @@ async def connect(bridge):
         assert tool.inputSchema["properties"]["limit"]["maximum"] == 10
         print("PASS initialize", init.protocolVersion, "initialized + tools/list", TOOL)
         yield client
+
+
+def frames(messages):
+    return b"".join(json.dumps({"jsonrpc": "2.0", **m}).encode() + b"\n" for m in messages)
+
+
+def check_handshake(bridge, protocol):
+    params = {"protocolVersion": protocol, "capabilities": {},
+              "clientInfo": {"name": "offline", "version": "1"}}
+    messages = [
+        {"id": 1, "method": "initialize", "params": params},
+        {"id": 2, "method": "tools/list"},
+        {"method": "notifications/initialized"},
+        {"id": 3, "method": "tools/list"},
+    ]
+    result = subprocess.run([bridge, "--stdio", "--socket", SOCKET], input=frames(messages),
+                            capture_output=True, check=True, timeout=5)
+    replies = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [r["id"] for r in replies] == [1, 2, 3]
+    assert replies[0]["result"]["protocolVersion"] == protocol
+    error = replies[1]["error"]
+    assert (error["code"], error["message"]) == (-32000, "not_initialized")
+    tool, = replies[2]["result"]["tools"]
+    assert tool["name"] == TOOL and tool["inputSchema"] and tool["outputSchema"]
+    print("PASS", protocol, "notification required, no reply, only read tool")
+
+
+async def check_legacy(bridge):
+    messages = [
+        {"id": 1, "method": "initialize", "params": {}},
+        {"id": 2, "method": "tools/call", "params": {"name": TOOL}},
+    ]
+    with subprocess.Popen([bridge, "--stdio", "--socket", SOCKET],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as client:
+        try:
+            client.stdin.write(frames(messages))
+            client.stdin.flush()
+            await activate("仅允许这一次")
+            out, _ = client.communicate(timeout=5)
+            assert client.returncode == 0
+        finally:
+            if client.poll() is None:
+                client.kill()
+    init, call = map(json.loads, out.splitlines())
+    assert init["result"]["protocolVersion"] == "2026-07-28"
+    item, = call["result"]["items"]
+    assert set(item) == {"itemRef", "text"} and item["text"] == TEXT
+    print("PASS legacy initialize, separate approval, result.items")
 
 
 async def expect_error(request, code, message):
@@ -160,19 +212,48 @@ def check_isolation():
     assert os.environ["XDG_RUNTIME_DIR"] == str(ROOT / "run")
     assert os.environ["GDK_BACKEND"] == "x11" and not os.getenv("WAYLAND_DISPLAY")
     assert [name for _, name in socket.if_nameindex()] == ["lo"]
-    assert not DATA.exists()
+    assert ROOT.stat().st_uid == os.getuid() and ROOT.stat().st_mode & 0o777 == 0o700
+    assert sys.argv[2] in ("installed", "reinstalled")
+    assert DATA.exists() == (sys.argv[2] == "reinstalled")
 
 
-async def run(app, bridge):
+@asynccontextmanager
+async def launch(app, label):
+    with process(app) as desktop:
+        await until(lambda: control(label), label, 18)
+        proc = Path("/proc") / str(desktop.pid)
+        executable = (proc / "exe").resolve(strict=True)
+        if app.suffix == ".AppImage":
+            env = (proc / "environ").read_bytes().split(b"\0")
+            assert os.fsencode(f"APPIMAGE={app}") in env
+            mount = executable.parents[2]
+            assert os.fsencode(f"APPDIR={mount}") in env and mount.is_mount()
+            assert executable == mount / "usr/bin/clipkeep"
+            print("PASS AppImage launcher, mounted usr/bin/clipkeep + sibling bridge")
+        else:
+            assert executable == app
+        bridge = executable.with_name("clipferry-mcp")
+        assert bridge.resolve(strict=True) == bridge and os.access(bridge, os.X_OK)
+        assert not executable.with_name("portable.flag").exists()
+        yield bridge
+        await activate("设置")
+        await activate("退出拾贴")
+        assert desktop.wait(timeout=8) == 0
+        if app.suffix == ".AppImage":
+            await until(lambda: not mount.is_mount(), "AppImage still mounted")
+    await until(lambda: not control(label), "stale desktop")
+
+
+async def run(app):
     DATA.mkdir(parents=True)
     # Capture two synthetic rows from the private X server, never from the host.
-    (DATA / "settings.json").write_text(json.dumps({"checkUpdateOnStart": False, "linuxLocalCapture": True}))
-    print("MCP Python SDK", version("mcp"), "isolated X11, network namespace, fresh profile")
-    with process(app) as desktop:
-        await until(lambda: control("还没有记录"), "empty history", 12)
+    SETTINGS.write_text(json.dumps({"checkUpdateOnStart": False, "linuxLocalCapture": True}))
+    async with launch(app, "还没有记录") as bridge:
         assert not SOCKET.exists() and not snapshot()
         offline(bridge)
         await toggle(True)
+        for protocol in ("2025-06-18", "2025-11-25"):
+            check_handshake(bridge, protocol)
         async with connect(bridge) as client:
             await read(client)
             await expect_error(client.call_tool("history_search", {"query": "fixture"}), -32602, "invalid_params")
@@ -199,22 +280,42 @@ async def run(app, bridge):
             await read(fresh)
             await select_text()
             await read(fresh, "仅允许这一次")
+        await check_legacy(bridge)
         assert snapshot() == before
-        await activate("设置")
-        await activate("退出拾贴")
-        assert desktop.wait(timeout=5) == 0
-    with process(app):
-        await until(lambda: control(TEXT), "restarted panel", 12)
+    async with launch(app, TEXT) as bridge:
         async with connect(bridge) as restarted:
             await read(restarted)
         assert snapshot() == before
         print("PASS restart keeps preference and data, forgets selection and approvals")
         await toggle(False)
         offline(bridge)
+    assert snapshot() == before
+
+
+async def reinstalled(app):
+    before = snapshot()
+    assert len(before) == 2 and json.loads(SETTINGS.read_text())["mcpEnabled"] is False
+    async with launch(app, TEXT) as bridge:
+        assert control(OTHER) and not SOCKET.exists()
+        offline(bridge)
+        await toggle(True)
+        async with connect(bridge) as client:
+            await read(client)
+            await select_text()
+            await read(client, "拒绝")
+        await toggle(False)
+        offline(bridge)
+    assert snapshot() == before
+    print("PASS reinstall keeps data and disabled setting, no selection or approval reused")
 
 
 if __name__ == "__main__":
     check_isolation()
-    with process("/usr/lib/at-spi2-registryd"), process("xfwm4", "--compositor=off"):
+    registry = next(p for p in (Path(d) / "at-spi2-registryd" for d in
+                    ["/usr/lib", "/usr/libexec", "/usr/lib/at-spi2-core"]) if p.is_file())
+    print("MCP Python SDK", version("mcp"), "isolated X11, network namespace,", sys.argv[2])
+    with process(registry), process("xfwm4", "--compositor=off"):
         time.sleep(.85)
-        asyncio.run(run(*sys.argv[1:]))
+        operation = run if sys.argv[2] == "installed" else reinstalled
+        asyncio.run(operation(Path(sys.argv[1])))
+    assert not SOCKET.exists() and json.loads(SETTINGS.read_text())["mcpEnabled"] is False
