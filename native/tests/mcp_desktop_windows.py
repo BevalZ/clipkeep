@@ -154,26 +154,34 @@ def capture(text):
         win32clipboard.CloseClipboard()
 
 
-async def select_text(text):
-    item = await until(lambda: control(text), "selected text")
+def point_to(item):
     rect = item.CurrentBoundingRectangle
-    assert rect.right > rect.left and rect.bottom > rect.top and not item.CurrentIsOffscreen
+    assert item.CurrentIsEnabled and not item.CurrentIsOffscreen
+    assert rect.right > rect.left and rect.bottom > rect.top
     point = ((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
     assert panel() and win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) == win32gui.GetForegroundWindow()
     win32api.SetCursorPos(point)
+
+
+def click():
+    assert panel()
+    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0)
+    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
+
+
+async def select_text(text):
+    point_to(await until(lambda: control(text), "selected text"))
     win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)
     try:
         await asyncio.sleep(.12)
-        assert panel()
-        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0)
-        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
+        click()
     finally:
         win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
     await activate("提供给本机 MCP")
     await activate("取消多选 (Esc)")
 
 
-async def quit_from_tray():
+async def quit_from_tray(process):
     # Deliver tray-icon 0.25.1's right-click notification only to the test app.
     trays = []
 
@@ -185,7 +193,17 @@ async def quit_from_tray():
     win32gui.EnumWindows(find_tray, None)
     tray, = trays
     win32gui.PostMessage(tray, 6002, 0, win32con.WM_RBUTTONUP)
-    await activate("退出拾贴")
+    await until(lambda: control("退出拾贴"), "tray menu")
+    await asyncio.sleep(.4)
+    point_to(control("退出拾贴"))
+    click()
+
+    def exited():
+        win32gui.PumpWaitingMessages()
+        return process.poll() is not None
+
+    await until(exited, "quit from tray", 12)
+    assert process.returncode == 0
 
 
 @asynccontextmanager
@@ -197,8 +215,7 @@ async def launch(app, label):
         await until(lambda: control(label), "foreground history ready", 30)
         print("PASS foreground WebView2 and isolated history")
         yield BRIDGE
-        await quit_from_tray()
-        assert process.wait(timeout=10) == 0
+        await quit_from_tray(process)
         await until(lambda: not endpoint(), "desktop exit removes marker")
         print("PASS tray exit, no endpoint")
     except BaseException:
