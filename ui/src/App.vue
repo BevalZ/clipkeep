@@ -103,7 +103,7 @@ const resultCountLabel = computed(() => {
   if (directoryRoot.value || resultsPending.value || historyError.value || paletteOpen.value) return "";
   if (searchState.value.clean && cleanSummary.value) return `待清理 ${cleanSummary.value.count} 条`;
   if (!query.value.trim()) return "";
-  return `${clips.value.length}${hasMore.value ? "+" : ""} 条`;
+  return `${historyOffset.value + clips.value.length}${hasMore.value ? "+" : ""} 条`;
 });
 const showBackToTop = ref(false);
 // Only mount visible rows and a small overscan; decoded thumbnails leave the DOM on scroll.

@@ -17,6 +17,8 @@ const LIST_LIMIT: i64 = 1000;
 /// Favorites, pinned, and grouped items are kept forever and don't count toward the size budget;
 /// only loose history is auto-trimmed.
 const KEEP_FOREVER: &str = "(favorite = 1 OR pinned = 1 OR group_id IS NOT NULL)";
+// Search also sees memberships retained when duplicate clips were merged.
+const EXTRA_GROUP: &str = "EXISTS (SELECT 1 FROM clip_extra_groups WHERE clip_id = clips.id)";
 /// Make the order indexes' implicit rowid tie-break explicit for pagination and lookup.
 const ORDER: &str = "ORDER BY pinned DESC, pinned_at DESC, updated_at DESC, id ASC";
 
@@ -1080,11 +1082,17 @@ fn build_query_filters(
             }
         }
     };
-    if parsed.favorite_only && !matches!(scope, Scope::Favorites) {
+    if parsed.favorite == Some(false) {
+        filters.push("favorite = 0".into());
+    } else if parsed.favorite == Some(true) && !matches!(scope, Scope::Favorites) {
         filters.push("favorite = 1".into());
         if matches!(scope, Scope::All) {
             order_index = "idx_clips_favorite_order";
         }
+    }
+    if let Some(grouped) = parsed.grouped {
+        let negate = if grouped { "" } else { "NOT " };
+        filters.push(format!("{negate}(group_id IS NOT NULL OR {EXTRA_GROUP})"));
     }
     if parsed.pinned_only {
         filters.push("pinned = 1".into());
@@ -1123,7 +1131,7 @@ fn build_query_filters(
         filters.push("note IS NOT NULL AND note <> ''".into());
     }
     let mut ocr_filters = Vec::new();
-    if matches!(scope, Scope::All) && !parsed.favorite_only {
+    if matches!(scope, Scope::All) && parsed.favorite != Some(true) {
         if parsed.template_only {
             order_index = "idx_clips_template_order";
         } else if parsed.note_only {
@@ -1231,7 +1239,7 @@ pub(crate) fn list_at_page(
         reference_ms,
     )?;
     if parsed.clean {
-        filters.push(format!("NOT {KEEP_FOREVER}"));
+        filters.push(format!("NOT ({KEEP_FOREVER} OR {EXTRA_GROUP})"));
     }
     let conditions = filters.join(" AND ");
     let where_clause = format!("WHERE {conditions}");
@@ -1390,7 +1398,7 @@ fn review_clean(
         "CASE WHEN kind='image' THEN content END"
     };
     let sql = format!(
-        "SELECT id, kind, size, updated_at, use_count, hash, {KEEP_FOREVER}, {body}, COALESCE(note,''),
+        "SELECT id, kind, size, updated_at, use_count, hash, ({KEEP_FOREVER} OR {EXTRA_GROUP}), {body}, COALESCE(note,''),
                 CASE WHEN kind='image' THEN (SELECT body FROM image_ocr WHERE clip_id=clips.id) END
          FROM clips WHERE {where_clause} ORDER BY id"
     );
@@ -1473,7 +1481,7 @@ pub fn clean_matching(
                 args,
                 ..
             } = build_query_filters(conn, scope, &parsed, now)?;
-            filters.push(format!("NOT {KEEP_FOREVER}"));
+            filters.push(format!("NOT ({KEEP_FOREVER} OR {EXTRA_GROUP})"));
             conn.execute(
                 &format!("DELETE FROM clips WHERE {}", filters.join(" AND ")),
                 rusqlite::params_from_iter(args),
@@ -2926,6 +2934,93 @@ mod tests {
         );
         assert_eq!(list(&conn, Scope::All, "/ocr").unwrap()[0].id, 2);
         assert_totals(&conn);
+    }
+
+    #[test]
+    fn status_filters_intersect_scopes_and_keywords_without_writing() {
+        let conn = mem();
+        conn.execute_batch(
+            "INSERT INTO clips(id,kind,content,hash,favorite,group_id,pinned,created_at,updated_at)
+             VALUES (1,'text','车票 上海','a',1,7,0,1,1),
+                    (2,'text','车票 北京','b',0,7,0,1,2),
+                    (3,'text','车票 广州','c',1,NULL,0,1,3),
+                    (4,'text','车票 深圳 /grouped','d',0,NULL,1,1,4),
+                    (5,'text','酒店 /unfav','e',0,NULL,0,1,5),
+                    (6,'text','机票','f',0,NULL,0,1,6);
+             INSERT INTO clip_extra_groups VALUES (1,8),(1,9),(6,8);
+             PRAGMA query_only=ON;",
+        )
+        .unwrap();
+        let ids = |scope, query: &str| {
+            list(&conn, scope, query)
+                .unwrap()
+                .into_iter()
+                .map(|clip| clip.id)
+                .collect::<Vec<_>>()
+        };
+        let all = |query: &str| ids(Scope::All, query);
+        assert_eq!(all("/grouped"), [6, 2, 1]);
+        assert_eq!(all("/ungrouped"), [4, 5, 3]);
+        assert_eq!(all("/fav"), [3, 1]);
+        assert_eq!(all("/unfav"), [4, 6, 5, 2]);
+        assert_eq!(all("/fav /grouped 车票"), [1]);
+        assert_eq!(all("/grouped /unfav 车票"), [2]);
+        assert_eq!(all("/ungrouped /fav 车票"), [3]);
+        assert_eq!(all("/unfav /ungrouped 车票"), [4]);
+        assert_eq!(all(" /STAR /favorite /group　车票 -北京"), [1]);
+        assert_eq!(all("/ungroup /UNFAVORITE /pin 车票"), [4]);
+        assert_eq!(all("/unfav /text //grouped"), [4]);
+        assert_eq!(all("//unfav"), [5]);
+        assert_eq!(all("酒店 /unfav"), [5]);
+        assert_eq!(ids(Scope::Favorites, "/ungrouped"), [3]);
+        assert_eq!(ids(Scope::Group(8), "/grouped /fav"), [1]);
+        assert_eq!(ids(Scope::Group(8), "/unfav"), [6]);
+        assert!(ids(Scope::Group(7), "/ungrouped").is_empty());
+        assert!(ids(Scope::Favorites, "/unfav").is_empty());
+        for query in [
+            "/fav /unfav",
+            "/unfav /star /unfav",
+            "/group /ungrouped",
+            "/ungroup /grouped",
+            "/fav /grouped 北京",
+        ] {
+            assert!(all(query).is_empty(), "{query}");
+        }
+        let preview = clean_page(&conn, Scope::All, "/unfav clean", 10).unwrap();
+        assert_eq!(preview.preview.summary.protected_count, 3);
+        assert_eq!(preview.preview.summary.count, 1);
+        assert_eq!(preview.rows[0].id, 5);
+        assert_eq!(all(""), [4, 6, 5, 3, 2, 1]);
+    }
+
+    #[test]
+    fn status_filters_apply_before_page_offsets_including_content_matchers() {
+        let conn = mem();
+        conn.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4012)
+             INSERT INTO clips(id,kind,content,hash,favorite,group_id,created_at,updated_at)
+             SELECT i,'text','https://example.org/ticket/'||i,'link-'||i,i%2,
+                    CASE WHEN i%4<2 THEN 7 END,1,i FROM n;
+             UPDATE clips SET delete_at=1 WHERE id=2;
+             UPDATE clips SET content='other' WHERE id=6;",
+        )
+        .unwrap();
+        for query in [
+            "/unfav /ungrouped /old ticket",
+            "/old /ungrouped /link /unfav ticket",
+        ] {
+            let page = |offset, limit| {
+                list_page(&conn, Scope::All, query, offset, limit)
+                    .unwrap()
+                    .into_iter()
+                    .map(|clip| clip.id)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(page(0, 2), [10, 14]);
+            assert_eq!(page(998, 2), [4002, 4006]);
+            assert_eq!(page(1000, 2), [4010]);
+            assert!(page(1001, 2).is_empty());
+        }
     }
 
     #[test]

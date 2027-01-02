@@ -44,7 +44,8 @@ mockIPC(async (cmd,args={}) => {
     if(query==='等一下') return new Promise(resolve=>qa.resume=()=>resolve([]));
     if(query.endsWith('暂时失败') && !qa.fixed) throw qa.readError || '磁盘暂不可用';
     if(qa.empty || query==='零命中' || (scope!=='all' && query!=='长列表')) return [];
-    const base = query==='长列表' ? (scope==='group' && groupId===9 ? 3000 : scope==='fav' ? 2000 : 1000) : 0;
+    const base = query==='/unfav /grouped 长列表' ? 4000
+      : query==='长列表' ? (scope==='group' && groupId===9 ? 3000 : scope==='fav' ? 2000 : 1000) : 0;
     const count = base ? 1210 : 9;
     return Array.from({length:Math.min(limit,Math.max(0,count-offset))},(_,i)=>row(base+offset+i+1));
   }
@@ -551,6 +552,10 @@ with sync_playwright() as p:
         assert search.evaluate('el=>el.clientWidth >= 100')
         press('ArrowRight')
         expect(option('图片文字')).to_be_focused()
+        press('ArrowUp')
+        expect(option('未分组')).to_be_focused()
+        press('ArrowDown')
+        expect(option('图片文字')).to_be_focused()
         press('ArrowDown')
         expect(option('备注')).to_be_focused()
         press('Shift+Tab')
@@ -607,8 +612,43 @@ with sync_playwright() as p:
     press('Space')
     check_closed('/pin //img  -旧')
 
-    # The menu must not compete with slash/tag completion or perform a row action.
     button('剪贴板').click()
+    search.fill('/unf')
+    press('Tab')
+    check_closed('/unfav ')
+    page.keyboard.insert_text('/gro')
+    press('Enter')
+    check_closed('/unfav /grouped ')
+    page.keyboard.insert_text('长列表')
+    expect(page.locator('.filter-chip')).to_have_text(['未收藏', '已分组'])
+    expect(page.locator('.search-count')).to_have_text('80+ 条')
+    deep(4000)
+    expect(page.locator('.search-count')).to_have_text('1210 条')
+    trigger.click()
+    expect(option('收藏')).to_be_disabled()
+    expect(option('未分组')).to_be_disabled()
+    option('已分组').click()
+    check_closed('/unfav 长列表')
+    expect(page.locator('.search-count')).to_have_text('9 条')
+    trigger.click()
+    option('未分组').click()
+    check_closed('/ungrouped /unfav 长列表')
+    trigger.click()
+    expect(option('已分组')).to_be_disabled()
+    press('Escape')
+    search.fill('/STAR /favorite /ungroup //unfav')
+    trigger.click()
+    expect(option('未收藏')).to_be_disabled()
+    expect(option('未分组')).to_have_attribute('aria-pressed', 'true')
+    option('收藏').click()
+    check_closed('/ungroup //unfav')
+    expect(page.locator('.filter-chip')).to_have_text(['未分组'])
+    button('清除搜索').click()
+    check_closed('')
+    expect(page.locator('.filter-chip')).to_have_count(0)
+    assert not page.evaluate('qa.calls.some(c=>["toggle_favorite","move_clip","batch_update","clean_clips","paste_clip"].includes(c.cmd))')
+
+    # The menu must not compete with slash/tag completion or perform a row action.
     search.fill('/img /fav 票')
     expect(page.locator('.item.selected')).to_be_visible()
     trigger.focus()

@@ -199,6 +199,7 @@ jobs:
             'StorageTest#oldDatabasesUpgradeWithGroupsAndKeepImages'
             'StorageTest#testStartupRepairHandlesMaximumTextWithoutLargeCursorWindow'
             'StorageTest#groupMovesSearchAndCleanup'
+            'StorageTest#statusFiltersIntersectScopesKeywordsAndEscapes'
             'StorageTest#returnToGroupAfterInsertAndRejectStaleMoves'
             'PreviewLifecycleTest#directoryMovesCancelSearchAndReturn'
             'StorageTest#locateImageAcrossPagesWithEqualTimestamps'

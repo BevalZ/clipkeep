@@ -67,7 +67,7 @@ pub enum Sort {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ParsedQuery<'a> {
     pub kind: Option<KindFilter>,
-    /// True when mutually exclusive kind filters are combined (e.g. `/img /text` or `/img /link`).
+    /// True when mutually exclusive filters are combined (e.g. `/img /text` or `/fav /unfav`).
     pub impossible: bool,
     pub pinned_only: bool,
     pub template_only: bool,
@@ -75,7 +75,8 @@ pub struct ParsedQuery<'a> {
     pub ocr_only: bool,
     pub app: Option<&'a str>,
     pub sort: Sort,
-    pub favorite_only: bool,
+    pub favorite: Option<bool>,
+    pub grouped: Option<bool>,
     pub larger_than: Option<i64>,
     pub smaller_than: Option<i64>,
     /// True when a clean action (`clean` or `/clean`) follows at least one filter command.
@@ -92,7 +93,8 @@ impl ParsedQuery<'_> {
             || self.template_only
             || self.note_only
             || self.app.is_some()
-            || self.favorite_only
+            || self.favorite.is_some()
+            || self.grouped.is_some()
             || self.larger_than.is_some()
             || self.smaller_than.is_some()
             || !self.content_filters.is_empty()
@@ -123,7 +125,8 @@ enum Command {
     Template,
     Note,
     Ocr,
-    Favorite,
+    Favorite(bool),
+    Grouped(bool),
     App,
     Order(Sort),
     LargerThan(i64),
@@ -205,7 +208,18 @@ pub fn parse_query(raw: &str) -> ParsedQuery<'_> {
                 parsed.impossible |= parsed.note_only;
             }
             Command::Pinned => parsed.pinned_only = true,
-            Command::Favorite => parsed.favorite_only = true,
+            Command::Favorite(value) => {
+                parsed.impossible |= parsed
+                    .favorite
+                    .replace(value)
+                    .is_some_and(|old| old != value);
+            }
+            Command::Grouped(value) => {
+                parsed.impossible |= parsed
+                    .grouped
+                    .replace(value)
+                    .is_some_and(|old| old != value);
+            }
             Command::LargerThan(bytes) => parsed.larger_than = parsed.larger_than.max(Some(bytes)),
             Command::SmallerThan(bytes) => {
                 parsed.smaller_than = Some(parsed.smaller_than.unwrap_or(i64::MAX).min(bytes));
@@ -259,7 +273,10 @@ fn parse_command_token(token: &str) -> Option<Command> {
         "note" => Some(Command::Note),
         "ocr" => Some(Command::Ocr),
         "pin" => Some(Command::Pinned),
-        "fav" | "star" => Some(Command::Favorite),
+        "fav" | "star" | "favorite" => Some(Command::Favorite(true)),
+        "unfav" | "unfavorite" => Some(Command::Favorite(false)),
+        "grouped" | "group" => Some(Command::Grouped(true)),
+        "ungrouped" | "ungroup" => Some(Command::Grouped(false)),
         "clean" => Some(Command::Clean),
         "key" | "token" | "secret" => Some(Command::Content(ContentFilter::Key)),
         "link" | "url" => Some(Command::Content(ContentFilter::Link)),
@@ -1406,7 +1423,7 @@ mod tests {
         assert_eq!(p.keyword, "截图");
 
         let p = parse_query("/fav /link github.com");
-        assert!(p.favorite_only);
+        assert_eq!(p.favorite, Some(true));
         assert_eq!(p.content_filters, vec![ContentFilter::Link]);
         assert_eq!(p.keyword, "github.com");
 

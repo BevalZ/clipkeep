@@ -195,18 +195,43 @@ final class ClipStore extends SQLiteOpenHelper {
         return new Page(offset, rows);
     }
 
+    private static boolean separator(char c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '\u0085';
+    }
+    // Read whole commands only at the start. The rest stays one literal Android search term.
+    private static String keyword(String query, Set<String> filters) {
+        int start = 0;
+        commands: while (start < query.length()) {
+            while (start < query.length() && separator(query.charAt(start))) start++;
+            if (query.startsWith("//", start)) return query.substring(start + 1);
+            if (!query.startsWith("/", start)) break;
+            int end = start + 1;
+            while (end < query.length() && !separator(query.charAt(end))) end++;
+            switch (query.substring(start, end).toLowerCase(Locale.ROOT)) {
+                case "/fav": case "/star": case "/favorite": filters.add("favorite=1"); break;
+                case "/unfav": case "/unfavorite": filters.add("favorite=0"); break;
+                case "/grouped": case "/group": filters.add("group_id IS NOT NULL"); break;
+                case "/ungrouped": case "/ungroup": filters.add("group_id IS NULL"); break;
+                default: break commands;
+            }
+            start = end;
+        }
+        return filters.isEmpty() ? query : query.substring(start);
+    }
     private static String filter(String query, boolean favorites, long groupId, List<String> args) {
-        String where = favorites ? "favorite=1" : "1=1";
+        Set<String> filters = new LinkedHashSet<>();
+        String term = keyword(query, filters);
+        if (favorites) filters.add("favorite=1");
         if (groupId > 0) {
-            where += " AND group_id=?";
+            filters.add("group_id=?");
             args.add(Long.toString(groupId));
         }
-        if (!query.isEmpty()) {
-            where += " AND (content LIKE ? ESCAPE '\\' OR (kind=1 AND preview LIKE ? ESCAPE '\\'))";
-            String pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        if (!term.isEmpty()) {
+            filters.add("(content LIKE ? ESCAPE '\\' OR (kind=1 AND preview LIKE ? ESCAPE '\\'))");
+            String pattern = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
             args.add(pattern); args.add(pattern);
         }
-        return where;
+        return filters.isEmpty() ? "1=1" : String.join(" AND ", filters);
     }
     synchronized List<Row> list(String query, boolean favorites, int offset) {
         return list(query, favorites, offset, 0);

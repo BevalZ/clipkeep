@@ -7,7 +7,7 @@
 <p align="center"><strong>找回刚复制的内容，把常用资料分组，或把截图发到手机。</strong></p>
 <p align="center">Windows · Linux · Android　｜　历史保存在本机，无需注册账号</p>
 <p align="center">
-  <a href="#开始使用">下载 v0.24.1</a>　·　
+  <a href="#开始使用">下载 v0.25.0</a>　·　
   <a href="#图解常用功能">看图上手</a>　·　
   <a href="GUIDE.md#常用快捷键">快捷键</a>　·　
   <a href="GUIDE.md">详细指南</a>　·　
@@ -24,32 +24,42 @@
 
 | 平台 | 下载 | 第一次使用 |
 | --- | --- | --- |
-| **Windows x64** | [安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-windows-x64-setup.exe) · [便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-windows-x64-portable.exe) | 复制两段文字，回到输入框按 `Win+V`，点第一段即可粘贴。安装版支持应用内更新。 |
-| **Linux x64** | [deb](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-linux-x64.deb) · [AppImage](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-linux-x64.AppImage) | 在 X11 的设置中开启本机记录。选中内容复制后，切回目标窗口手动粘贴。 |
-| **Android 9 及以上** | [安装 APK](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-android.apk) | 复制后点「粘贴保存」，也可从其他应用分享给拾贴。点记录复制，长按打开操作菜单。 |
+| **Windows x64** | [安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-windows-x64-setup.exe) · [便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-windows-x64-portable.exe) | 复制两段文字，回到输入框按 `Win+V`，点第一段即可粘贴。安装版支持应用内更新。 |
+| **Linux x64** | [deb](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-linux-x64.deb) · [AppImage](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-linux-x64.AppImage) | 在 X11 的设置中开启本机记录。选中内容复制后，切回目标窗口手动粘贴。 |
+| **Android 9 及以上** | [安装 APK](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-android.apk) | 复制后点「粘贴保存」，也可从其他应用分享给拾贴。点记录复制，长按打开操作菜单。 |
 
 **平台差异**　Windows 需要 WebView2，启动时会请求管理员权限，当前程序未作 Authenticode 签名。Linux 的 Wayland 和 XWayland 会话可在前台复制，暂不支持后台记录、全局快捷键和模拟粘贴。macOS 暂未提供正式下载。
 
 <details>
 <summary>核对下载文件、Android 签名和升级方式</summary>
 
-从[本版发布页](https://github.com/BevalZ/clipkeep/releases/tag/v0.24.1)下载 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/SHA256SUMS)。在下载目录运行对应命令，逐位比对同名文件的摘要，忽略大小写。摘要不一致时请勿运行。
+从[本版发布页](https://github.com/BevalZ/clipkeep/releases/tag/v0.25.0)下载 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/SHA256SUMS)。在下载目录运行对应命令，逐位比对同名文件的摘要，忽略大小写。摘要不一致时请勿运行。
 
 ```powershell
-Get-FileHash .\clipkeep-0.24.1-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\clipkeep-0.25.0-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ```sh
-sha256sum clipkeep-0.24.1-linux-x64.AppImage
+sha256sum clipkeep-0.25.0-linux-x64.AppImage
 ```
 
-其他文件请替换命令中的文件名。便携版更新时先退出程序。Android 沿用原签名，可直接覆盖安装，旧记录自动迁移。[签名指纹](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/android-signature.txt) · [商店分发用 AAB](https://github.com/BevalZ/clipkeep/releases/download/v0.24.1/clipkeep-0.24.1-android.aab)
+其他文件请替换命令中的文件名。便携版更新时先退出程序。Android 沿用原签名，可直接覆盖安装，旧记录自动迁移。[签名指纹](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/android-signature.txt) · [商店分发用 AAB](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-android.aab)
 
 </details>
 
 ## 图解常用功能
 
-[分组](#把卡片放进分组) · [查找上下文](#查看前后复制过什么) · [拆分和组合](#拆出一段文字或连续填表) · [图片识别](#从截图里找文字) · [备注和模板](#给常用内容加备注和模板) · [多选和清理](#多选和清理) · [设备互传](#在电脑和手机之间传送) · [隐私和备份](#数据备份与升级)
+[状态筛选](#按收藏和分组状态查找) · [分组](#把卡片放进分组) · [查找上下文](#查看前后复制过什么) · [拆分和组合](#拆出一段文字或连续填表) · [图片识别](#从截图里找文字) · [备注和模板](#给常用内容加备注和模板) · [多选和清理](#多选和清理) · [设备互传](#在电脑和手机之间传送) · [隐私和备份](#数据备份与升级)
+
+### 按收藏和分组状态查找
+
+Windows、Linux 和 Android 都能在搜索框输入 `/fav`（已收藏）、`/unfav`（未收藏）、`/grouped`（已分组）或 `/ungrouped`（未分组）。先写条件，再写关键词。例如 `/unfav /grouped 车票` 只找已分组但未收藏的车票。
+
+| 桌面版点「筛选」勾选条件 | 只保留同时符合条件的记录 |
+| :---: | :---: |
+| ![快速筛选中已勾选未收藏和已分组](assets/screenshots/clipferry-status-quick.png) | ![用两个状态和关键词车票找到四条记录](assets/screenshots/clipferry-status-results.png) |
+
+只想整理还没归组的收藏？输入 `/fav /ungrouped`。清空搜索即可恢复当前列表，原记录的收藏和分组都不会改变。[更多组合与别名](GUIDE.md#按收藏和分组筛选)
 
 ### 把卡片放进分组
 

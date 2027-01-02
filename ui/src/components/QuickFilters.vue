@@ -25,15 +25,20 @@ function navigate(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return;
   const { key } = event;
   const count = options.value.length;
+  const last = count - 1;
   let index = focused.value;
   switch (key) {
-    case "ArrowUp": index -= 2; break;
-    case "ArrowDown": index += 2; break;
+    case "ArrowUp":
+      // Wrap within the same column even when the last row has only one button.
+      if (index >= 2) index -= 2;
+      else index = last % 2 === index ? last : last - 1;
+      break;
+    case "ArrowDown": index = index + 2 < count ? index + 2 : index % 2; break;
     case "ArrowLeft": index--; break;
     case "ArrowRight": index++; break;
     case "Tab": index += event.shiftKey ? -1 : 1; break;
     case "Home": index = 0; break;
-    case "End": index = count - 1; break;
+    case "End": index = last; break;
     default: return;
   }
   event.preventDefault();
@@ -75,6 +80,11 @@ function navigate(event: KeyboardEvent) {
 .menu-label span { font-weight: 400; }
 .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
 .menu-row { gap: 5px; min-height: 32px; padding: 5px 7px; }
+.menu-row:last-child:nth-child(odd) { grid-column: 1 / -1; }
+@media (max-height: 410px) {
+  .menu-row { min-height: 28px; padding-block: 3px; }
+  .choices { row-gap: 2px; }
+}
 .menu-row[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .menu-row[aria-pressed=true] svg { color: inherit; }
 .menu-row[aria-disabled=true] { color: var(--muted); background: transparent; cursor: not-allowed; }

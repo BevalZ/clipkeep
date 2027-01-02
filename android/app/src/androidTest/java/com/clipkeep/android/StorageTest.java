@@ -280,6 +280,50 @@ public class StorageTest {
         assertTrue(store.imageFile(image).isFile());
         assertEquals(0, store.list("", false, 0).get(0).groupId);
     }
+    private void assertMatches(String query, long... expected) {
+        List<ClipStore.Row> rows = store.list(query, false, 0);
+        assertEquals(query, expected.length, rows.size());
+        for (int i = 0; i < expected.length; i++) assertEquals(query, expected[i], rows.get(i).id);
+    }
+    @Test public void statusFiltersIntersectScopesKeywordsAndEscapes() throws Exception {
+        long folder = store.createGroup("/grouped", null);
+        long a = store.save("车票 上海");
+        long b = store.save("车票 北京");
+        long c = store.save("车票 广州");
+        long d = store.save("车票 深圳 /grouped");
+        long other = store.save("酒店 /unfav");
+        store.move(store.list("上海", false, 0).get(0), folder);
+        store.move(store.list("北京", false, 0).get(0), folder);
+        store.toggle(a, true);
+        store.toggle(c, true);
+        store.toggle(d, false);
+        store.getWritableDatabase().execSQL("UPDATE clips SET updated=123");
+        assertMatches("/fav", c, a);
+        assertMatches("/unfav", d, other, b);
+        assertMatches("/grouped", b, a);
+        assertMatches("/ungrouped", d, other, c);
+        assertMatches("/grouped /fav 车票", a);
+        assertMatches("/unfav /grouped 车票", b);
+        assertMatches("/fav /ungrouped 车票", c);
+        assertMatches("/ungrouped /unfav 车票", d);
+        assertMatches(" /STAR /favorite /group　车票", a);
+        assertMatches("/ungroup /UNFAVORITE /unfav 车票", d);
+        assertMatches("/unfav //grouped", d);
+        assertMatches("//unfav", other);
+        assertMatches("酒店 /unfav", other);
+        assertMatches("/fav /unfav");
+        assertMatches("/ungrouped /group");
+        assertMatches("/grouped /fav 北京");
+        assertTrue(store.list("/unfav", true, 0).isEmpty());
+        assertTrue(store.list("/ungrouped", false, 0, folder).isEmpty());
+        assertEquals(b, store.list("/unfav", false, 0, folder).get(0).id);
+        assertEquals(1, store.groups("/grouped").size());
+        assertMatches("", d, other, c, b, a);
+        assertEquals(2, store.groups("").get(0).count);
+        assertTrue(store.list("", false, 0).get(0).pinned);
+        long image = store.saveImage(png());
+        assertMatches("/unfav /ungrouped 图片", image);
+    }
     @Test public void returnToGroupAfterInsertAndRejectStaleMoves() throws Exception {
         long folder = store.createGroup("Project", null);
         long target = store.save("100%_目标");
@@ -296,7 +340,21 @@ public class StorageTest {
         assertEquals(80, page.offset);
         assertEquals(target, page.rows.get(0).id);
         assertEquals(1, page.rows.size());
+        String query = "/grouped /unfav 100%_";
+        store.save("100xx");
+        store.toggle(store.save("100%_收藏"), true);
+        store.move(store.list("收藏", false, 0).get(0), folder);
+        store.move(store.list("100xx", false, 0).get(0), folder);
+        List<ClipStore.Row> first = store.list(query, false, 0);
+        List<ClipStore.Row> second = store.list(query, false, ClipStore.PAGE_SIZE);
+        assertEquals(81, first.size());
+        assertEquals(target, first.get(80).id);
+        assertEquals(1, second.size());
+        assertEquals(target, second.get(0).id);
+        assertEquals(80, store.locate(target, query, false, folder).offset);
+        assertTrue(store.list(query, false, 160).isEmpty());
         store.move(clip, 0);
+        assertThrows(IOException.class, () -> store.locate(target, query, false));
         assertThrows(IOException.class, () -> store.locate(target, "%_", false, folder));
         store.delete(target);
         store.getWritableDatabase().execSQL("INSERT INTO clips(_id,content,preview,hash,bytes,updated) VALUES(?,'new','new','new',3,1)", new Object[]{target});

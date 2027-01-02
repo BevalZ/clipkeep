@@ -1,3 +1,32 @@
+## 拾贴 ClipFerry v0.25.0 · Windows、Linux 和 Android 收藏与分组筛选
+
+| 平台 | 下载 |
+| --- | --- |
+| Windows x64 | [安装版](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-windows-x64-setup.exe) · [便携版](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-windows-x64-portable.exe) |
+| Linux x64 | [deb](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-linux-x64.deb) · [AppImage](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-linux-x64.AppImage) |
+| Android 9 及以上 | [安装 APK](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-android.apk) · [商店分发 AAB](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/clipkeep-0.25.0-android.aab) · [签名信息](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/android-signature.txt) |
+
+macOS 暂缓发布，本版不含 DMG。下载后用 [SHA256SUMS](https://github.com/BevalZ/clipkeep/releases/download/v0.25.0/SHA256SUMS) 核对同名文件。
+
+### 组合筛选记录
+
+在 Windows、Linux 和 Android 的搜索框里，先写指令，再写关键词。可以单独使用，也可以把两个状态放在一起，顺序不限。
+
+| 想找的记录 | 输入示例 |
+| --- | --- |
+| 已收藏、已分组 | `/fav /grouped` |
+| 已收藏、未分组 | `/fav /ungrouped` |
+| 未收藏、已分组，含「车票」 | `/unfav /grouped 车票` |
+| 未收藏、未分组，含「发票」 | `/unfav /ungrouped 发票` |
+
+- 筛选保留当前收藏或分组范围，不改变记录。置顶和收藏各自独立。要查找字面文字 `/grouped`，输入 `//grouped`。
+- 桌面版可以点「筛选」选择条件。修复搜索结果超过 1,000 条时，滚到最后仍只显示 1,000 条的问题。
+- Android 按相同条件翻页。定位到历史记录再返回时，会恢复原来的筛选和选中项。
+
+APK 沿用原签名，可覆盖安装。Windows 文件未作 Authenticode 签名。Linux 复制后请手动粘贴。
+
+---
+
 ## 拾贴 ClipFerry v0.24.1 · Windows、Linux 和 Android 分组目录与组内搜索
 
 | 平台 | 下载 |

@@ -243,7 +243,7 @@ public final class MainActivity extends Activity {
         clearHistory.setVisibility(history ? View.VISIBLE : View.GONE);
         pages.setVisibility(scope == DIRECTORY ? View.GONE : View.VISIBLE);
         String hint = history ? "搜索剪贴板历史" : scope == DIRECTORY ? "搜索分组名称" : "搜索组内记录";
-        search.setHint(hint);
+        search.setHint(history ? hint + "，如 /unfav /grouped" : hint);
         search.setContentDescription(hint);
         refreshStatus();
     }

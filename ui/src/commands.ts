@@ -3,6 +3,8 @@ export type CommandIconName =
   | "file-text"
   | "pin"
   | "star"
+  | "star-off"
+  | "folder"
   | "palette"
   | "key"
   | "link"
@@ -297,11 +299,38 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   },
   {
     cmd: "/fav",
-    aliases: ["/star"],
+    aliases: ["/star", "/favorite"],
     label: "收藏",
     description: "仅收藏条目",
     example: "/fav /link",
     icon: "star",
+    group: "type",
+  },
+  {
+    cmd: "/unfav",
+    aliases: ["/unfavorite"],
+    label: "未收藏",
+    description: "只看未收藏的记录，含未收藏的置顶项",
+    example: "/unfav /grouped 发票",
+    icon: "star-off",
+    group: "type",
+  },
+  {
+    cmd: "/grouped",
+    aliases: ["/group"],
+    label: "已分组",
+    description: "属于至少一个分组的记录",
+    example: "/grouped /fav",
+    icon: "folder-open",
+    group: "type",
+  },
+  {
+    cmd: "/ungrouped",
+    aliases: ["/ungroup"],
+    label: "未分组",
+    description: "尚未加入任何分组的记录",
+    example: "/ungrouped 发票",
+    icon: "folder",
     group: "type",
   },
 ];
@@ -525,15 +554,22 @@ export function quickFilterBlock(query: string, state: SearchState): string {
   return state.pending ? "请先补全指令，或用 // 搜索以 / 开头的文字" : "";
 }
 
-const QUICK_FILTERS = ["/img", "/ocr", "/text", "/note", "/link", "/template", "/fav", "/pin"]
+const QUICK_FILTERS = ["/img", "/ocr", "/text", "/note", "/link", "/template",
+  "/fav", "/unfav", "/grouped", "/ungrouped", "/pin"]
   .map(cmd => STATIC_LOOKUP.get(cmd)!);
+
+const OPPOSITE = new Map([
+  ["/fav", "/unfav"], ["/unfav", "/fav"],
+  ["/grouped", "/ungrouped"], ["/ungrouped", "/grouped"],
+]);
 
 function isTextFilter(cmd: string) {
   return cmd === "/text" || cmd === "/template" || cmd === "/color" || STATIC_LOOKUP.get(cmd)?.group === "content";
 }
 
 function conflicts(a: string, b: string) {
-  return ((a === "/img" || a === "/ocr") && isTextFilter(b)) ||
+  return OPPOSITE.get(a) === b ||
+    ((a === "/img" || a === "/ocr") && isTextFilter(b)) ||
     ((b === "/img" || b === "/ocr") && isTextFilter(a)) ||
     (a === "/note" && b === "/ocr") || (a === "/ocr" && b === "/note");
 }
@@ -555,8 +591,12 @@ export function quickFilterOptions(query: string, state: SearchState) {
 export function filterSuggestions(state: SearchState): SlashCommand[] {
   if (!state.pending) return [];
   const needle = state.pending.text.toLowerCase();
-  const activeSet = new Set(state.active.map((t) => t.canonical));
-  const pool = SLASH_COMMANDS.filter((item) => item.template || !activeSet.has(item.cmd));
+  const excluded = new Set(state.active.map((t) => t.canonical));
+  for (const token of state.active) {
+    const opposite = OPPOSITE.get(token.canonical);
+    if (opposite) excluded.add(opposite);
+  }
+  const pool = SLASH_COMMANDS.filter((item) => item.template || !excluded.has(item.cmd));
   if (!state.active.length && !state.clean) pool.push(DEDUP_COMMAND);
   if (hasFilter(state.active) && !state.clean) {
     pool.push(CLEAN_COMMAND);
