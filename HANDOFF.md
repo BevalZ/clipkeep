@@ -1,6 +1,6 @@
 # 拾贴 ClipFerry 项目交接
 
-更新于 2027-01-02（UTC）。[P4 Windows 短测](#p4-windows-短测)已完成，唤起仍有退化风险。[P6 列表查询与正文匹配](#p6-列表查询与正文匹配)已完成。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
+更新于 2027-01-02（UTC）。[Windows 粘贴 Combo](#windows-粘贴-combo)已通过隔离实窗验证，未发布。[P4 Windows 短测](#p4-windows-短测)已完成，唤起仍有退化风险。[P6 列表查询与正文匹配](#p6-列表查询与正文匹配)已完成。Windows x64 [v0.22.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.22.0) 已正式发布，[公开下载与 Windows 实窗核验](#v0220-正式发布核验)通过。[P3 设置页更新、运行中覆盖与回退](#p3-windows-设置页更新与运行中覆盖)均通过。Android 保持 [v0.15.0](https://github.com/BevalZ/clipkeep/releases/tag/v0.15.0)。[图片翻页与更新说明](README.md#windows-v0220--图片翻页与更新说明) · [更新内容](RELEASE_NOTES.md) · [一键清除重复](#n2-补充--桌面版一键清除重复)
 
 ## 后续会话的开发与验证方式
 
@@ -9,6 +9,16 @@
 小步快走。先列出步骤和顺序，每步只做一项明确改动，写完立即做一次短验证，通过后再继续。每完成一步就在终端输出一行，列出步名、改动、验证结果数字和剩余步数。遇到阻塞立即在终端说明原因。中断后先核对后台进程、工作区和已落盘结果，保留已完成的工作。
 
 仓内已记录的长测命令仅供追溯。P4 阶段 1 的五场景百轮长测已按负责人指令提前终止，保留已采集数据，不续跑或补齐。文本、图片、已保存图片文字、设置各有两组完整对照，托盘仅有一组。托盘第二组基线只记录到第 10 轮，候选未测。
+
+## Windows 粘贴 Combo
+
+2027-01-02 UTC。负责人确认按住 Ctrl 连按两次 V 后自动粘贴整组。本轮只推 main 跟 CI，保持 0.22.0，不打标签、不发版。[使用说明](README.md)见 README 的「粘贴 Combo」条目。Windows 主面板清空搜索后点 Combo，选 2–32 条，支持跨搜索保留点选顺序、拖拽、上下移动和移除。Tab、Space 或不插入只用于两条记录之间。原有逐条顺序粘贴保留。
+
+- 组合只在内存待用，确认后关面板，重开取消。Windows 现有按键钩子区分单击、长按重复和 350 ms 内的两次独立 V，忽略自身回送。独立线程检查条目版本、前台窗口、修饰键和剪贴板变化。仅 Tab 允许在同一窗口重新取得焦点控件。组合触发一次即失效，最后一条留在剪贴板。
+- Rust 双击识别 3/3，前端类型检查与构建通过。Chromium 340×380 模拟 IPC 通过搜索、顺序、拖拽、移动、移除、过期、确认、清空和 Esc 9 项及原剪贴板操作回归。Windows 构建、定向单测及 Clippy 通过。
+- [隔离 QA 分支 `a9784d1`](https://github.com/BevalZ/clipkeep/tree/a9784d13ac11be05cc1008ae0d4c12c1d2c038ec/native/tests)的 [Windows 实窗作业](https://github.com/BevalZ/clipkeep/actions/runs/53292432628)通过。合成文本乱序点选后通过箭头改序，真实 WebView2 和原生 EDIT 控件验证单按、长按重复、连按、三种切换、末尾无附加键、一次性消费及重开取消。拖拽由浏览器回归覆盖。测试脚本和工作流仅在隔离分支。
+- 第一次 QA 的调试端口连接失败，改用应用内探针。第二次向两个框送三条，Tab 绕回第一格后覆盖内容，另有探针被 Cargo 当成独立测试的问题。最终用三个框核对三个值，并把探针移出 Cargo 独立测试范围。目标软件的焦点顺序和异步读取速度无法保证，未覆盖所有表单、物理键盘、图片或模板组合实窗。
+- 前一项 P4 证据提交 [`c619ec1`](https://github.com/BevalZ/clipkeep/commit/c619ec16f0f526019aee89f2ead00016d0827451) 的 [push CI](https://github.com/BevalZ/clipkeep/actions/runs/53289396368) 首轮 4 项通过，macOS 前两次未分配到运行器，均执行 0 步，已单独跟进。
 
 ## P6 列表查询与正文匹配
 

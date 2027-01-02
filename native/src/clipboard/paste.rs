@@ -26,6 +26,10 @@ pub struct Guard {
 }
 
 impl Guard {
+    pub fn sequence(&self) -> u32 {
+        self.sequence
+    }
+
     pub fn check(&self) -> Result<(), String> {
         let owner = unsafe { GetClipboardOwner() };
         let sequence = unsafe { GetClipboardSequenceNumber() };
@@ -100,6 +104,7 @@ impl Format {
 pub struct Writer {
     owner: HWND,
     action: focus::Action,
+    combo: Option<(u64, u32)>,
 }
 
 impl Writer {
@@ -109,7 +114,16 @@ impl Writer {
         if owner.is_null() {
             return Err(focus::CANCELLED.into());
         }
-        Ok(Self { owner, action })
+        Ok(Self {
+            owner,
+            action,
+            combo: None,
+        })
+    }
+
+    pub fn for_combo(mut self, ticket: u64, sequence: u32) -> Self {
+        self.combo = Some((ticket, sequence));
+        self
     }
 
     fn write(
@@ -122,6 +136,17 @@ impl Writer {
         // A new popup may have superseded slow image work or a clipboard retry.
         if !focus::current(self.action) {
             return Err(focus::CANCELLED.into());
+        }
+        if let Some((ticket, sequence)) = self.combo {
+            if sequence != unsafe { GetClipboardSequenceNumber() } {
+                return Err(CHANGED.into());
+            }
+            if !crate::win::combo::running(ticket)
+                || !focus::target_focused(self.action)?
+                || !focus::modifiers_released()
+            {
+                return Err(focus::CANCELLED.into());
+            }
         }
         if unsafe { EmptyClipboard() } == 0 {
             return Err(WRITE_FAILED.into());

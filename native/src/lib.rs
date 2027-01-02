@@ -24,6 +24,8 @@ mod mac_paste;
 pub mod mcp;
 mod mcp_history;
 mod ocr;
+#[cfg(windows)]
+mod paste_combo;
 #[cfg(any(windows, test))]
 mod paste_files;
 #[cfg(windows)]
@@ -3342,6 +3344,7 @@ fn show_main(app: &AppHandle) {
         return;
     }
     PASTE_SEQUENCE.store(false, Ordering::Relaxed);
+    paste_combo::cancel();
     win::log_diagnostic("show-main-begin");
     let preserve_editor = focus::begin_session();
     hide_tray_menu_window(app);
@@ -4042,6 +4045,8 @@ pub fn run() {
             copy_clip,
             hide_window,
             set_paste_sequence,
+            #[cfg(windows)]
+            paste_combo::arm_paste_combo,
             get_rename_safe_mode,
             open_release_page,
             open_external_url,
