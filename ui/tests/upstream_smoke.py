@@ -333,6 +333,55 @@ def luminance(rgb):
     return sum(weight * linear(c / 255) for weight, c in zip((.2126, .7152, .0722), rgb))
 
 
+def check_delete_contrast(page, event):
+    page.locator('.search input').press('Delete')
+    dialog = page.locator('.delete-confirm-modal')
+    confirm = dialog.locator('.group-delete-confirm')
+    cancel = dialog.locator('.group-cancel')
+    expect(cancel).to_be_focused()
+
+    def check(state):
+        # Composite the translucent button over the dialog, including hover brightness.
+        colors = confirm.evaluate("""button => {
+            const ctx = new OffscreenCanvas(1, 1).getContext('2d');
+            const style = getComputedStyle(button);
+            function paint(color) {
+                ctx.fillStyle = color;
+                ctx.fillRect(0, 0, 1, 1);
+                return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
+            }
+            paint(getComputedStyle(button.closest('.menu-surface')).backgroundColor);
+            ctx.filter = style.filter;
+            ctx.globalAlpha = Number(style.opacity);
+            return [paint(style.backgroundColor), paint(style.color)];
+        }""")
+        low, high = sorted(map(luminance, colors))
+        ratio = (high + .05) / (low + .05)
+        assert ratio >= 4.5, (material, theme, state, ratio, colors)
+
+    for material in ('classic', 'pure', 'mist'):
+        for theme in ('dark', 'light'):
+            page.evaluate('v => Object.assign(qa.settings, v)', dict(material=material, theme=theme))
+            event('settings-changed')
+            expect(page.locator('html')).to_have_attribute('data-material', material)
+            expect(page.locator('html')).to_have_attribute('data-theme', theme)
+            cancel.hover()
+            cancel.focus()
+            check('default')
+            page.keyboard.press('Tab')
+            expect(confirm).to_be_focused()
+            expect(confirm).to_have_css('outline-style', 'solid')
+            check('focus')
+            page.keyboard.press('Shift+Tab')
+            confirm.hover()
+            check('hover')
+            page.mouse.down()
+            check('active')
+            cancel.hover()  # Release outside the confirmation to avoid a click.
+            page.mouse.up()
+    page.keyboard.press('Escape')
+
+
 def check_release_notes(page, event):
     version = json.loads((Path(__file__).resolve().parents[1] / 'package.json').read_text())['version']
     url = 'http://127.0.0.1:1420/'
@@ -542,6 +591,7 @@ with sync_playwright() as p:
     expect(page.locator('.item')).to_have_count(0)
     event('window-shown')
     expect(page.locator('.hex-preview')).to_be_visible()
+    check_delete_contrast(page, event)
 
     page.evaluate("localStorage.setItem('clipkeep.theme', 'dark')")
     page.goto('http://127.0.0.1:1420/?tray=1')

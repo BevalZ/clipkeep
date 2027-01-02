@@ -4202,7 +4202,7 @@ onUnmounted(() => {
 .group-cancel:hover { background: var(--hover); color: var(--text); }
 .group-submit { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .group-submit:hover { background: var(--selected); }
-.group-delete-confirm { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+.group-delete-confirm { border-color: var(--danger); background: var(--danger-soft); color: var(--danger-on-soft); }
 .group-delete-confirm:hover { filter: brightness(.95); }
 .group-editor { width: 228px; padding: 11px; }
 .group-editor-label { display: block; margin-bottom: 8px; color: var(--text); font-size: var(--fs-sm); font-weight: 600; }

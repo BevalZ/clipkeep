@@ -20,6 +20,7 @@
   --danger: #d64541;
   --danger-fill: #c63b37;
   --danger-soft: rgba(214, 69, 65, 0.12);
+  --danger-on-soft: #a61b1b;
   --ok: #0f8a74;
 
   --r-sm: 6px;
@@ -65,6 +66,7 @@
   --danger: #f27a76;
   --danger-fill: var(--danger);
   --danger-soft: rgba(242, 122, 118, 0.16);
+  --danger-on-soft: #ffb8b5;
   --ok: #4fd1b5;
   --shadow-pop: 0 12px 34px -8px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
 }
@@ -231,7 +233,7 @@ button:focus-visible {
     --accent-soft: #e9effd;
     --danger-soft: #fae9e8;
     --accent: #194fb7;
-    --danger: #a61b1b;
+    --danger: var(--danger-on-soft);
     --danger-fill: var(--danger);
     --muted: var(--text-2);
   }
@@ -241,7 +243,6 @@ button:focus-visible {
     --accent-soft: #303849;
     --danger-soft: #3e3035;
     --accent: #9ac6ff;
-    --danger: #ffb8b5;
   }
   :root[data-material="mist"] .list .empty {
     background: var(--surface-2);
