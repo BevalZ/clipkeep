@@ -89,6 +89,12 @@ def check_duplicates(page, search, button):
     }""")
     press('Control+Enter')
     expect(confirm).to_be_enabled()
+    # The neutral hover background would leave the confirmation text almost invisible.
+    dialog.get_by_role('button', name='取消').hover()
+    fill = confirm.evaluate('el=>getComputedStyle(el).backgroundColor')
+    confirm.hover()
+    expect(confirm).to_have_css('background-color', fill)
+    expect(review).to_be_focused()
     # A focused confirmation must ignore modified Enter/Space and key repeats.
     confirm.focus()
     for key in ('Alt', 'F2', 'F4', 'Alt+Enter', 'Control+Enter', 'Shift+Enter',
