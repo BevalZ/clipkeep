@@ -50,6 +50,19 @@
 
 移除时先关闭 ClipFerry 的 MCP 开关，再从客户端删除条目并退出子进程。Windows 命名管道尚未实现。
 
+## 功能和字段清单
+
+[ai-coverage.json](ai-coverage.json) 按操作族记录入口、字段、平台、授权、限制、公开失败码和相关测试。执行 `npm --prefix ui ci` 后可运行以下检查。
+
+```sh
+node scripts/check_ai_coverage.mjs --self-test
+node scripts/check_ai_coverage.mjs --json > /tmp/clipferry-coverage.json
+```
+
+- `operations` 通过 `entries` 关联调用签名。桌面 API 自动关联同名 IPC 的 Rust 注册项，辅助函数和重载归入所属操作。通过 `fields` 引用整个记录或具体字段。展开报告中的每个字段可按 `operations` 回查所有操作约束。平台表示源码适用范围，安装验证另计。
+- 功能数按操作族去重。字段数按记录和字段路径去重，含嵌套属性、备份、界面状态和协议元数据。相同拼写跨模型分别计入。命令参数、未注册提案的拟议字段另列，不计入现有数据字段。仅 `SelectedText.itemRef`、`SelectedText.text` 可经逐次批准交给客户端。凭据与内部摘要单列禁止。
+- CI 对照 TypeScript 语法树、Rust 注册表和工具声明、Android 两个类的方法及记录声明。增加入口、参数、字段或修改签名后用 `--observed` 查看差异，逐项审核归类。检查器不运行应用，无法推断现有函数内部新加的业务分支。相关测试文件不代表该版本已在真机通过。
+
 ## 工具契约
 
 **只有首行已实现。** 其余行保留为设计备选，均未授权、未注册。下面的扩展设计与验收目标不代表已交付能力。
